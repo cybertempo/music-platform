@@ -1,0 +1,136 @@
+use std::sync::{Mutex, OnceLock};
+
+use music_core::{DeviceId, HostEnv, Os};
+use music_engine::bus::Received;
+use music_engine::{Engine, PlayerCommands, Registry, runtime};
+
+use super::dto::*;
+use crate::frb_generated::StreamSink;
+
+static ENGINE: OnceLock<Engine> = OnceLock::new();
+/// The current Dart listener for player commands. Latest listener wins, so a
+/// hot-restarted isolate simply takes over.
+static PLAYER_SINK: Mutex<Option<StreamSink<PlayerCommandDto>>> = Mutex::new(None);
+
+fn engine() -> Result<&'static Engine, BridgeError> {
+    ENGINE.get().ok_or_else(|| BridgeError {
+        kind: "not_started".into(),
+        message: "call startEngine first".into(),
+        retryable: false,
+    })
+}
+
+/// Build the plugin registry. Each plugin is one line behind a Cargo feature.
+fn registry() -> Registry {
+    // Phase 2: .with_source(local) .with_resolver(local files) .with_filter(eq) ...
+    // Phase 3: .with_source(ytmusic) .with_resolver(ytdlp | newpipe)
+    Registry::new()
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn engine_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
+/// Idempotent: a second call (e.g. after a Dart hot restart) is a no-op.
+#[flutter_rust_bridge::frb(sync)]
+pub fn start_engine(config: EngineConfig) -> Result<(), BridgeError> {
+    if ENGINE.get().is_some() {
+        return Ok(());
+    }
+    let env = HostEnv {
+        os: match config.os {
+            OsDto::Android => Os::Android,
+            OsDto::MacOs => Os::MacOs,
+            OsDto::Linux => Os::Linux,
+            OsDto::Windows => Os::Windows,
+        },
+        device_id: DeviceId(config.device_id),
+        device_name: config.device_name,
+        data_dir: config.data_dir.into(),
+        cache_dir: config.cache_dir.into(),
+        music_root: config.music_root.into(),
+        library_dirs: config.library_dirs.into_iter().map(Into::into).collect(),
+    };
+    // The engine spawns onto its own runtime, so enter it while constructing.
+    let _guard = runtime::handle().enter();
+    let (engine, cmds) = Engine::new(env, registry());
+    if ENGINE.set(engine).is_ok() {
+        forward_player_commands(cmds);
+    }
+    Ok(())
+}
+
+fn forward_player_commands(mut cmds: PlayerCommands) {
+    runtime::spawn(async move {
+        while let Some(cmd) = cmds.0.recv().await {
+            let mut slot = PLAYER_SINK.lock().unwrap_or_else(|e| e.into_inner());
+            let delivered = slot.as_ref().is_some_and(|s| s.add(cmd.into()).is_ok());
+            if !delivered {
+                // No listener, or it went away: drop the command. The engine's
+                // state stays authoritative and the next Load resyncs the player.
+                *slot = None;
+            }
+        }
+    });
+}
+
+/// Commands for the Dart player. Infallible on purpose: errors from FRB stream
+/// registration surface as uncaught async errors in Dart. A new call replaces
+/// the previous listener.
+pub fn player_commands(sink: StreamSink<PlayerCommandDto>) {
+    *PLAYER_SINK.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+}
+
+/// Engine events for the UI. If the engine isn't started the stream just closes.
+pub fn engine_events(sink: StreamSink<EngineEventDto>) {
+    let Ok(engine) = engine() else { return };
+    let mut sub = engine.subscribe();
+    runtime::spawn(async move {
+        loop {
+            let dto = match sub.recv().await {
+                Received::Event(e) => e.into(),
+                Received::Lagged { missed } => EngineEventDto::Lagged { missed },
+                Received::Closed => break,
+            };
+            if sink.add(dto).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+pub async fn report_player_event(event: PlayerEventDto) -> Result<(), BridgeError> {
+    let engine = engine()?.clone();
+    runtime::spawn(async move { engine.on_player_event(event.into()).await })
+        .await
+        .map_err(|e| BridgeError {
+            kind: "internal".into(),
+            message: e.to_string(),
+            retryable: false,
+        })?
+        .map_err(Into::into)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_snapshot() -> Result<QueueDto, BridgeError> {
+    let s = engine()?.queue_snapshot();
+    Ok(QueueDto {
+        revision: s.revision,
+        current: s.current.map(|c| c.0),
+        shuffled: s.shuffled,
+        entries: s
+            .entries
+            .iter()
+            .map(|e| QueueEntryDto {
+                entry_id: e.id.0,
+                track: (&e.track).into(),
+            })
+            .collect(),
+    })
+}
+
+#[flutter_rust_bridge::frb(init)]
+pub fn init_app() {
+    flutter_rust_bridge::setup_default_user_utils();
+}

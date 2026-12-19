@@ -1,0 +1,89 @@
+import 'dart:async';
+
+import '../src/rust/api/dto.dart';
+import '../src/rust/api/engine.dart';
+import 'player_backend.dart';
+
+/// Connects the Rust engine to a [PlayerBackend]: runs [PlayerCommandDto]s and
+/// reports backend events back as [PlayerEventDto]s, tagged with the entry id
+/// that is currently loaded.
+class PlayerBridge {
+  PlayerBridge(this.backend);
+
+  final PlayerBackend backend;
+  BigInt? _entry;
+  Duration _lastReported = Duration.zero;
+  final _subs = <StreamSubscription<Object?>>[];
+
+  Future<void> start() async {
+    _subs.add(playerCommands().listen(_run));
+    _subs.add(backend.events.listen(_report));
+  }
+
+  Future<void> _run(PlayerCommandDto c) async {
+    switch (c) {
+      case PlayerCommandDto_Load(:final entryId, :final source, :final startMs, :final autoplay):
+        _entry = entryId;
+        await backend.open(source.url,
+            headers: {for (final (k, v) in source.headers) k: v},
+            start: Duration(milliseconds: startMs.toInt()),
+            autoplay: autoplay);
+      case PlayerCommandDto_Preload():
+        break; // Phase 2: gapless via media_kit playlist append.
+      case PlayerCommandDto_ClearPreload():
+        break;
+      case PlayerCommandDto_Play():
+        await backend.play();
+      case PlayerCommandDto_Pause():
+        await backend.pause();
+      case PlayerCommandDto_Seek(:final positionMs):
+        await backend.seek(Duration(milliseconds: positionMs.toInt()));
+      case PlayerCommandDto_Stop():
+        _entry = null;
+        await backend.stop();
+      case PlayerCommandDto_SetVolume(:final volume):
+        await backend.setVolume(volume);
+      case PlayerCommandDto_SetFilters(:final af):
+        await backend.setFilters(af);
+      case PlayerCommandDto_FilterCommand(:final label, :final param, :final value):
+        await backend.filterCommand(label, param, value);
+    }
+  }
+
+  Future<void> _report(BackendEvent e) async {
+    final entry = _entry;
+    final PlayerEventDto? dto = switch (e) {
+      BackendStateChanged(completed: true) when entry != null => PlayerEventDto.ended(entryId: entry),
+      BackendStateChanged(:final playing, :final buffering) => PlayerEventDto.state(
+          entryId: entry,
+          state: buffering
+              ? PlaybackStateDto.buffering
+              : playing
+                  ? PlaybackStateDto.playing
+                  : PlaybackStateDto.paused),
+      // Throttle position reports to ~1/s; the UI reads position from the backend directly.
+      BackendPosition(:final position) when entry != null && (position - _lastReported).abs() >= const Duration(seconds: 1) =>
+        () {
+          _lastReported = position;
+          return PlayerEventDto.position(
+              entryId: entry,
+              positionMs: BigInt.from(position.inMilliseconds),
+              sampledAtUnixMs: BigInt.from(DateTime.now().millisecondsSinceEpoch));
+        }(),
+      BackendDuration(:final duration) when entry != null =>
+        PlayerEventDto.duration(entryId: entry, durationMs: BigInt.from(duration.inMilliseconds)),
+      BackendError(:final message, :final forbidden) => PlayerEventDto.error(
+          entryId: entry, kind: forbidden ? PlayerErrorKindDto.forbidden : PlayerErrorKindDto.other, message: message),
+      _ => null,
+    };
+    if (dto != null) await reportPlayerEvent(event: dto);
+  }
+
+  Future<void> dispose() async {
+    // FRB stream cancels only complete once Rust drops the sink, so don't await them.
+    for (final s in _subs) {
+      unawaited(s.cancel());
+    }
+    await backend.dispose();
+  }
+}

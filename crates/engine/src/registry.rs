@@ -1,0 +1,184 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use music_core::{
+    AudioFilter, AudioPreference, Availability, Error, MusicSource, PlaylistProvider,
+    ResolvedStream, Result, SourceId, StreamResolver, TrackId,
+};
+
+/// All compiled-in plugins. Built once at startup, read-only afterwards.
+/// Adding a plugin = one `with_*` call behind a Cargo feature in the app crate.
+#[derive(Default, Clone)]
+pub struct Registry {
+    sources: BTreeMap<SourceId, Arc<dyn MusicSource>>,
+    resolvers: Vec<Arc<dyn StreamResolver>>,
+    providers: Vec<Arc<dyn PlaylistProvider>>,
+    filters: Vec<Arc<dyn AudioFilter>>,
+}
+
+impl Registry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_source(mut self, s: Arc<dyn MusicSource>) -> Result<Self> {
+        let id = s.id().clone();
+        if self.sources.insert(id.clone(), s).is_some() {
+            return Err(Error::invalid(format!("source {id} registered twice")));
+        }
+        Ok(self)
+    }
+
+    pub fn with_resolver(mut self, r: Arc<dyn StreamResolver>) -> Result<Self> {
+        if self.resolvers.iter().any(|x| x.id() == r.id()) {
+            return Err(Error::invalid(format!(
+                "resolver {} registered twice",
+                r.id()
+            )));
+        }
+        self.resolvers.push(r);
+        self.resolvers.sort_by_key(|r| r.priority());
+        Ok(self)
+    }
+
+    pub fn with_provider(mut self, p: Arc<dyn PlaylistProvider>) -> Self {
+        self.providers.push(p);
+        self
+    }
+
+    pub fn with_filter(mut self, f: Arc<dyn AudioFilter>) -> Self {
+        self.filters.push(f);
+        self
+    }
+
+    pub fn source(&self, id: &SourceId) -> Option<&Arc<dyn MusicSource>> {
+        self.sources.get(id)
+    }
+    pub fn sources(&self) -> impl Iterator<Item = &Arc<dyn MusicSource>> {
+        self.sources.values()
+    }
+    pub fn resolvers(&self) -> &[Arc<dyn StreamResolver>] {
+        &self.resolvers
+    }
+    pub fn providers(&self) -> &[Arc<dyn PlaylistProvider>] {
+        &self.providers
+    }
+    pub fn filters(&self) -> &[Arc<dyn AudioFilter>] {
+        &self.filters
+    }
+
+    /// Try each resolver that handles `track`, in priority order. Moves on when
+    /// the error suggests another resolver might work (extractor outdated,
+    /// unsupported, rate limited); returns the first hard error otherwise.
+    pub async fn resolve(&self, track: &TrackId, pref: &AudioPreference) -> Result<ResolvedStream> {
+        if let Some(src) = self.sources.get(track.source()) {
+            if src.availability() == Availability::Offline {
+                return Err(Error::Offline);
+            }
+        }
+        let mut last = None;
+        for r in self.resolvers.iter().filter(|r| r.handles(track)) {
+            match r.resolve(track, pref).await {
+                Ok(s) => return Ok(s),
+                Err(e) if e.should_fall_back() => {
+                    tracing::warn!(resolver = r.id(), error = %e, "falling back");
+                    last = Some(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| Error::unsupported(format!("no resolver for {track}"))))
+    }
+
+    pub(crate) async fn warm_up_resolvers(&self) {
+        for r in &self.resolvers {
+            if let Err(e) = r.warm_up().await {
+                tracing::warn!(resolver = r.id(), error = %e, "warm-up failed");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use music_core::{AudioCodec, Container, FetchStrategy};
+
+    struct R(&'static str, i32, Result<()>);
+    #[async_trait]
+    impl StreamResolver for R {
+        fn id(&self) -> &str {
+            self.0
+        }
+        fn priority(&self) -> i32 {
+            self.1
+        }
+        fn handles(&self, t: &TrackId) -> bool {
+            t.source().as_str() == "yt"
+        }
+        async fn resolve(&self, _: &TrackId, _: &AudioPreference) -> Result<ResolvedStream> {
+            self.2.clone()?;
+            Ok(ResolvedStream {
+                url: "https://example.invalid/a".into(),
+                headers: vec![],
+                codec: AudioCodec::Opus,
+                container: Container::Webm,
+                bitrate_kbps: None,
+                content_length: None,
+                expires_at_unix_ms: None,
+                fetch: FetchStrategy::YOUTUBE,
+                loudness_db: None,
+                resolved_by: self.0.into(),
+            })
+        }
+    }
+
+    fn rt() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn falls_back_on_outdated_extractor_only() {
+        let outdated = Err(Error::ExtractorOutdated {
+            extractor: "a".into(),
+            message: "sig".into(),
+        });
+        let reg = Registry::new()
+            .with_resolver(Arc::new(R("b", 1, Ok(()))))
+            .unwrap()
+            .with_resolver(Arc::new(R("a", 0, outdated)))
+            .unwrap();
+        let id: TrackId = "yt:x".parse().unwrap();
+        let s = rt()
+            .block_on(reg.resolve(&id, &AudioPreference::default()))
+            .unwrap();
+        assert_eq!(s.resolved_by, "b");
+
+        let hard = Registry::new()
+            .with_resolver(Arc::new(R("a", 0, Err(Error::not_found("x")))))
+            .unwrap()
+            .with_resolver(Arc::new(R("b", 1, Ok(()))))
+            .unwrap();
+        assert!(matches!(
+            rt().block_on(hard.resolve(&id, &AudioPreference::default())),
+            Err(Error::NotFound { .. })
+        ));
+
+        let none: TrackId = "local:x".parse().unwrap();
+        assert!(matches!(
+            rt().block_on(reg.resolve(&none, &AudioPreference::default())),
+            Err(Error::Unsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn duplicate_resolver_rejected() {
+        let r = Registry::new()
+            .with_resolver(Arc::new(R("a", 0, Ok(()))))
+            .unwrap();
+        assert!(r.with_resolver(Arc::new(R("a", 0, Ok(())))).is_err());
+    }
+}

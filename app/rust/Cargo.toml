@@ -1,0 +1,20 @@
+[package]
+name = "rust_lib_music_app"
+description = "flutter_rust_bridge API: the only crate that knows about Dart. Maps engine types to DTOs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+flutter_rust_bridge = "=2.13.0"
+music-core.workspace = true
+music-engine.workspace = true
+tracing.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
