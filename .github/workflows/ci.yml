@@ -57,12 +57,15 @@ jobs:
           - name: android
             os: ubuntu-latest
             cmd: flutter build apk --debug --target-platform android-arm64
+            out: app/build/app/outputs/flutter-apk/app-debug.apk
           - name: macos
             os: macos-latest
-            cmd: flutter build macos --debug
+            cmd: flutter build macos --debug && ditto -c -k --keepParent build/macos/Build/Products/Debug/music_app.app build/music_app-macos.zip
+            out: app/build/music_app-macos.zip
           - name: windows
             os: windows-latest
             cmd: flutter build windows --debug
+            out: app/build/windows/x64/runner/Debug/
     name: build-${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     defaults:
@@ -88,3 +91,10 @@ jobs:
           key: ${{ matrix.name }}
       - run: flutter pub get
       - run: ${{ matrix.cmd }}
+      # Keep each build downloadable so devices without developer tools can run it.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-app-${{ matrix.name }}-debug
+          path: ${{ matrix.out }}
+          if-no-files-found: error
+          retention-days: 14
