@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.1, 2026-12-21. Changes to this file go through a pull request and bump the version.
+Status: draft v0.2, 2026-12-21. Changes to this file go through a pull request and bump the version.
 
 ## Packages and the dependency rule
 
@@ -39,9 +39,12 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `downloads` | per item: ready, partial (bytes or "38 of 40 ready"), queued, failed with reason; storage used and limit |
 | `sources` | per source: browsing up/down, audio up/down, short status message |
 | `session` | private mode on/off, mix ratio (familiar %), sleep timer remaining |
+| `connectivity` | online, offline, or limited (network up but a source unreachable); last change time |
+| `lyrics(trackId)` | none, plain text, or synced lines (start ms, text, optional second line for romanization or translation); source label; offset ms |
 
 `TrackView`: track ID, title, romanized title (optional), artists, album, artwork handle, duration ms,
-source label, version label, availability (available, offline only, unavailable + reason), offline state.
+source label, version label, availability (available, offline only, unavailable + reason), offline state,
+liked (true/false), in Listen Later (from M2).
 
 ## Commands
 
@@ -51,9 +54,22 @@ source label, version label, availability (available, offline only, unavailable 
 | Queue | `playNext(trackId)`, `addToQueue(trackIds)`, `remove(entryId)`, `move(entryId, toIndex)`, `setRepeat`, `setShuffle`, `setEndBehaviour`, `clearAutoplay` |
 | Search | `search(query, kind)`, `loadMore`, `openLink(text)` |
 | Save | `save(trackId)`, `unsave(trackId)`, `cancelSave(trackId)` |
-| Feedback | `like`, `unlike`, `notNow(trackId)`, `blockArtist(artistId)`, `undoFeedback` |
+| Feedback | `like(trackId)`, `unlike(trackId)`, `notNow(trackId)`, `blockArtist(artistId)`, `undoFeedback(feedbackId)` |
+| Lyrics | `setLyricsOffset(trackId, ms)`, `setLyricsSecondLine(none, romanized, translation)` |
 | Session | `setPrivateMode(on)`, `setMixRatio(familiarPercent)`, `setSleepTimer(minutes or end of track)` |
 | Passages (M3) | `markPassage(trackId, startMs, endMs, chips)` |
+
+## Error codes
+
+`network`, `offline`, `rate_limited` (with retry-after), `not_found`, `unavailable` (with reason),
+`source_down` (browsing or audio), `extractor_outdated`, `forbidden`, `storage_full`, `cancelled`,
+`unsupported`, `stale_revision`, `invalid`, `internal`. The UI maps each to its own wording.
+
+## Coming later (leave room in the layout)
+
+Running modes (Lift, Pulse, Cadence, intervals), passage marking on the timeline, recommendation reasons
+and controls, Play on another device and casting, smart playlists, stats, EQ. Their streams and commands
+will be added here before their milestone; until then they return `unsupported`.
 
 ## Delivery order
 
