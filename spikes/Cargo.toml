@@ -1,0 +1,4 @@
+# Phase 0 throwaway spikes. Separate workspace so they never build with the app.
+[workspace]
+resolver = "3"
+members = ["ytm-spike", "spike-core", "frb_app/rust"]

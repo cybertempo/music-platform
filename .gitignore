@@ -1,4 +1,6 @@
-/target
+target/
+build/
+.dart_tool/
 **/spike-out/
 .DS_Store
 .idea/
