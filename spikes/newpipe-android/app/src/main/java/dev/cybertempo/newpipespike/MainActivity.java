@@ -46,7 +46,7 @@ public final class MainActivity extends Activity {
 
         EditText input = new EditText(this);
         input.setHint("YouTube link or video ID");
-        input.setText("dQw4w9WgXcQ");
+        input.setText("Jb6gcoR266U"); // same track as the desktop tests
         input.setSingleLine(true);
         root.addView(input);
 
