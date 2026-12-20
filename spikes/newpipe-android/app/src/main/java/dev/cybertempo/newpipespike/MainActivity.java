@@ -126,7 +126,9 @@ public final class MainActivity extends Activity {
                 long n = b == null ? 0 : b.bytes().length;
                 total += n;
                 log(String.format(Locale.ROOT, "chunk %d: HTTP %d, %d bytes, %d ms", i, r.code(), n, ms(t0)));
-                if (r.code() != 206 && r.code() != 200) {
+                if (r.code() == 200) {
+                    log("WARN server ignored the Range request and sent the whole file");
+                } else if (r.code() != 206) {
                     log("FAIL chunk request refused");
                     return;
                 }
