@@ -9,7 +9,11 @@ env:
 
 jobs:
   rust:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -42,3 +46,55 @@ jobs:
       - run: flutter analyze
       - run: flutter test
       - run: xvfb-run -a flutter test integration_test -d linux
+
+  # Full app builds on every primary platform, so platform breakage shows up immediately.
+  build:
+    needs: flutter
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: android
+            os: ubuntu-latest
+            cmd: flutter build apk --debug --target-platform android-arm64
+            out: app/build/app/outputs/flutter-apk/app-debug.apk
+          - name: macos
+            os: macos-latest
+            cmd: flutter build macos --debug && ditto -c -k --keepParent build/macos/Build/Products/Debug/music_app.app build/music_app-macos.zip
+            out: app/build/music_app-macos.zip
+          - name: windows
+            os: windows-latest
+            cmd: flutter build windows --debug
+            out: app/build/windows/x64/runner/Debug/
+    name: build-${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.name == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.name == 'android' && 'aarch64-linux-android' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+      - run: flutter pub get
+      - run: ${{ matrix.cmd }}
+      # Keep each build downloadable so devices without developer tools can run it.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: music-app-${{ matrix.name }}-debug
+          path: ${{ matrix.out }}
+          if-no-files-found: error
+          retention-days: 14
