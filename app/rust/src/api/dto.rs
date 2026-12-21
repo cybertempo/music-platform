@@ -356,6 +356,12 @@ impl From<core::EventEnvelope> for EngineEventDto {
                 state: state.into(),
             },
             E::Warning { message } => Self::Warning { seq, message },
+            // A dedicated DTO arrives with the production AppApi adapter; until then
+            // the UI at least hears why playback stopped.
+            E::PlaybackFailed { track, error } => Self::Warning {
+                seq,
+                message: format!("Couldn't play {track}: {error}"),
+            },
             _ => Self::Other { seq },
         }
     }

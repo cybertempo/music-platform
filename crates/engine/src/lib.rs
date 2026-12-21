@@ -47,6 +47,16 @@ struct PlayState {
     position_ms: u64,
     /// Re-resolves attempted for the current entry after a Forbidden error.
     retries: u8,
+    /// Playback intent. Every selection, skip, stop and removal bumps it; slow work
+    /// for an older intent is dropped at the commit point instead of reaching the
+    /// player or replacing the live proxy handle.
+    generation: u64,
+}
+
+/// A resolved stream, not yet handed to the player.
+enum Prepared {
+    Remote(music_core::ResolvedStream),
+    Cached(Arc<music_cache::Asset>, music_core::ResolvedStream),
 }
 
 /// Radio is topped up when fewer entries than this are left after the current one,
@@ -82,6 +92,9 @@ struct Inner {
     play: Mutex<PlayState>,
     pref: Mutex<AudioPreference>,
     player_tx: mpsc::UnboundedSender<PlayerCommand>,
+    /// Held while checking the generation, swapping the Current handle and sending
+    /// Load, so two commits can never interleave.
+    commit: tokio::sync::Mutex<()>,
     preload: Mutex<Preload>,
     /// Serialises preload resolves so an older one can't take the handle last.
     preload_turn: tokio::sync::Mutex<()>,
@@ -148,9 +161,11 @@ impl Engine {
                     state: PlaybackState::Idle,
                     position_ms: 0,
                     retries: 0,
+                    generation: 0,
                 }),
                 pref: Mutex::new(AudioPreference::default()),
                 player_tx,
+                commit: tokio::sync::Mutex::new(()),
                 preload: Mutex::new(Preload::default()),
                 preload_turn: tokio::sync::Mutex::new(()),
                 radio: tokio::sync::Mutex::new(RadioCursor::default()),
@@ -198,13 +213,37 @@ impl Engine {
     /// Applies a queue command (the UI contract's queue commands map one to one onto
     /// [`Queue`] methods), announces the new revision, then keeps radio topped up and
     /// the gapless preload in step with the new order.
+    ///
+    /// If the edit moves the current entry while something is playing (the playing
+    /// entry was removed, the queue was cleared or replaced), playback follows it: the
+    /// new current entry loads, or playback stops when there is none. Edits that leave
+    /// the current entry alone never restart playback.
     pub fn edit_queue<T>(&self, edit: impl FnOnce(&mut Queue) -> Result<T>) -> Result<T> {
-        let (out, rev) = {
+        let (out, rev, before, after) = {
             let mut q = lock(&self.inner.queue);
+            let before = q.current().map(|e| e.id);
             let out = edit(&mut q)?;
-            (out, q.revision())
+            (out, q.revision(), before, q.current().map(|e| e.id))
         };
         self.emit(EngineEvent::QueueUpdated { revision: rev });
+        let active = lock(&self.inner.play).state != PlaybackState::Idle;
+        if active && before != after {
+            match after {
+                Some(entry) => {
+                    // Claim the intent now, so a resolve still running for the
+                    // removed entry can't commit after this edit.
+                    self.begin();
+                    let me = self.clone();
+                    runtime::spawn(async move {
+                        if let Err(e) = me.play_entry(entry, 0).await {
+                            tracing::warn!(error = %e, "couldn't play the new current entry");
+                        }
+                    });
+                }
+                None => self.stop_playback(),
+            }
+            return Ok(out);
+        }
         self.after_queue_change();
         Ok(out)
     }
@@ -230,6 +269,11 @@ impl Engine {
     // ---- playback ----------------------------------------------------------
 
     /// Resolve and load `entry`. Async because resolving can take seconds.
+    ///
+    /// Returns once the player has been told to load it, or straight away with `Ok`
+    /// when a newer selection superseded this one while it resolved. A failure that
+    /// still belongs to the latest selection leaves playback in `Error` (never stuck in
+    /// `Loading`) and is announced with [`EngineEvent::PlaybackFailed`].
     pub async fn play_entry(&self, entry: QueueEntryId, start_ms: u64) -> Result<()> {
         let track = {
             let mut q = lock(&self.inner.queue);
@@ -238,16 +282,68 @@ impl Engine {
                 .map(|e| e.track.clone())
                 .ok_or_else(|| Error::not_found("entry"))?
         };
-        {
+        let generation = {
             let mut p = lock(&self.inner.play);
+            p.generation += 1;
             p.state = PlaybackState::Loading;
             p.position_ms = start_ms;
             p.retries = 0;
-        }
+            p.generation
+        };
         self.emit(EngineEvent::TrackChanged {
             track: Some(track.id.clone()),
         });
-        let location = self.locate(&track.id, HandleRole::Current).await?;
+        self.emit(EngineEvent::PlaybackStateChanged {
+            state: PlaybackState::Loading,
+        });
+        let prepared = self.prepare(&track.id).await;
+        self.commit_load(generation, entry, &track.id, prepared, start_ms)
+            .await
+    }
+
+    /// Starts a new playback intent, invalidating every one before it.
+    fn begin(&self) -> u64 {
+        let mut p = lock(&self.inner.play);
+        p.generation += 1;
+        p.generation
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        lock(&self.inner.play).generation == generation
+    }
+
+    /// The single commit point for loads: drops superseded work, turns a failure into
+    /// a terminal state, otherwise swaps the Current handle and sends Load.
+    async fn commit_load(
+        &self,
+        generation: u64,
+        entry: QueueEntryId,
+        track: &TrackId,
+        prepared: Result<Prepared>,
+        start_ms: u64,
+    ) -> Result<()> {
+        let _commit = self.inner.commit.lock().await;
+        if !self.is_current(generation) {
+            return Ok(());
+        }
+        let location = match prepared {
+            Ok(p) => self.serve(HandleRole::Current, p).await,
+            Err(e) => Err(e),
+        };
+        let location = match location {
+            Ok(l) => l,
+            Err(error) => {
+                lock(&self.inner.play).state = PlaybackState::Error;
+                self.emit(EngineEvent::PlaybackStateChanged {
+                    state: PlaybackState::Error,
+                });
+                self.emit(EngineEvent::PlaybackFailed {
+                    track: track.clone(),
+                    error: error.clone(),
+                });
+                return Err(error);
+            }
+        };
         // A Load drops the player's preload, so only our record of it is reset here.
         self.forget_preload();
         self.send(PlayerCommand::Load {
@@ -256,17 +352,18 @@ impl Engine {
             start_ms,
             autoplay: true,
         });
+        drop(_commit);
         self.after_queue_change();
         Ok(())
     }
 
-    /// Resolves `id`. Chunked streams go through the shared cache and the local proxy,
-    /// so playback and Save share one transfer; others are played directly.
-    async fn locate(&self, id: &TrackId, role: HandleRole) -> Result<StreamLocation> {
+    /// Resolves `id` without touching any live handle. Chunked streams go through the
+    /// shared cache, so playback and Save share one transfer; others play directly.
+    async fn prepare(&self, id: &TrackId) -> Result<Prepared> {
         let pref = lock(&self.inner.pref).clone();
         let stream = self.inner.registry.resolve(id, &pref).await?;
         if !media::Media::wants(&stream) {
-            return Ok(StreamLocation::Remote { stream });
+            return Ok(Prepared::Remote(stream));
         }
         let asset = self
             .inner
@@ -278,8 +375,18 @@ impl Engine {
                 stream.clone(),
             )
             .await?;
-        let url = self.inner.media.serve(role, asset).await?;
-        Ok(StreamLocation::Proxied { url, stream })
+        Ok(Prepared::Cached(asset, stream))
+    }
+
+    /// Hands a prepared stream to `role`, revoking what that role served before.
+    async fn serve(&self, role: HandleRole, p: Prepared) -> Result<StreamLocation> {
+        Ok(match p {
+            Prepared::Remote(stream) => StreamLocation::Remote { stream },
+            Prepared::Cached(asset, stream) => StreamLocation::Proxied {
+                url: self.inner.media.serve(role, asset).await?,
+                stream,
+            },
+        })
     }
 
     /// Saves `id` for offline use and returns the published file. Shares the transfer
@@ -362,7 +469,11 @@ impl Engine {
     fn stop_playback(&self) {
         // A Stop drops the player's preload too.
         self.forget_preload();
-        lock(&self.inner.play).state = PlaybackState::Idle;
+        {
+            let mut p = lock(&self.inner.play);
+            p.generation += 1;
+            p.state = PlaybackState::Idle;
+        }
         self.send(PlayerCommand::Stop);
         self.inner.media.release(HandleRole::Current);
         self.emit(EngineEvent::TrackChanged { track: None });
@@ -549,9 +660,14 @@ impl Engine {
             if !current() {
                 return;
             }
-            match me.locate(&track, HandleRole::Next).await {
-                Ok(location) if current() => me.send(PlayerCommand::Preload { entry, location }),
-                Ok(_) => {}
+            let served = match me.prepare(&track).await {
+                Ok(p) if current() => me.serve(HandleRole::Next, p).await.map(Some),
+                Ok(_) => Ok(None),
+                Err(e) => Err(e),
+            };
+            match served {
+                Ok(Some(location)) => me.send(PlayerCommand::Preload { entry, location }),
+                Ok(None) => {}
                 Err(e) => {
                     // Not fatal: the entry is resolved again when it is reached.
                     tracing::debug!(error = %e, "preload failed");
@@ -635,13 +751,12 @@ impl Engine {
                         .current()
                         .map(|e| e.track.id.clone());
                     if let Some(t) = track {
-                        let location = self.locate(&t, HandleRole::Current).await?;
-                        self.send(PlayerCommand::Load {
-                            entry,
-                            location,
-                            start_ms: pos,
-                            autoplay: true,
-                        });
+                        // Same intent, so no new generation: a skip during the
+                        // re-resolve supersedes it.
+                        let generation = lock(&self.inner.play).generation;
+                        let prepared = self.prepare(&t).await;
+                        self.commit_load(generation, entry, &t, prepared, pos)
+                            .await?;
                     }
                 } else {
                     self.emit(EngineEvent::Warning {

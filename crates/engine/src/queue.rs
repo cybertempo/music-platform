@@ -453,8 +453,15 @@ impl Queue {
             o.retain(|x| *x != id);
         }
         if self.current == Some(id) {
+            // The entry after it takes over. Removing the last entry doesn't jump back
+            // to the previous one: the queue has run out (repeat-all wraps to the start).
             self.current = None;
-            if let Some(e) = self.entries.get(i).or(self.entries.last()).map(|e| e.id) {
+            let next = match self.entries.get(i) {
+                Some(e) => Some(e.id),
+                None if self.repeat == RepeatMode::All => self.entries.first().map(|e| e.id),
+                None => None,
+            };
+            if let Some(e) = next {
                 self.make_current(e);
             }
         }
