@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
 
+part 'components/lazy_rows.dart';
 part 'components/watch.dart';
 part 'components/action.dart';
 part 'components/top.dart';

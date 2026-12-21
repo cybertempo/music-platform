@@ -1,3 +1,4 @@
+import 'package:app_api/app_api.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:app_api/testing/fake_app_api.dart';
 import 'package:ui/ui.dart';
@@ -28,12 +29,20 @@ void main() {
           onSelected: (v) {
             if (v == 'stale') {
               fake.rejectNextEdit();
+            } else if (v == 'Provider outage') {
+              fake.setOffline(false);
+              fake.setProviderOutage(
+                SourceDownReason.blocked_by_provider,
+                retryAfter: DateTime.now()
+                    .add(const Duration(minutes: 15))
+                    .millisecondsSinceEpoch,
+              );
             } else {
               fake.setOffline(v == 'offline');
             }
           },
           itemBuilder: (_) => [
-            for (final v in ['online', 'offline', 'stale'])
+            for (final v in ['online', 'offline', 'Provider outage', 'stale'])
               PopupMenuItem(
                 value: v,
                 child: Text(v == 'stale' ? 'Reject next queue edit' : v),

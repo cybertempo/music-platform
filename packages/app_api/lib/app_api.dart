@@ -12,6 +12,7 @@ enum ErrorCode {
   not_found,
   unavailable,
   source_down,
+  blocked_by_provider,
   extractor_outdated,
   forbidden,
   storage_full,
@@ -126,7 +127,23 @@ typedef QueueView = ({
   String? playlistId,
   bool temporary,
 });
+
+enum SourceDownReason {
+  offline,
+  rate_limited,
+  blocked_by_provider,
+  extractor_outdated,
+  server_unreachable,
+}
+
+/// retryAfter is the next engine retry deadline in UTC epoch milliseconds.
+/// Clients display it without scheduling retries.
 typedef SourceStatus = ({
+  SourceDownReason? reason,
+  int? retryAfter,
+  bool savedPlayable,
+  bool localPlayable,
+  bool navidromePlayable,
   String source,
   bool browsingUp,
   bool audioUp,
@@ -170,8 +187,9 @@ typedef DownloadItem = ({
   String? reason,
   PinReasons pinReasons,
 });
+const offlineLibraryId = 'offline:library';
 typedef Tile = ({
-  String? playlistId,
+  String playlistId,
   String title,
   int ready,
   int total,
@@ -455,7 +473,18 @@ final class Supported<T> extends AvailabilityResult<T> {
   const Supported(this.value);
 }
 
+/// When supported, missing is true until the 1,000 normalized peaks exist.
+typedef Waveform = ({int durationMs, List<double> peaks, bool missing});
+typedef WaveformDetail = ({
+  String trackId,
+  int startMs,
+  int endMs,
+  List<double> peaks,
+});
+
 abstract interface class AppApi {
+  Read<AvailabilityResult<Waveform>> waveform(String trackId);
+  Read<AvailabilityResult<WaveformDetail>> get waveformDetail;
   Read<({List<Output> available, String selected})> get outputs;
   Read<
     ({
@@ -758,6 +787,13 @@ final class _Page extends LoadTarget {
 }
 
 abstract interface class Commands {
+  Future<Reply> loadWaveformDetail({
+    required String commandId,
+    required String trackId,
+    required int startMs,
+    required int endMs,
+    required int points,
+  });
   Future<Reply> play({
     required String commandId,
     String? trackId,
