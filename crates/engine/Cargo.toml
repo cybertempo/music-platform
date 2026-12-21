@@ -10,6 +10,7 @@ publish.workspace = true
 music-core.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
+serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
@@ -18,3 +19,4 @@ workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }
+serde_json.workspace = true

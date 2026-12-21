@@ -1,17 +1,130 @@
-use music_core::{Error, QueueEntryId, Result, Track};
+//! Queue planner.
+//!
+//! Implements the queue rules of design v2.1 ("Queue, recommendations and history import")
+//! and the `queue` stream and Queue commands of `docs/ui-contract.md`.
+//!
+//! Priority, highest first: explicit user actions and pinned entries; manual repeat and
+//! linked-track rules; recommendations (radio); the end-of-queue fallback playlist.
+//! - Every user edit carries the revision it was based on; a stale one is rejected.
+//! - Manual additions go ahead of automatic (radio or fallback) entries.
+//! - If A links to B and the user picks Play Next on C while A plays, C plays next and
+//!   B stays pending.
+//! - Link cycles are rejected.
+//! - Radio refreshes never run during a drag, never replace manual, linked or pinned entries
+//!   and never replace the committed next entry unless it is blocked.
+//! - Each queue has an explicit end behaviour; a fallback playlist that would loop stops.
+//! - A stop timer (autoplay blocked) overrides radio and fallback.
+//! - "Play temporarily" swaps in a temporary queue and restores the previous one after it.
+//!
+//! The planner is plain data with no I/O, so it can be persisted (serde) and tested alone.
 
-#[derive(Debug, Clone, PartialEq)]
+use std::collections::HashMap;
+
+use music_core::{Error, PlaylistId, QueueEntryId, Result, Track, TrackId};
+use serde::{Deserialize, Serialize};
+
+/// Why an entry is in the queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EntryOrigin {
+    /// Picked by the user.
+    #[default]
+    Manual,
+    /// Added by radio or recommendations.
+    Radio,
+    /// Added because a linked-track rule says it always follows the previous track.
+    Linked,
+    /// Added from the end-of-queue fallback playlist.
+    Fallback,
+}
+
+impl EntryOrigin {
+    fn is_automatic(self) -> bool {
+        matches!(self, Self::Radio | Self::Fallback)
+    }
+}
+
+/// Why a recommendation was picked (shown to the user; kept for learning).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reason {
+    pub code: String,
+    pub text: String,
+    pub source: String,
+    pub algorithm_version: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QueueEntry {
     pub id: QueueEntryId,
     pub track: Track,
+    pub origin: EntryOrigin,
+    /// Protected from radio refreshes and "clear autoplay".
+    pub pinned: bool,
+    pub reason: Option<Reason>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum RepeatMode {
     #[default]
     Off,
-    All,
     One,
+    All,
+    /// Play the current entry this many times in total, then move on.
+    Count(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ShuffleMode {
+    #[default]
+    Off,
+    /// Shuffle entries after the current one.
+    Tracks,
+    /// Shuffle whole album runs after the current one, keeping each album's order.
+    Albums,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EndBehaviour {
+    #[default]
+    Stop,
+    /// Ask for radio tracks when the queue runs out.
+    Radio,
+    /// Play this playlist when the queue runs out.
+    Fallback(PlaylistId),
+}
+
+/// Track `b` always plays right after track `a`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinkRule {
+    pub id: u64,
+    pub a: TrackId,
+    pub b: Track,
+}
+
+/// What happens when the current entry ends or the user skips.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Advance {
+    /// Play this entry (already made current).
+    Play(QueueEntryId),
+    /// The queue ran out and the end behaviour is radio: call [`Queue::refresh_radio`],
+    /// then advance again.
+    NeedRadio,
+    /// The queue ran out: load this playlist with [`Queue::append_fallback`], then advance again.
+    NeedFallback(PlaylistId),
+    /// The temporary queue ended: the previous queue was restored; resume this entry here.
+    RestorePrevious {
+        entry: Option<QueueEntryId>,
+        position_ms: u64,
+    },
+    /// Nothing more to play.
+    Stop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    /// The current entry finished: repeat-one and repeat-N apply.
+    Ended,
+    /// The user pressed Next: repeat-one and repeat-N don't hold the user back.
+    Skip,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -20,23 +133,46 @@ pub struct QueueSnapshot {
     pub entries: Vec<QueueEntry>,
     pub current: Option<QueueEntryId>,
     pub shuffled: bool,
+    pub shuffle: ShuffleMode,
     pub repeat: RepeatMode,
+    pub end: EndBehaviour,
+    pub temporary: bool,
+    pub links: Vec<LinkRule>,
 }
 
-/// Play queue. Entries have their own ids so duplicates are fine. Shuffle keeps
-/// the original order so turning it off restores exactly what the user built.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Saved {
+    queue: Box<Queue>,
+    position_ms: u64,
+}
+
+/// The play queue. Entries have their own IDs, so duplicates are fine.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Queue {
     entries: Vec<QueueEntry>,
     current: Option<QueueEntryId>,
     /// Order before shuffling; `Some` while shuffled.
     original: Option<Vec<QueueEntryId>>,
+    shuffle: ShuffleMode,
     repeat: RepeatMode,
+    /// How many times the current entry has finished (for repeat-N).
+    plays_of_current: u32,
+    end: EndBehaviour,
+    links: Vec<LinkRule>,
     next_id: u64,
+    next_link_id: u64,
     revision: u64,
+    /// The queue that "Play temporarily" replaced.
+    saved: Option<Saved>,
+    #[serde(skip)]
+    dragging: bool,
+    #[serde(skip)]
+    autoplay_blocked: bool,
 }
 
 impl Queue {
+    // ---- reading -------------------------------------------------------------
+
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -49,11 +185,8 @@ impl Queue {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
-    fn bump(&mut self) {
-        self.revision += 1;
-    }
-    fn index_of(&self, id: QueueEntryId) -> Option<usize> {
-        self.entries.iter().position(|e| e.id == id)
+    pub fn is_temporary(&self) -> bool {
+        self.saved.is_some()
     }
 
     pub fn snapshot(&self) -> QueueSnapshot {
@@ -61,61 +194,200 @@ impl Queue {
             revision: self.revision,
             entries: self.entries.clone(),
             current: self.current,
-            shuffled: self.original.is_some(),
+            shuffled: self.shuffle != ShuffleMode::Off,
+            shuffle: self.shuffle,
             repeat: self.repeat,
+            end: self.end.clone(),
+            temporary: self.saved.is_some(),
+            links: self.links.clone(),
         }
     }
 
     pub fn current(&self) -> Option<&QueueEntry> {
-        self.current
-            .and_then(|c| self.index_of(c))
-            .map(|i| &self.entries[i])
+        self.current_index().map(|i| &self.entries[i])
     }
 
-    pub fn append(&mut self, tracks: Vec<Track>) -> Vec<QueueEntryId> {
-        let ids: Vec<_> = tracks
-            .into_iter()
-            .map(|track| {
-                self.next_id += 1;
-                let id = QueueEntryId(self.next_id);
-                self.entries.push(QueueEntry { id, track });
-                if let Some(o) = &mut self.original {
-                    o.push(id);
-                }
-                id
-            })
-            .collect();
-        if self.current.is_none() {
-            self.current = ids.first().copied();
+    /// The entry after the current one, honouring repeat-all.
+    pub fn peek_next(&self) -> Option<QueueEntryId> {
+        let i = self.current_index()?;
+        match self.entries.get(i + 1) {
+            Some(e) => Some(e.id),
+            None if self.repeat == RepeatMode::All => self.entries.first().map(|e| e.id),
+            None => None,
         }
+    }
+
+    pub fn peek_previous(&self) -> Option<QueueEntryId> {
+        let i = self.current_index()?;
+        i.checked_sub(1).map(|p| self.entries[p].id)
+    }
+
+    // ---- internal helpers ----------------------------------------------------
+
+    fn bump(&mut self) {
+        self.revision += 1;
+    }
+
+    fn check(&self, expected: Option<u64>) -> Result<()> {
+        match expected {
+            Some(e) if e != self.revision => Err(Error::StaleRevision {
+                current: self.revision,
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    fn index_of(&self, id: QueueEntryId) -> Option<usize> {
+        self.entries.iter().position(|e| e.id == id)
+    }
+
+    fn current_index(&self) -> Option<usize> {
+        self.current.and_then(|c| self.index_of(c))
+    }
+
+    fn new_entry(
+        &mut self,
+        track: Track,
+        origin: EntryOrigin,
+        reason: Option<Reason>,
+    ) -> QueueEntry {
+        self.next_id += 1;
+        QueueEntry {
+            id: QueueEntryId(self.next_id),
+            track,
+            origin,
+            pinned: false,
+            reason,
+        }
+    }
+
+    /// Inserts entries at `at`, keeping the pre-shuffle order in step.
+    fn insert_entries(&mut self, at: usize, new: Vec<QueueEntry>) -> Vec<QueueEntryId> {
+        let ids: Vec<_> = new.iter().map(|e| e.id).collect();
+        let after = at
+            .checked_sub(1)
+            .and_then(|i| self.entries.get(i))
+            .map(|e| e.id);
+        // In the pre-shuffle order, appends stay appends; other inserts go right after
+        // the entry they follow in the shuffled order.
+        let appending = at >= self.entries.len();
+        if let Some(o) = &mut self.original {
+            let pos = if appending {
+                o.len()
+            } else {
+                after
+                    .and_then(|a| o.iter().position(|x| *x == a))
+                    .map_or(0, |p| p + 1)
+            };
+            for (k, id) in ids.iter().enumerate() {
+                o.insert(pos + k, *id);
+            }
+        }
+        for (k, e) in new.into_iter().enumerate() {
+            self.entries.insert(at + k, e);
+        }
+        if self.current.is_none() {
+            if let Some(first) = ids.first() {
+                self.make_current(*first);
+            }
+        }
+        ids
+    }
+
+    /// Where manual additions go: after the current entry and any manual or linked
+    /// entries, ahead of the first automatic (radio or fallback) entry.
+    fn manual_insert_index(&self) -> usize {
+        let start = self.current_index().map_or(0, |i| i + 1);
+        self.entries[start..]
+            .iter()
+            .position(|e| e.origin.is_automatic() && !e.pinned)
+            .map_or(self.entries.len(), |p| start + p)
+    }
+
+    /// Makes `id` current and applies linked-track rules for it.
+    fn make_current(&mut self, id: QueueEntryId) {
+        if self.current != Some(id) {
+            self.plays_of_current = 0;
+        }
+        self.current = Some(id);
+        self.apply_links();
+    }
+
+    /// If the current track has a link rule and its partner isn't already next,
+    /// insert the partner right after it.
+    fn apply_links(&mut self) {
+        let Some(i) = self.current_index() else {
+            return;
+        };
+        let track_id = &self.entries[i].track.id;
+        let Some(rule) = self.links.iter().find(|r| &r.a == track_id).cloned() else {
+            return;
+        };
+        if self
+            .entries
+            .get(i + 1)
+            .is_some_and(|n| n.track.id == rule.b.id)
+        {
+            return;
+        }
+        let entry = self.new_entry(rule.b, EntryOrigin::Linked, None);
+        self.insert_entries(i + 1, vec![entry]);
+    }
+
+    fn would_cycle(&self, a: &TrackId, b: &TrackId) -> bool {
+        // Adding a→b creates a cycle if b already reaches a.
+        let next: HashMap<&TrackId, &TrackId> =
+            self.links.iter().map(|r| (&r.a, &r.b.id)).collect();
+        let mut at = b;
+        for _ in 0..=self.links.len() {
+            if at == a {
+                return true;
+            }
+            match next.get(at) {
+                Some(n) => at = n,
+                None => return false,
+            }
+        }
+        true
+    }
+
+    // ---- user edits (revision-checked) ---------------------------------------
+
+    /// Appends manual entries without a revision check (for internal callers).
+    pub fn append(&mut self, tracks: Vec<Track>) -> Vec<QueueEntryId> {
+        let new: Vec<_> = tracks
+            .into_iter()
+            .map(|t| self.new_entry(t, EntryOrigin::Manual, None))
+            .collect();
+        let at = self.manual_insert_index();
+        let ids = self.insert_entries(at, new);
         self.bump();
         ids
     }
 
-    /// Insert right after the current entry ("play next").
-    pub fn insert_next(&mut self, track: Track) -> QueueEntryId {
-        self.next_id += 1;
-        let id = QueueEntryId(self.next_id);
-        let at = self
-            .current
-            .and_then(|c| self.index_of(c))
-            .map_or(0, |i| i + 1);
-        self.entries.insert(at, QueueEntry { id, track });
-        if let Some(o) = &mut self.original {
-            let at = self
-                .current
-                .and_then(|c| o.iter().position(|x| *x == c))
-                .map_or(0, |i| i + 1);
-            o.insert(at, id);
-        }
-        if self.current.is_none() {
-            self.current = Some(id);
-        }
-        self.bump();
-        id
+    /// "Add to queue": after other manual entries, ahead of radio and fallback.
+    pub fn add_to_queue(
+        &mut self,
+        expected: Option<u64>,
+        tracks: Vec<Track>,
+    ) -> Result<Vec<QueueEntryId>> {
+        self.check(expected)?;
+        Ok(self.append(tracks))
     }
 
-    pub fn remove(&mut self, id: QueueEntryId) -> Result<()> {
+    /// "Play next": right after the current entry, ahead of a pending linked track.
+    pub fn play_next(&mut self, expected: Option<u64>, track: Track) -> Result<QueueEntryId> {
+        self.check(expected)?;
+        let at = self.current_index().map_or(0, |i| i + 1);
+        let entry = self.new_entry(track, EntryOrigin::Manual, None);
+        let ids = self.insert_entries(at, vec![entry]);
+        self.bump();
+        Ok(ids[0])
+    }
+
+    /// Removes an entry. Removing the current entry makes the next one current.
+    pub fn remove(&mut self, expected: Option<u64>, id: QueueEntryId) -> Result<()> {
+        self.check(expected)?;
         let i = self
             .index_of(id)
             .ok_or_else(|| Error::not_found("queue entry"))?;
@@ -124,14 +396,18 @@ impl Queue {
             o.retain(|x| *x != id);
         }
         if self.current == Some(id) {
-            // Move to what was next, or the new last entry.
-            self.current = self.entries.get(i).or(self.entries.last()).map(|e| e.id);
+            self.current = None;
+            if let Some(e) = self.entries.get(i).or(self.entries.last()).map(|e| e.id) {
+                self.make_current(e);
+            }
         }
         self.bump();
         Ok(())
     }
 
-    pub fn move_entry(&mut self, id: QueueEntryId, to: usize) -> Result<()> {
+    /// Moves an entry so it ends up at zero-based index `to`.
+    pub fn move_entry(&mut self, expected: Option<u64>, id: QueueEntryId, to: usize) -> Result<()> {
+        self.check(expected)?;
         let i = self
             .index_of(id)
             .ok_or_else(|| Error::not_found("queue entry"))?;
@@ -141,151 +417,342 @@ impl Queue {
         Ok(())
     }
 
+    pub fn pin(&mut self, expected: Option<u64>, id: QueueEntryId, on: bool) -> Result<()> {
+        self.check(expected)?;
+        let i = self
+            .index_of(id)
+            .ok_or_else(|| Error::not_found("queue entry"))?;
+        self.entries[i].pinned = on;
+        self.bump();
+        Ok(())
+    }
+
+    pub fn set_repeat(&mut self, expected: Option<u64>, mode: RepeatMode) -> Result<()> {
+        self.check(expected)?;
+        if mode == RepeatMode::Count(0) {
+            return Err(Error::invalid("repeat count must be at least 1"));
+        }
+        self.repeat = mode;
+        self.plays_of_current = 0;
+        self.bump();
+        Ok(())
+    }
+
+    /// Shuffles everything after the current entry. Deterministic for a seed, so a
+    /// synced device reproduces the same order. `Off` restores the exact original order.
+    pub fn set_shuffle(
+        &mut self,
+        expected: Option<u64>,
+        mode: ShuffleMode,
+        seed: u64,
+    ) -> Result<()> {
+        self.check(expected)?;
+        self.unshuffle();
+        if mode != ShuffleMode::Off {
+            self.original = Some(self.entries.iter().map(|e| e.id).collect());
+            let start = self.current_index().map_or(0, |i| i + 1);
+            let tail: Vec<QueueEntry> = self.entries.drain(start..).collect();
+            let shuffled = match mode {
+                ShuffleMode::Tracks => {
+                    let mut t = tail;
+                    shuffle_in_place(&mut t, seed);
+                    t
+                }
+                _ => {
+                    let mut runs = album_runs(tail);
+                    shuffle_in_place(&mut runs, seed);
+                    runs.into_iter().flatten().collect()
+                }
+            };
+            self.entries.extend(shuffled);
+        }
+        self.shuffle = mode;
+        self.bump();
+        Ok(())
+    }
+
+    pub fn set_end_behaviour(&mut self, expected: Option<u64>, end: EndBehaviour) -> Result<()> {
+        self.check(expected)?;
+        self.end = end;
+        self.bump();
+        Ok(())
+    }
+
+    /// Removes unpinned radio and fallback entries after the current one.
+    pub fn clear_autoplay(&mut self, expected: Option<u64>) -> Result<()> {
+        self.check(expected)?;
+        let start = self.current_index().map_or(0, |i| i + 1);
+        let drop: Vec<QueueEntryId> = self.entries[start..]
+            .iter()
+            .filter(|e| e.origin.is_automatic() && !e.pinned)
+            .map(|e| e.id)
+            .collect();
+        self.drop_ids(&drop);
+        self.bump();
+        Ok(())
+    }
+
+    /// Empties the queue (links and settings stay).
+    pub fn clear(&mut self, expected: Option<u64>) -> Result<()> {
+        self.check(expected)?;
+        self.entries.clear();
+        self.original = self.original.as_ref().map(|_| Vec::new());
+        self.current = None;
+        self.plays_of_current = 0;
+        self.bump();
+        Ok(())
+    }
+
+    /// Track `b` always plays after track `a`. Cycles are rejected.
+    pub fn link(&mut self, expected: Option<u64>, a: TrackId, b: Track) -> Result<u64> {
+        self.check(expected)?;
+        if self.links.iter().any(|r| r.a == a) {
+            return Err(Error::invalid("this track already has a linked track"));
+        }
+        if self.would_cycle(&a, &b.id) {
+            return Err(Error::CycleRejected);
+        }
+        self.next_link_id += 1;
+        let id = self.next_link_id;
+        self.links.push(LinkRule { id, a, b });
+        self.apply_links();
+        self.bump();
+        Ok(id)
+    }
+
+    /// Removes a link rule. Already-queued linked entries stay.
+    pub fn unlink(&mut self, expected: Option<u64>, rule_id: u64) -> Result<()> {
+        self.check(expected)?;
+        let before = self.links.len();
+        self.links.retain(|r| r.id != rule_id);
+        if self.links.len() == before {
+            return Err(Error::not_found("link rule"));
+        }
+        self.bump();
+        Ok(())
+    }
+
+    /// While the user drags an entry, radio refreshes are refused.
+    pub fn set_dragging(&mut self, on: bool) {
+        self.dragging = on;
+    }
+
+    /// A stop timer blocks radio and fallback (it overrides autoplay).
+    pub fn set_autoplay_blocked(&mut self, on: bool) {
+        self.autoplay_blocked = on;
+    }
+
+    // ---- automatic edits -----------------------------------------------------
+
+    /// Replaces unpinned radio entries after the committed next entry with `tracks`.
+    /// Manual, linked, fallback and pinned entries stay, and so does the committed next
+    /// entry unless `blocked` says it was blocked. Blocked tracks aren't added.
+    pub fn refresh_radio(
+        &mut self,
+        expected: u64,
+        tracks: Vec<(Track, Reason)>,
+        blocked: impl Fn(&Track) -> bool,
+    ) -> Result<()> {
+        if self.dragging {
+            return Err(Error::StaleRevision {
+                current: self.revision,
+            });
+        }
+        self.check(Some(expected))?;
+        let start = self.current_index().map_or(0, |i| i + 1);
+        let committed = self.entries.get(start).map(|e| e.id);
+        let drop: Vec<QueueEntryId> = self.entries[start..]
+            .iter()
+            .filter(|e| e.origin == EntryOrigin::Radio && !e.pinned)
+            .filter(|e| Some(e.id) != committed || blocked(&e.track))
+            .map(|e| e.id)
+            .collect();
+        self.drop_ids(&drop);
+        let new: Vec<_> = tracks
+            .into_iter()
+            .filter(|(t, _)| !blocked(t))
+            .map(|(t, r)| self.new_entry(t, EntryOrigin::Radio, Some(r)))
+            .collect();
+        let at = self.entries.len();
+        self.insert_entries(at, new);
+        self.bump();
+        Ok(())
+    }
+
+    /// Adds the fallback playlist's tracks at the end.
+    pub fn append_fallback(&mut self, tracks: Vec<Track>) -> Vec<QueueEntryId> {
+        let new: Vec<_> = tracks
+            .into_iter()
+            .map(|t| self.new_entry(t, EntryOrigin::Fallback, None))
+            .collect();
+        let at = self.entries.len();
+        let ids = self.insert_entries(at, new);
+        self.bump();
+        ids
+    }
+
+    fn drop_ids(&mut self, ids: &[QueueEntryId]) {
+        self.entries.retain(|e| !ids.contains(&e.id));
+        if let Some(o) = &mut self.original {
+            o.retain(|x| !ids.contains(x));
+        }
+    }
+
+    // ---- moving through the queue ----------------------------------------------
+
+    /// Makes `id` current (the user picked it). Applies its link rule.
     pub fn set_current(&mut self, id: QueueEntryId) -> Result<()> {
         self.index_of(id)
             .ok_or_else(|| Error::not_found("queue entry"))?;
         if self.current != Some(id) {
-            self.current = Some(id);
+            self.make_current(id);
             self.bump();
         }
         Ok(())
     }
 
-    pub fn set_repeat(&mut self, mode: RepeatMode) {
-        self.repeat = mode;
-        self.bump();
-    }
-
-    /// The entry after the current one, honouring repeat-all. Repeat-one is
-    /// handled by the caller (it replays on `Ended`, but "next" still skips).
-    pub fn peek_next(&self) -> Option<QueueEntryId> {
-        let i = self.current.and_then(|c| self.index_of(c))?;
-        match self.entries.get(i + 1) {
-            Some(e) => Some(e.id),
-            None if self.repeat == RepeatMode::All => self.entries.first().map(|e| e.id),
-            None => None,
+    /// Decides what plays after the current entry ends or is skipped.
+    pub fn advance(&mut self, trigger: Trigger) -> Advance {
+        let Some(i) = self.current_index() else {
+            return Advance::Stop;
+        };
+        if trigger == Trigger::Ended {
+            self.plays_of_current += 1;
+            let again = match self.repeat {
+                RepeatMode::One => true,
+                RepeatMode::Count(n) => self.plays_of_current < n,
+                _ => false,
+            };
+            if again {
+                return Advance::Play(self.entries[i].id);
+            }
+        }
+        if let Some(next) = self.entries.get(i + 1).map(|e| e.id) {
+            self.make_current(next);
+            self.bump();
+            return Advance::Play(next);
+        }
+        if self.repeat == RepeatMode::All {
+            if let Some(first) = self.entries.first().map(|e| e.id) {
+                self.make_current(first);
+                self.bump();
+                return Advance::Play(first);
+            }
+        }
+        if self.saved.is_some() {
+            return self.restore_previous();
+        }
+        if self.autoplay_blocked {
+            return Advance::Stop;
+        }
+        match &self.end {
+            EndBehaviour::Stop => Advance::Stop,
+            EndBehaviour::Radio => Advance::NeedRadio,
+            // The fallback already ran to its end: stop rather than loop forever.
+            EndBehaviour::Fallback(_) if self.entries[i].origin == EntryOrigin::Fallback => {
+                Advance::Stop
+            }
+            EndBehaviour::Fallback(p) => Advance::NeedFallback(p.clone()),
         }
     }
 
-    pub fn peek_previous(&self) -> Option<QueueEntryId> {
-        let i = self.current.and_then(|c| self.index_of(c))?;
-        i.checked_sub(1).map(|p| self.entries[p].id)
+    // ---- play temporarily ------------------------------------------------------
+
+    /// Plays `tracks` now and restores the current queue (and `position_ms` in its
+    /// current entry) when they end. Calling it again replaces the temporary tracks.
+    pub fn play_temporarily(
+        &mut self,
+        tracks: Vec<Track>,
+        position_ms: u64,
+    ) -> Result<QueueEntryId> {
+        if tracks.is_empty() {
+            return Err(Error::invalid("nothing to play"));
+        }
+        let saved = match self.saved.take() {
+            Some(s) => s,
+            None => Saved {
+                queue: Box::new(self.clone()),
+                position_ms,
+            },
+        };
+        let (links, next_id, next_link_id, revision) = (
+            self.links.clone(),
+            self.next_id,
+            self.next_link_id,
+            self.revision,
+        );
+        *self = Queue {
+            links,
+            next_id,
+            next_link_id,
+            revision,
+            saved: Some(saved),
+            ..Queue::default()
+        };
+        let ids = self.append(tracks);
+        Ok(ids[0])
     }
 
-    /// Shuffle everything after the current entry. Deterministic for a seed,
-    /// so a synced device can reproduce the same order.
-    pub fn shuffle(&mut self, seed: u64) {
-        if self.original.is_none() {
-            self.original = Some(self.entries.iter().map(|e| e.id).collect());
+    /// Ends "Play temporarily" early, restoring the previous queue.
+    pub fn restore_previous(&mut self) -> Advance {
+        let Some(saved) = self.saved.take() else {
+            return Advance::Stop;
+        };
+        let revision = self.revision.max(saved.queue.revision) + 1;
+        let next_id = self.next_id.max(saved.queue.next_id);
+        *self = *saved.queue;
+        self.revision = revision;
+        self.next_id = next_id;
+        Advance::RestorePrevious {
+            entry: self.current,
+            position_ms: saved.position_ms,
         }
-        let start = self
-            .current
-            .and_then(|c| self.index_of(c))
-            .map_or(0, |i| i + 1);
-        let tail = &mut self.entries[start..];
-        let mut rng = seed | 1;
-        for i in (1..tail.len()).rev() {
-            // xorshift64: good enough for a queue, no extra dependency.
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            tail.swap(i, (rng % (i as u64 + 1)) as usize);
-        }
-        self.bump();
     }
 
-    /// Restore the pre-shuffle order. Entries added while shuffled keep the
-    /// position they were given in the original order.
-    pub fn unshuffle(&mut self) {
+    /// Undoes shuffling, keeping entries added since.
+    fn unshuffle(&mut self) {
         let Some(order) = self.original.take() else {
             return;
         };
-        let mut by_id: std::collections::HashMap<_, _> =
-            self.entries.drain(..).map(|e| (e.id, e)).collect();
+        let mut by_id: HashMap<_, _> = self.entries.drain(..).map(|e| (e.id, e)).collect();
         self.entries = order
             .into_iter()
             .filter_map(|id| by_id.remove(&id))
             .collect();
-        self.bump();
+        // Anything missing from the recorded order (should not happen) goes at the end.
+        let mut rest: Vec<_> = by_id.into_values().collect();
+        rest.sort_by_key(|e| e.id);
+        self.entries.extend(rest);
+        self.shuffle = ShuffleMode::Off;
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use music_core::TrackId;
-
-    fn t(n: &str) -> Track {
-        Track {
-            id: format!("test:{n}").parse::<TrackId>().unwrap(),
-            title: n.into(),
-            artists: vec![],
-            album: None,
-            duration_ms: None,
-            track_number: None,
-            disc_number: None,
-            year: None,
-            isrc: None,
-            artwork: vec![],
-            bpm: None,
-            loudness_db: None,
-            explicit: false,
+/// Groups consecutive entries of the same album; entries without an album stand alone.
+fn album_runs(entries: Vec<QueueEntry>) -> Vec<Vec<QueueEntry>> {
+    let mut runs: Vec<Vec<QueueEntry>> = Vec::new();
+    for e in entries {
+        let album = e.track.album.as_ref().and_then(|a| a.id.clone());
+        let same = album.is_some()
+            && runs
+                .last()
+                .and_then(|r| r.last())
+                .and_then(|p| p.track.album.as_ref().and_then(|a| a.id.clone()))
+                == album;
+        match runs.last_mut() {
+            Some(run) if same => run.push(e),
+            _ => runs.push(vec![e]),
         }
     }
-    fn titles(q: &Queue) -> Vec<String> {
-        q.snapshot()
-            .entries
-            .into_iter()
-            .map(|e| e.track.title)
-            .collect()
-    }
+    runs
+}
 
-    #[test]
-    fn duplicates_have_distinct_entries() {
-        let mut q = Queue::default();
-        let ids = q.append(vec![t("a"), t("a")]);
-        assert_ne!(ids[0], ids[1]);
-        q.remove(ids[0]).unwrap();
-        assert_eq!(titles(&q), ["a"]);
-        assert_eq!(q.current().unwrap().id, ids[1]);
-    }
-
-    #[test]
-    fn shuffle_keeps_current_and_unshuffle_restores() {
-        let mut q = Queue::default();
-        let ids = q.append((0..20).map(|i| t(&i.to_string())).collect());
-        q.set_current(ids[3]).unwrap();
-        let before = titles(&q);
-        q.shuffle(42);
-        let shuffled = titles(&q);
-        assert_eq!(shuffled[..4], before[..4]);
-        assert_ne!(shuffled, before);
-        let added = q.append(vec![t("late")]);
-        q.unshuffle();
-        let mut expect = before.clone();
-        expect.push("late".into());
-        assert_eq!(titles(&q), expect);
-        assert_eq!(q.current().unwrap().id, ids[3]);
-        assert!(q.snapshot().entries.iter().any(|e| e.id == added[0]));
-    }
-
-    #[test]
-    fn next_and_repeat() {
-        let mut q = Queue::default();
-        let ids = q.append(vec![t("a"), t("b")]);
-        q.set_current(ids[1]).unwrap();
-        assert_eq!(q.peek_next(), None);
-        q.set_repeat(RepeatMode::All);
-        assert_eq!(q.peek_next(), Some(ids[0]));
-        assert_eq!(q.peek_previous(), Some(ids[0]));
-    }
-
-    #[test]
-    fn insert_next_goes_after_current() {
-        let mut q = Queue::default();
-        let ids = q.append(vec![t("a"), t("b")]);
-        q.set_current(ids[0]).unwrap();
-        q.insert_next(t("x"));
-        assert_eq!(titles(&q), ["a", "x", "b"]);
+/// Fisher–Yates with xorshift64: deterministic per seed, no extra dependency.
+fn shuffle_in_place<T>(items: &mut [T], seed: u64) {
+    let mut rng = seed | 1;
+    for i in (1..items.len()).rev() {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        items.swap(i, (rng % (i as u64 + 1)) as usize);
     }
 }

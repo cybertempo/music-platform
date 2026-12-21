@@ -45,6 +45,8 @@ impl From<core::Error> for BridgeError {
             core::Error::Io { .. } => "io",
             core::Error::Invalid { .. } => "invalid",
             core::Error::Internal { .. } => "internal",
+            core::Error::StaleRevision { .. } => "stale_revision",
+            core::Error::CycleRejected => "cycle_rejected",
         };
         Self {
             kind: kind.into(),

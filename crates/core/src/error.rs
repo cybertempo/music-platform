@@ -35,6 +35,13 @@ pub enum Error {
     Invalid { message: String },
     #[error("internal error: {message}")]
     Internal { message: String },
+    /// A queue or playlist edit was based on an old revision. The caller shows the
+    /// current snapshot and lets the user retry.
+    #[error("stale revision (current is {current})")]
+    StaleRevision { current: u64 },
+    /// The edit would create a loop (for example linked tracks A→B→A).
+    #[error("cycle rejected")]
+    CycleRejected,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
