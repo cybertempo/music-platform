@@ -37,7 +37,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `search` | query, results grouped by recording (versions: live, cover, remix, video), per-source status, loading flag, has-more |
 | `library` | playlists, folders, Listen Later, tags (from M2) |
 | `downloads` | playlist tiles only: Offline Library first (computed: every verified track), then each downloaded playlist; per tile ready/total ("38 of 40 ready"), missing items with reasons; per track: ready, partial, queued, failed + reason, pin reasons (manual, playlist IDs, automatic); storage used and limit |
-| `offlineExtras(trackId)` | per extra saved with the song: artwork, lyrics, metadata and credits, analysis and waveform overview; each ready, missing (with reason) or turned off. Audio readiness never waits on extras |
+| `offlineExtras(trackId)` | per extra saved with the song: artwork, lyrics, metadata and credits, analysis and waveform overview, offline radio features, artist and album info; each ready, missing (with reason) or turned off; storage used per extra. Audio readiness never waits on extras |
 | `importPreview` | link type (song, playlist, both), source, title, artwork, owner, item count, available/unavailable rows with reasons, duplicates against the library, suggested local name |
 | `passages(trackId)` | saved regions: ID, start ms, end ms, kind (pulse region, favourite), favourite tags (melody, voice, rhythm, feeling), version/time base |
 | `pulse` | mode (off, periodic, intelligent), cycle s, depth dB, active cue source (manual region, detected section, steady) |
@@ -58,7 +58,7 @@ liked (true/false), in Listen Later (from M2).
 | Playback | `play(trackId or entryId)`, `pause`, `resume`, `seek(ms)`, `next`, `previous` |
 | Queue | `playNext(trackId)`, `addToQueue(trackIds)`, `remove(entryId)`, `move(entryId, toIndex)`, `setRepeat`, `setShuffle`, `setEndBehaviour`, `clearAutoplay` |
 | Search | `search(query, kind)`, `loadMore`, `openLink(text)` |
-| Save | `save(trackId)`, `unsave(trackId)`, `cancelSave(trackId)`, `savePlaylist(playlistId)`, `unsavePlaylist(playlistId)` (keeps other pins), `retryMissing(playlistId)`, `setOfflineExtras(artwork, lyrics, metadata, analysis)` (all on by default) |
+| Save | `save(trackId)`, `unsave(trackId)`, `cancelSave(trackId)`, `savePlaylist(playlistId)`, `unsavePlaylist(playlistId)` (keeps other pins), `retryMissing(playlistId)`, `setOfflineExtra(kind, on, applyToExisting)` (all on by default; off can delete saved copies, on can fetch for past downloads) |
 | Import | `previewImport(link, kindHint)`, `addImportToLibrary(previewId, localName)` (saves references only, never downloads), `refreshImport(playlistId)` |
 | Passages | `savePassage(trackId, startMs, endMs, kind, tags)`, `updatePassage(passageId, startMs, endMs)`, `removePassage(passageId)`, `previewPassage(trackId, startMs, endMs)` (restores position and state after) |
 | Pulse | `setPulseMode(off, periodic, intelligent)`, `setPulsePeriodic(cycleS, depthDb)`, `allowFavouritesAsPulseCues(on)` (off by default) |
