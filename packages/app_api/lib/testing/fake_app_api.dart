@@ -33,16 +33,16 @@ TrackView _song(
   trackId: 't$id',
   title: title,
   romanizedTitle: roman,
-  artists: [artist],
-  album: album,
-  artwork: SampleArt(const [5, 2, 6, 0, 1, 3, 7, 4][id]),
+  artists: [(artistId: 'a-$artist', name: artist, romanizedName: null)],
+  album: (albumId: 'al-$album', title: album),
+  artwork: SampleArt(const [2, 1, 6, 3, 4, 7, 5, 0][id % 8]),
   durationMs: 222000 - id * 3700,
   sourceLabel: id == 2 ? 'Local' : 'Luma Radio',
   versionLabel: version,
   availability: id == 7 ? Availability.unavailable : Availability.available,
   reason: id == 7 ? 'Release removed' : null,
   offlineState: id == 2 ? OfflineState.ready : null,
-  liked: false,
+  liked: id == 1,
   inListenLater: false,
 );
 final samples = List<TrackView>.unmodifiable([
@@ -118,7 +118,18 @@ class FakeAppApi implements AppApi {
       shelfId: 'mix',
       kind: 'mixes',
       title: 'Made for you',
-      items: samples,
+      items: [
+        for (final t in samples)
+          (
+            kind: MediaKind.track,
+            id: t.trackId,
+            title: t.title,
+            romanizedTitle: t.romanizedTitle,
+            subtitle: t.album.title,
+            artwork: t.artwork,
+            track: t,
+          ),
+      ],
       loading: false,
       error: null,
     ),
@@ -136,7 +147,7 @@ class FakeAppApi implements AppApi {
   Read<Artist?> artist(String artistId) => _artist.putIfAbsent(
     artistId,
     () => _value<Artist?>((
-      name: samples.first.artists.first,
+      name: samples.first.artists.first.name,
       romanizedName: null,
       artwork: samples.first.artwork,
       topTracks: [samples.first],
@@ -153,7 +164,7 @@ class FakeAppApi implements AppApi {
     albumId,
     () => _value<Album?>((
       title: 'Monsoon Radio',
-      artists: samples.first.artists,
+      artists: [samples.first.artists.first.name],
       year: 2026,
       filmYear: null,
       artwork: samples.first.artwork,
@@ -271,7 +282,7 @@ class FakeAppApi implements AppApi {
             ({
               RuleGroup rules,
               SmartOptions options,
-              DateTime lastRefreshed,
+              int lastRefreshed,
               Map<String, int> missingValues,
             })
           >
@@ -283,7 +294,7 @@ class FakeAppApi implements AppApi {
       ({
         RuleGroup rules,
         SmartOptions options,
-        DateTime lastRefreshed,
+        int lastRefreshed,
         Map<String, int> missingValues,
       })
     >
@@ -296,7 +307,7 @@ class FakeAppApi implements AppApi {
             ({
               RuleGroup rules,
               SmartOptions options,
-              DateTime lastRefreshed,
+              int lastRefreshed,
               Map<String, int> missingValues,
             })
           >
@@ -305,7 +316,7 @@ class FakeAppApi implements AppApi {
             ({
               RuleGroup rules,
               SmartOptions options,
-              DateTime lastRefreshed,
+              int lastRefreshed,
               Map<String, int> missingValues,
             })
           >(),
@@ -693,8 +704,8 @@ class FakeAppApi implements AppApi {
             int familiarPercent,
             Map<String, bool> sources,
             bool learningPaused,
-            Duration artistCooldown,
-            Duration trackCooldown,
+            int artistCooldown,
+            int trackCooldown,
             bool targetRelaxed,
           })
         >
@@ -704,8 +715,8 @@ class FakeAppApi implements AppApi {
             int familiarPercent,
             Map<String, bool> sources,
             bool learningPaused,
-            Duration artistCooldown,
-            Duration trackCooldown,
+            int artistCooldown,
+            int trackCooldown,
             bool targetRelaxed,
           })
         >(),
@@ -717,8 +728,8 @@ class FakeAppApi implements AppApi {
         int familiarPercent,
         Map<String, bool> sources,
         bool learningPaused,
-        Duration artistCooldown,
-        Duration trackCooldown,
+        int artistCooldown,
+        int trackCooldown,
         bool targetRelaxed,
       })
     >
@@ -727,18 +738,16 @@ class FakeAppApi implements AppApi {
   late final _blocks =
       _value<
         AvailabilityResult<
-          List<({String blockId, String target, DateTime createdAt})>
+          List<({String blockId, String target, int createdAt})>
         >
       >(
         const Unsupported<
-          List<({String blockId, String target, DateTime createdAt})>
+          List<({String blockId, String target, int createdAt})>
         >(),
       );
   @override
   Read<
-    AvailabilityResult<
-      List<({String blockId, String target, DateTime createdAt})>
-    >
+    AvailabilityResult<List<({String blockId, String target, int createdAt})>>
   >
   get blocks => _blocks;
   late final _feedbackLog =
@@ -750,7 +759,7 @@ class FakeAppApi implements AppApi {
               String kind,
               String target,
               String aspect,
-              DateTime at,
+              int at,
             })
           >
         >
@@ -762,7 +771,7 @@ class FakeAppApi implements AppApi {
               String kind,
               String target,
               String aspect,
-              DateTime at,
+              int at,
             })
           >
         >(),
@@ -771,13 +780,7 @@ class FakeAppApi implements AppApi {
   Read<
     AvailabilityResult<
       List<
-        ({
-          String feedbackId,
-          String kind,
-          String target,
-          String aspect,
-          DateTime at,
-        })
+        ({String feedbackId, String kind, String target, String aspect, int at})
       >
     >
   >
@@ -841,17 +844,17 @@ class FakeAppApi implements AppApi {
   late final _pairing =
       _value<
         AvailabilityResult<
-          ({String state, String? code, DateTime? expiresAt, String? reason})
+          ({String state, String? code, int? expiresAt, String? reason})
         >
       >(
         const Unsupported<
-          ({String state, String? code, DateTime? expiresAt, String? reason})
+          ({String state, String? code, int? expiresAt, String? reason})
         >(),
       );
   @override
   Read<
     AvailabilityResult<
-      ({String state, String? code, DateTime? expiresAt, String? reason})
+      ({String state, String? code, int? expiresAt, String? reason})
     >
   >
   get pairing => _pairing;
@@ -881,7 +884,7 @@ class FakeAppApi implements AppApi {
       _value<
         AvailabilityResult<
           ({
-            DateTime lastSync,
+            int lastSync,
             int pending,
             int resolved,
             List<String> recent,
@@ -891,7 +894,7 @@ class FakeAppApi implements AppApi {
       >(
         const Unsupported<
           ({
-            DateTime lastSync,
+            int lastSync,
             int pending,
             int resolved,
             List<String> recent,
@@ -903,7 +906,7 @@ class FakeAppApi implements AppApi {
   Read<
     AvailabilityResult<
       ({
-        DateTime lastSync,
+        int lastSync,
         int pending,
         int resolved,
         List<String> recent,
@@ -931,7 +934,7 @@ class FakeAppApi implements AppApi {
       _value<
         AvailabilityResult<
           ({
-            DateTime? lastExport,
+            int? lastExport,
             String? label,
             String restoreState,
             String? reason,
@@ -940,7 +943,7 @@ class FakeAppApi implements AppApi {
       >(
         const Unsupported<
           ({
-            DateTime? lastExport,
+            int? lastExport,
             String? label,
             String restoreState,
             String? reason,
@@ -950,12 +953,7 @@ class FakeAppApi implements AppApi {
   @override
   Read<
     AvailabilityResult<
-      ({
-        DateTime? lastExport,
-        String? label,
-        String restoreState,
-        String? reason,
-      })
+      ({int? lastExport, String? label, String restoreState, String? reason})
     >
   >
   get backups => _backups;
@@ -972,11 +970,11 @@ class FakeAppApi implements AppApi {
     return (
       title: t.title,
       romanizedTitle: t.romanizedTitle,
-      artists: t.artists,
-      singers: t.artists,
+      artists: t.artists.map((a) => a.name).toList(),
+      singers: t.artists.map((a) => a.name).toList(),
       composers: [],
       lyricists: [],
-      album: t.album,
+      album: t.album.title,
       year: null,
       language: null,
       genre: null,
@@ -1004,7 +1002,7 @@ class FakeAppApi implements AppApi {
     track: samples.first,
     entryId: 'e0',
     positionMs: 42000,
-    sampledAt: DateTime.now(),
+    sampledAt: DateTime.now().millisecondsSinceEpoch,
     durationMs: samples.first.durationMs,
     volume: 65,
     outputRouteName: 'This device',
@@ -1047,7 +1045,9 @@ class FakeAppApi implements AppApi {
   Read<List<SourceStatus>> get sources => _sources;
   late final _search = _value<SearchView>((
     query: '',
-    items: _groups(''),
+    kind: SearchKind.all,
+    groups: _groups(''),
+    items: _other('', SearchKind.all),
     sources: sources.current,
     loading: false,
     hasMore: false,
@@ -1065,31 +1065,250 @@ class FakeAppApi implements AppApi {
   Read<Session> get session => _session;
   late final _net = _value<Connectivity>((
     state: Connection.online,
-    lastChange: DateTime.now(),
+    lastChange: DateTime.now().millisecondsSinceEpoch,
   ));
   @override
   Read<Connectivity> get connectivity => _net;
-  @override
-  late final Read<Library> library = _value((
-    playlists: <Playlist>[],
-    folders: <Folder>[],
-    likedSongs: <TrackView>[],
-    localFiles: <TrackView>[samples[2]],
-    serverLibraries: <String>[],
-    listenLater: <TrackView>[],
-    tags: <Tag>[],
+  late final _catalog = [
+    ...samples,
+    for (int i = 8; i < 40; i++)
+      _song(
+        i,
+        '${const ['Moonlit', 'Autumn', 'Silent', 'Coastal'][i ~/ 10]} ${const ['Rain', 'Air', 'Hills', 'Garden', 'Shores', 'Sun', 'Moon', 'Forest', 'Wind', 'River'][i % 10]}',
+        null,
+        'Mira Vale',
+        'Fields',
+      ),
+  ];
+  int _serial = 0;
+  Playlist makeList(
+    String name,
+    List<TrackView> tracks, {
+    String? id,
+    String owner = 'you',
+  }) => (
+    playlistId: id ?? 'p${_serial++}',
+    revision: 0,
+    title: name,
+    description: '',
+    artwork: tracks.firstOrNull?.artwork,
+    owner: owner,
+    entries: [for (final t in tracks) (entryId: 'pe${_serial++}', track: t)],
+    totalDuration: tracks.fold<int>(0, (n, t) => n + t.durationMs),
+    offlineState: null,
+    smart: false,
+    folderId: null,
+  );
+  late final _library = _value<Library>((
+    playlists: [
+      makeList('Night drives', _catalog, id: 'drive'),
+      makeList('Slow mornings', samples.take(3).toList(), id: 'slow'),
+    ],
+    folders: [],
+    likedSongs: [samples[1]],
+    localFiles: [samples[2]],
+    serverLibraries: [],
+    listenLater: [],
+    tags: [],
   ));
   @override
-  late final Read<Downloads> downloads = _value((
-    tiles: <Tile>[],
-    storageUsed: 0,
-    storageLimit: 0,
-  ));
+  Read<Library> get library => _library;
+  final _pinned = {'drive'};
+  final _manual = {'t2'};
+  final _missing = {'t7', 't39'};
+  late final _downloads = _value<Downloads>(_tiles());
   @override
-  late final Read<ImportPreview?> importPreview = _value<ImportPreview?>(null);
+  Read<Downloads> get downloads => _downloads;
+  late final _preview = _value<ImportPreview?>(null);
   @override
-  late final Read<Eq> eq = _value((
+  Read<ImportPreview?> get importPreview => _preview;
+  bool deferSeek = false;
+  int? pendingSeek;
+  void flushSeek() {
+    deferSeek = false;
+    final ms = pendingSeek;
+    if (ms != null) {
+      pendingSeek = null;
+      _state(Status.paused, ms: ms);
+    }
+  }
+
+  Reply _like(TrackView t, bool on) {
+    final TrackView changed = (
+      trackId: t.trackId,
+      title: t.title,
+      romanizedTitle: t.romanizedTitle,
+      artists: t.artists,
+      album: t.album,
+      artwork: t.artwork,
+      durationMs: t.durationMs,
+      sourceLabel: t.sourceLabel,
+      versionLabel: t.versionLabel,
+      availability: t.availability,
+      reason: t.reason,
+      offlineState: t.offlineState,
+      liked: on,
+      inListenLater: t.inListenLater,
+    );
+    _catalog[_catalog.indexOf(t)] = changed;
+    final v = library.current;
+    _library.emit((
+      playlists: v.playlists,
+      folders: v.folders,
+      likedSongs: [
+        ...v.likedSongs.where((a) => a.trackId != t.trackId),
+        if (on) changed,
+      ],
+      localFiles: v.localFiles,
+      serverLibraries: v.serverLibraries,
+      listenLater: v.listenLater,
+      tags: v.tags,
+    ));
+    final q = queue.current;
+    final rows = <Entry>[
+      for (final e in q.entries)
+        e.track.trackId != t.trackId
+            ? e
+            : (
+                track: changed,
+                origin: e.origin,
+                pinned: e.pinned,
+                entryId: e.entryId,
+                recommendationReason: e.recommendationReason,
+              ),
+    ];
+    _edit(rows);
+    if (playback.current.track?.trackId == t.trackId && q.currentIndex >= 0)
+      _state(playback.current.status, entry: rows[q.currentIndex]);
+    return Ack(createdId: 'feedback-${_serial++}');
+  }
+
+  void insert(Playlist p) {
+    final v = library.current;
+    _library.emit((
+      playlists: [...v.playlists, p],
+      folders: v.folders,
+      likedSongs: v.likedSongs,
+      localFiles: v.localFiles,
+      serverLibraries: v.serverLibraries,
+      listenLater: v.listenLater,
+      tags: v.tags,
+    ));
+    _playlist[p.playlistId]?.emit(p);
+  }
+
+  Downloads _tiles() {
+    final lists = library.current.playlists.where(
+      (p) => _pinned.contains(p.playlistId),
+    );
+    DownloadItem item(TrackView t) {
+      final missing = _missing.contains(t.trackId);
+      return (
+        track: t,
+        state: missing ? OfflineState.failed : OfflineState.ready,
+        reason: missing ? t.reason ?? 'Waiting for Wi-Fi' : null,
+        pinReasons: (
+          manual: _manual.contains(t.trackId),
+          automatic: false,
+          playlistIds: [
+            for (final p in lists)
+              if (p.entries.any((e) => e.track.trackId == t.trackId))
+                p.playlistId,
+          ],
+        ),
+      );
+    }
+
+    Tile tile(String? id, String name, List<DownloadItem> items) => (
+      playlistId: id,
+      title: name,
+      items: items,
+      total: items.length,
+      ready: items.where((e) => e.state == OfflineState.ready).length,
+    );
+    final local = _catalog
+        .map(item)
+        .where(
+          (i) =>
+              i.state == OfflineState.ready &&
+              (i.pinReasons.manual || i.pinReasons.playlistIds.isNotEmpty),
+        )
+        .toList();
+    return (
+      storageUsed: local.length * 4800000,
+      storageLimit: downloadSettings.current.storageLimit,
+      tiles: [
+        tile(null, 'Offline Library', local),
+        for (final p in lists)
+          tile(
+            p.playlistId,
+            p.title,
+            p.entries.map((e) => item(e.track)).toList(),
+          ),
+      ],
+    );
+  }
+
+  List<Extra> _extras(String id) => [
+    for (final k in ExtraKind.values)
+      (
+        kind: k,
+        state: downloadSettings.current.extras[k] != true
+            ? ExtraState.off
+            : k == ExtraKind.lyrics
+            ? ExtraState.missing
+            : ExtraState.ready,
+        reason:
+            k == ExtraKind.lyrics && downloadSettings.current.extras[k] == true
+            ? 'No synced lyrics'
+            : null,
+        storageUsed:
+            k == ExtraKind.lyrics || downloadSettings.current.extras[k] != true
+            ? 0
+            : 42000,
+      ),
+  ];
+  final _extra = <String, _Value<List<Extra>>>{};
+  @override
+  Read<List<Extra>> offlineExtras(String trackId) =>
+      _extra.putIfAbsent(trackId, () => _value(_extras(trackId)));
+  @override
+  Read<Eq> get eq => _eq;
+  final _profiles = <String, List<double>>{
+    'Flat': List.filled(10, 0),
+    'Bass boost': [5, 6, 5, 2, 0, -1, 0, 0, 1, 1],
+    'Vocals': [-3, -2, -2, -1, 1, 3, 4, 2, 0, -1],
+    'Acoustic': [1, 2, 1, -1, 0, 2, 2, 1, 3, 1],
+    'Warm': [2, 3, 3, 2, 1, 0, -1, -2, -3, -4],
+    'Workout': [4, 5, 3, 0, -2, 0, 2, 3, 3, 2],
+    'Late night': [-4, -3, 0, 1, 2, 2, 1, 0, -2, -4],
+  };
+  Reply _tune({
+    bool? enabled,
+    String? name,
+    List<double>? bands,
+    double? preamp,
+    bool? headroom,
+    bool? bypass,
+    String? output,
+  }) {
+    final e = eq.current;
+    _eq.emit((
+      enabled: enabled ?? e.enabled,
+      presetNames: _profiles.keys.toList(),
+      activeProfile: name ?? e.activeProfile,
+      bandGains: List.unmodifiable(bands ?? e.bandGains),
+      preampDb: preamp ?? e.preampDb,
+      autoHeadroom: headroom ?? e.autoHeadroom,
+      bypass: bypass ?? e.bypass,
+      perOutputProfile: output ?? e.perOutputProfile,
+    ));
+    return ack;
+  }
+
+  late final _eq = _value<Eq>((
     enabled: false,
+    presetNames: _profiles.keys.toList(),
     activeProfile: 'Flat',
     bandGains: List<double>.filled(10, 0),
     preampDb: 0.0,
@@ -1097,9 +1316,6 @@ class FakeAppApi implements AppApi {
     bypass: false,
     perOutputProfile: 'Flat',
   ));
-  late final _extra = _value<List<Extra>>([]);
-  @override
-  Read<List<Extra>> offlineExtras(String trackId) => _extra;
   late final _words = _value<Lyrics>((
     plain: null,
     lines: [],
@@ -1128,7 +1344,7 @@ class FakeAppApi implements AppApi {
   void setOffline(bool offline) {
     _net.emit((
       state: offline ? Connection.offline : Connection.online,
-      lastChange: DateTime.now(),
+      lastChange: DateTime.now().millisecondsSinceEpoch,
     ));
     _sources.emit([
       (
@@ -1138,10 +1354,10 @@ class FakeAppApi implements AppApi {
         message: offline ? 'Offline' : 'Available',
       ),
     ]);
-    _find(search.current.query);
+    _find(search.current.query, search.current.kind);
   }
 
-  List<List<TrackView>> _groups(String q) {
+  List<SearchGroup> _groups(String q) {
     final groups = <String, List<TrackView>>{};
     for (final t in samples) {
       if (connectivity.current.state == Connection.offline &&
@@ -1155,20 +1371,67 @@ class FakeAppApi implements AppApi {
             (t) => [
               t.title,
               t.romanizedTitle ?? '',
-              ...t.artists,
-              t.album,
+              ...t.artists.map((a) => a.name),
+              t.album.title,
               t.versionLabel,
             ].join(' ').toLowerCase().contains(q.toLowerCase().trim()),
+          ),
+        )
+        .map<SearchGroup>(
+          (g) => (
+            recordingId: 'rec-${g.first.trackId}',
+            primary: g.first,
+            versions: [
+              for (final t in g)
+                (
+                  kind: t == g.first ? VersionKind.original : VersionKind.live,
+                  track: t,
+                ),
+            ],
           ),
         )
         .toList();
   }
 
-  void _find(String q) {
+  List<MediaItem> _other(String q, SearchKind k) {
+    final items = <String, MediaItem>{};
+    void add(MediaKind kind, String id, String title) {
+      if (title.toLowerCase().contains(q.trim().toLowerCase()))
+        items[id] = (
+          kind: kind,
+          id: id,
+          title: title,
+          romanizedTitle: null,
+          subtitle: kind.name,
+          artwork: null,
+          track: null,
+        );
+    }
+
+    for (final t in samples) {
+      if (k == SearchKind.all || k == SearchKind.artists)
+        for (final a in t.artists) {
+          add(MediaKind.artist, a.artistId, a.name);
+        }
+      if (k == SearchKind.all || k == SearchKind.albums)
+        add(MediaKind.album, t.album.albumId!, t.album.title);
+    }
+    if (k == SearchKind.all || k == SearchKind.playlists)
+      for (final p in library.current.playlists) {
+        add(MediaKind.playlist, p.playlistId, p.title);
+      }
+    return items.values.toList();
+  }
+
+  void _find(String q, SearchKind kind) {
     _lookup?.cancel();
     void send(bool loading) => _search.emit((
       query: q,
-      items: loading ? [] : _groups(q),
+      kind: kind,
+      items: loading ? [] : _other(q, kind),
+      groups: !loading && (kind == SearchKind.all || kind == SearchKind.songs)
+          ? _groups(q)
+          : [],
       sources: sources.current,
       loading: loading,
       hasMore: false,
@@ -1215,7 +1478,7 @@ class FakeAppApi implements AppApi {
     final p = playback.current;
     return (p.positionMs +
             (p.status == Status.playing
-                ? DateTime.now().difference(p.sampledAt).inMilliseconds
+                ? DateTime.now().millisecondsSinceEpoch - p.sampledAt
                 : 0))
         .clamp(0, p.durationMs);
   }
@@ -1235,7 +1498,7 @@ class FakeAppApi implements AppApi {
       entryId: entry?.entryId ?? p.entryId,
       track: t,
       positionMs: ms ?? _at(),
-      sampledAt: DateTime.now(),
+      sampledAt: DateTime.now().millisecondsSinceEpoch,
       durationMs: t?.durationMs ?? 0,
       volume: volume ?? p.volume,
       outputRouteName: route ?? p.outputRouteName,
@@ -1256,7 +1519,7 @@ class FakeAppApi implements AppApi {
     if (i < 0 || i >= rows.length) return const Rejected(ErrorCode.not_found);
     final e = rows[i];
     if (e.track.availability == Availability.unavailable)
-      return const Rejected(ErrorCode.unavailable);
+      return Rejected(ErrorCode.unavailable, e.track.reason ?? 'Unavailable');
     if (connectivity.current.state == Connection.offline &&
         e.track.offlineState != OfflineState.ready)
       return const Rejected(ErrorCode.offline);
@@ -1278,7 +1541,7 @@ class _Commands implements Commands {
   final FakeAppApi f;
   QueueView get q => f.queue.current;
   TrackView? track(String id) =>
-      samples.where((t) => t.trackId == id).firstOrNull;
+      f._catalog.where((t) => t.trackId == id).firstOrNull;
   @override
   Future<Reply> play({
     required String commandId,
@@ -1290,7 +1553,7 @@ class _Commands implements Commands {
       final t = track(trackId);
       if (t == null) return const Rejected(ErrorCode.not_found);
       if (t.availability == Availability.unavailable)
-        return const Rejected(ErrorCode.unavailable);
+        return Rejected(ErrorCode.unavailable, t.reason ?? 'Unavailable');
       if (f.connectivity.current.state == Connection.offline &&
           t.offlineState != OfflineState.ready)
         return const Rejected(ErrorCode.offline);
@@ -1310,7 +1573,18 @@ class _Commands implements Commands {
     required int startIndex,
     required bool shuffle,
   }) async {
-    return unsupported;
+    final p = f.playlist(id).current;
+    if (p == null ||
+        p.entries.isEmpty ||
+        startIndex < 0 ||
+        startIndex >= p.entries.length)
+      return invalid;
+    f._edit(
+      [for (final e in p.entries) f._make(e.track)],
+      index: startIndex,
+      shuffle: shuffle ? Shuffle.tracks : Shuffle.off,
+    );
+    return f._play(startIndex);
   }
 
   @override
@@ -1331,6 +1605,10 @@ class _Commands implements Commands {
   @override
   Future<Reply> seek({required String commandId, required int ms}) async {
     if (ms < 0 || ms > f.playback.current.durationMs) return invalid;
+    if (f.deferSeek) {
+      f.pendingSeek = ms;
+      return ack;
+    }
     f._state(
       f.playback.current.status == Status.playing
           ? Status.playing
@@ -1429,9 +1707,25 @@ class _Commands implements Commands {
   }) async {
     return f._check(expectedRevision, (rows) {
       final i = rows.indexWhere((e) => e.entryId == entryId);
-      if (i < 0 || i == q.currentIndex) return invalid;
+      if (i < 0) return invalid;
+      final active = i == q.currentIndex;
       rows.removeAt(i);
       f._edit(rows);
+      if (!active) return ack;
+      if (i < rows.length) return f._play(i);
+      f._state(Status.ended);
+      final p = f.playback.current;
+      f._playback.emit((
+        entryId: null,
+        track: null,
+        status: Status.ended,
+        positionMs: 0,
+        durationMs: 0,
+        sampledAt: p.sampledAt,
+        volume: p.volume,
+        outputRouteName: p.outputRouteName,
+        errorCode: null,
+      ));
       return ack;
     });
   }
@@ -1568,7 +1862,7 @@ class _Commands implements Commands {
         (ruleId: commandId, trackA: a, trackB: b),
       ]);
       f._edit(rows);
-      return ack;
+      return Ack(createdId: commandId);
     });
   }
 
@@ -1628,14 +1922,17 @@ class _Commands implements Commands {
   Future<Reply> search({
     required String commandId,
     required String query,
-    String? kind,
+    SearchKind kind = SearchKind.all,
   }) async {
-    f._find(query);
+    f._find(query, kind);
     return ack;
   }
 
   @override
-  Future<Reply> loadMore({required String commandId}) async {
+  Future<Reply> loadMore({
+    required String commandId,
+    required LoadTarget target,
+  }) async {
     return const Rejected(ErrorCode.not_found);
   }
 
@@ -1644,7 +1941,7 @@ class _Commands implements Commands {
     required String commandId,
     required String text,
   }) async {
-    return unsupported;
+    return previewImport(commandId: commandId, link: text);
   }
 
   @override
@@ -1760,7 +2057,10 @@ class _Commands implements Commands {
     required String name,
     String? folderId,
   }) async {
-    return unsupported;
+    if (name.trim().isEmpty) return invalid;
+    final list = f.makeList(name, []);
+    f.insert(list);
+    return Ack(createdId: list.playlistId);
   }
 
   @override
@@ -1842,12 +2142,19 @@ class _Commands implements Commands {
   }
 
   @override
-  Future<Reply> renameFolder({required String commandId}) async {
+  Future<Reply> renameFolder({
+    required String commandId,
+    required String folderId,
+    required String name,
+  }) async {
     return unsupported;
   }
 
   @override
-  Future<Reply> deleteFolder({required String commandId}) async {
+  Future<Reply> deleteFolder({
+    required String commandId,
+    required String folderId,
+  }) async {
     return unsupported;
   }
 
@@ -1870,12 +2177,19 @@ class _Commands implements Commands {
   }
 
   @override
-  Future<Reply> renameTag({required String commandId}) async {
+  Future<Reply> renameTag({
+    required String commandId,
+    required String tagId,
+    required String name,
+  }) async {
     return unsupported;
   }
 
   @override
-  Future<Reply> deleteTag({required String commandId}) async {
+  Future<Reply> deleteTag({
+    required String commandId,
+    required String tagId,
+  }) async {
     return unsupported;
   }
 
@@ -1956,7 +2270,10 @@ class _Commands implements Commands {
     required String commandId,
     required String trackId,
   }) async {
-    return unsupported;
+    if (track(trackId) == null) return invalid;
+    f._manual.add(trackId);
+    f._downloads.emit(f._tiles());
+    return ack;
   }
 
   @override
@@ -1964,7 +2281,9 @@ class _Commands implements Commands {
     required String commandId,
     required String trackId,
   }) async {
-    return unsupported;
+    f._manual.remove(trackId);
+    f._downloads.emit(f._tiles());
+    return ack;
   }
 
   @override
@@ -1980,7 +2299,9 @@ class _Commands implements Commands {
     required String commandId,
     required String playlistId,
   }) async {
-    return unsupported;
+    f._pinned.add(playlistId);
+    f._downloads.emit(f._tiles());
+    return ack;
   }
 
   @override
@@ -1988,7 +2309,9 @@ class _Commands implements Commands {
     required String commandId,
     required String playlistId,
   }) async {
-    return unsupported;
+    f._pinned.remove(playlistId);
+    f._downloads.emit(f._tiles());
+    return ack;
   }
 
   @override
@@ -1996,7 +2319,9 @@ class _Commands implements Commands {
     required String commandId,
     required String playlistId,
   }) async {
-    return unsupported;
+    f._missing.remove('t39');
+    f._downloads.emit(f._tiles());
+    return ack;
   }
 
   @override
@@ -2006,7 +2331,24 @@ class _Commands implements Commands {
     required bool on,
     required bool applyToExisting,
   }) async {
-    return unsupported;
+    final s = f.downloadSettings.current;
+    if (!applyToExisting) {
+      for (final i in f.downloads.current.tiles.first.items) {
+        f.offlineExtras(i.track.trackId);
+      }
+    }
+    f._downloadSettings.emit((
+      quality: s.quality,
+      wifiOnly: s.wifiOnly,
+      storageLimit: s.storageLimit,
+      extras: {...s.extras, kind: on},
+    ));
+    if (applyToExisting) {
+      for (final entry in f._extra.entries) {
+        entry.value.emit(f._extras(entry.key));
+      }
+    }
+    return ack;
   }
 
   @override
@@ -2014,7 +2356,15 @@ class _Commands implements Commands {
     required String commandId,
     required Quality quality,
   }) async {
-    return unsupported;
+    final d = f.downloadSettings.current;
+    f._downloadSettings.emit((
+      quality: quality,
+      wifiOnly: d.wifiOnly,
+      storageLimit: d.storageLimit,
+      extras: d.extras,
+    ));
+    f._downloads.emit(f._tiles());
+    return ack;
   }
 
   @override
@@ -2022,7 +2372,15 @@ class _Commands implements Commands {
     required String commandId,
     required bool on,
   }) async {
-    return unsupported;
+    final d = f.downloadSettings.current;
+    f._downloadSettings.emit((
+      quality: d.quality,
+      wifiOnly: on,
+      storageLimit: d.storageLimit,
+      extras: d.extras,
+    ));
+    f._downloads.emit(f._tiles());
+    return ack;
   }
 
   @override
@@ -2030,7 +2388,15 @@ class _Commands implements Commands {
     required String commandId,
     required int bytes,
   }) async {
-    return unsupported;
+    final d = f.downloadSettings.current;
+    f._downloadSettings.emit((
+      quality: d.quality,
+      wifiOnly: d.wifiOnly,
+      storageLimit: bytes,
+      extras: d.extras,
+    ));
+    f._downloads.emit(f._tiles());
+    return ack;
   }
 
   @override
@@ -2125,7 +2491,45 @@ class _Commands implements Commands {
     required String link,
     LinkKind? kindHint,
   }) async {
-    return unsupported;
+    final uri = Uri.tryParse(link.trim());
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty)
+      return invalid;
+    if (uri.host.contains('spotify')) return unsupported;
+    if (f.connectivity.current.state == Connection.offline)
+      return const Rejected(ErrorCode.offline);
+    final pl =
+        kindHint == LinkKind.playlist ||
+        kindHint == null &&
+            (uri.path.contains('playlist') ||
+                uri.queryParameters.containsKey('list'));
+    final tracks = pl ? samples : [samples.first];
+    final title = pl ? 'Evening drive' : tracks.first.title;
+    f._preview.emit((
+      previewId: commandId,
+      linkType: pl ? LinkKind.playlist : LinkKind.song,
+      source: 'Preview provider',
+      title: title,
+      artwork: tracks.first.artwork,
+      owner: 'Mira Vale',
+      itemCount: tracks.length,
+      rows: [
+        for (final t in tracks)
+          (
+            rowId: t.trackId,
+            track: t,
+            reason: t.reason,
+            duplicate: t.trackId == 't2',
+            proposedMatch: t.reason == null ? t : null,
+            confidence: t.reason == null ? 1.0 : null,
+            alternatives: <TrackView>[],
+          ),
+      ],
+      suggestedLocalName: title,
+    ));
+    return Ack(createdId: commandId);
   }
 
   @override
@@ -2145,7 +2549,17 @@ class _Commands implements Commands {
     required String previewId,
     required String localName,
   }) async {
-    return unsupported;
+    final p = f.importPreview.current;
+    if (p == null || p.previewId != previewId || localName.trim().isEmpty)
+      return invalid;
+    final list = f.makeList(
+      localName,
+      p.rows.map((r) => r.track).toList(),
+      owner: p.source,
+    );
+    f.insert(list);
+    f._preview.emit(null);
+    return Ack(createdId: list.playlistId);
   }
 
   @override
@@ -2359,7 +2773,7 @@ class _Commands implements Commands {
     required String commandId,
     required bool enabled,
   }) async {
-    return unsupported;
+    return f._tune(enabled: enabled);
   }
 
   @override
@@ -2367,7 +2781,8 @@ class _Commands implements Commands {
     required String commandId,
     required String name,
   }) async {
-    return unsupported;
+    if (!f._profiles.containsKey(name)) return invalid;
+    return f._tune(enabled: true, name: name, bands: f._profiles[name]);
   }
 
   @override
@@ -2376,12 +2791,17 @@ class _Commands implements Commands {
     required int index,
     required double gainDb,
   }) async {
-    return unsupported;
+    if (index < 0 || index > 9 || !gainDb.isFinite || gainDb.abs() > 12)
+      return invalid;
+    final bands = [...f.eq.current.bandGains];
+    bands[index] = gainDb;
+    return f._tune(enabled: true, name: 'Custom', bands: bands);
   }
 
   @override
   Future<Reply> saveCustomEq({required String commandId}) async {
-    return unsupported;
+    f._profiles['Custom'] = f.eq.current.bandGains;
+    return f._tune(name: 'Custom');
   }
 
   @override
@@ -2389,7 +2809,8 @@ class _Commands implements Commands {
     required String commandId,
     required double db,
   }) async {
-    return unsupported;
+    if (!db.isFinite || db > 0 || db < -12) return invalid;
+    return f._tune(preamp: db);
   }
 
   @override
@@ -2397,7 +2818,7 @@ class _Commands implements Commands {
     required String commandId,
     required bool on,
   }) async {
-    return unsupported;
+    return f._tune(headroom: on);
   }
 
   @override
@@ -2405,7 +2826,7 @@ class _Commands implements Commands {
     required String commandId,
     required bool on,
   }) async {
-    return unsupported;
+    return f._tune(bypass: on);
   }
 
   @override
@@ -2414,7 +2835,19 @@ class _Commands implements Commands {
     required String outputId,
     required String profile,
   }) async {
-    return unsupported;
+    final s = f.outputs.current;
+    if (outputId != s.selected) return invalid;
+    f._outputs.emit((
+      selected: s.selected,
+      available: [
+        for (final o in s.available)
+          if (o.id == outputId)
+            (id: o.id, name: o.name, kind: o.kind, eqProfile: profile)
+          else
+            o,
+      ],
+    ));
+    return f._tune(output: profile);
   }
 
   @override
@@ -2438,7 +2871,9 @@ class _Commands implements Commands {
     required String commandId,
     required String trackId,
   }) async {
-    return unsupported;
+    final t = track(trackId);
+    if (t == null) return invalid;
+    return f._like(t, true);
   }
 
   @override
@@ -2446,7 +2881,9 @@ class _Commands implements Commands {
     required String commandId,
     required String trackId,
   }) async {
-    return unsupported;
+    final t = track(trackId);
+    if (t == null) return invalid;
+    return f._like(t, false);
   }
 
   @override
@@ -2546,7 +2983,15 @@ class _Commands implements Commands {
     required String commandId,
     required bool on,
   }) async {
-    return unsupported;
+    final s = f.session.current;
+    f._session.emit((
+      privateMode: on,
+      outsideRequests: s.outsideRequests,
+      sleepTimer: s.sleepTimer,
+      familiarPercent: s.familiarPercent,
+      sleepTimerRemaining: s.sleepTimerRemaining,
+    ));
+    return ack;
   }
 
   @override
@@ -2554,7 +2999,16 @@ class _Commands implements Commands {
     required String commandId,
     required int familiarPercent,
   }) async {
-    return unsupported;
+    if (familiarPercent < 0 || familiarPercent > 100) return invalid;
+    final s = f.session.current;
+    f._session.emit((
+      privateMode: s.privateMode,
+      outsideRequests: s.outsideRequests,
+      sleepTimer: s.sleepTimer,
+      familiarPercent: familiarPercent,
+      sleepTimerRemaining: s.sleepTimerRemaining,
+    ));
+    return ack;
   }
 
   @override
@@ -2677,7 +3131,17 @@ class _Commands implements Commands {
     required String commandId,
     required bool on,
   }) async {
-    return unsupported;
+    final s = f.settings.current;
+    f._settings.emit((
+      scriptDisplay: s.scriptDisplay,
+      translationLanguage: s.translationLanguage,
+      crashReports: on,
+      scrobblingSummary: s.scrobblingSummary,
+      discordStatus: s.discordStatus,
+      startupBehaviour: s.startupBehaviour,
+      language: s.language,
+    ));
+    return ack;
   }
 
   @override

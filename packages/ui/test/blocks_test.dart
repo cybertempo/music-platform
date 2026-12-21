@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:app_api/app_api.dart';
 import 'package:app_api/testing/fake_app_api.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -40,77 +41,118 @@ void main() {
       }
     }
   });
-  for (final slot in Slot.values) {
+  final parts = <String, Block>{
+    'artwork': (c, l) =>
+        l.parts.artwork(c, l, l.api.playback.current.track!, 160),
+    'meta': (c, l) => l.parts.meta(c, l, l.api.playback.current.track!, true),
+    'playButton': (c, l) => l.parts.playButton(c, l, l.api.playback.current),
+    'transport': (c, l) => l.parts.transport(c, l, l.api.playback.current),
+    'volume': (c, l) => l.parts.volume(c, l, l.api.playback.current),
+    'seekBar': (c, l) => l.parts.seekBar(c, l, l.api.playback.current),
+    'queueRow': (c, l) => l.parts.queueRow(c, l, l.api.queue.current, 0),
+    'searchGroup': (c, l) =>
+        l.parts.searchGroup(c, l, l.api.search.current.groups.first),
+    'versionPicker': (c, l) => l.parts.versionPicker(
+      c,
+      l,
+      l.api.playback.current.track!,
+      VersionKind.original,
+    ),
+    'endControl': (c, l) => l.parts.endControl(c, l, l.api.queue.current),
+  };
+  for (final name in [...Slot.values.map((s) => s.name), ...parts.keys]) {
+    final slot = Slot.values.where((s) => s.name == name).firstOrNull;
     for (final wide in [false, true]) {
       for (final brightness in Brightness.values) {
-        testWidgets(
-          '${slot.name} ${brightness.name} ${wide ? 'desktop' : 'phone'}',
-          (tester) async {
-            final api = FakeAppApi();
-            addTearDown(api.dispose);
-            final l = Luma(
-              api,
-              (h) => Image.asset(
-                'assets/cover${(h as SampleArt).index}.jpg',
-                fit: BoxFit.cover,
-              ),
+        testWidgets('$name ${brightness.name} ${wide ? 'desktop' : 'phone'}', (
+          tester,
+        ) async {
+          final api = FakeAppApi();
+          addTearDown(api.dispose);
+          if (name == 'sources') api.setOffline(true);
+          if (name == 'eq')
+            await api.commands.selectEqPreset(
+              commandId: 'eq',
+              name: 'Bass boost',
             );
-            tester.view.devicePixelRatio = 1;
-            tester.view.physicalSize = Size(
-              wide ? 1120 : 390,
-              slot == Slot.mini ? 120 : 844,
+          if (name == 'importLink')
+            await api.commands.previewImport(
+              commandId: 'fixture',
+              link: Uri.https('example.invalid', 'playlist').toString(),
             );
-            addTearDown(tester.view.reset);
-            Future<void> paint(double scale) async {
-              await tester.pumpWidget(
-                MaterialApp(
-                  debugShowCheckedModeBanner: false,
-                  theme: skin(brightness),
-                  home: Builder(
-                    builder: (c) => MediaQuery(
-                      data: MediaQuery.of(c)
-                          .copyWith(textScaler: TextScaler.linear(scale)),
-                      child: Scaffold(
-                        body: Align(
-                          alignment: Alignment.topCenter,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: wide ? 760 : 390,
-                            ),
-                            child: l.block(slot),
+          final l = Luma(
+            api,
+            (h) => Image.asset(
+              'assets/cover${(h as SampleArt).index}.jpg',
+              fit: BoxFit.cover,
+            ),
+          );
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = Size(
+            wide ? 1120 : 390,
+            name == 'mini' ? 120 : 844,
+          );
+          addTearDown(tester.view.reset);
+          Future<void> paint(double scale) async {
+            await tester.pumpWidget(
+              MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: skin(brightness),
+                home: Builder(
+                  builder: (c) => MediaQuery(
+                    data: MediaQuery.of(c)
+                        .copyWith(textScaler: TextScaler.linear(scale)),
+                    child: Scaffold(
+                      body: Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: wide
+                                ? (name == 'desktop' ? 1120 : 760)
+                                : 390,
                           ),
+                          child: slot == null
+                              ? Builder(builder: (c) => parts[name]!(c, l))
+                              : l.block(slot),
                         ),
                       ),
                     ),
                   ),
                 ),
-              );
-              await tester.pumpAndSettle();
-            }
-
-            await paint(1);
-            await tester.runAsync(() async {
-              await Future.wait([
-                for (int i = 0; i < 8; i++)
-                  precacheImage(
-                    AssetImage('assets/cover$i.jpg'),
-                    tester.element(find.byType(Scaffold)),
-                  ),
-              ]);
-            });
-            await tester.pumpAndSettle();
-            await expectLater(
-              find.byType(Scaffold),
-              matchesGoldenFile(
-                'goldens/${slot.name}-${wide ? 'desktop' : 'phone'}-${brightness.name}.png',
               ),
             );
-            if (slot == Slot.mini)
-              tester.view.physicalSize = const Size(360, 260);
-            await paint(2);
-            expect(tester.takeException(), isNull);
-          },
-        );
+            await tester.pumpAndSettle();
+          }
+
+          await paint(1);
+          final label = const {
+            'volume': 'Volume',
+            'seekBar': 'Playback position',
+            'versionPicker': 'Version picker',
+            'queueRow': 'Mazha',
+          }[name];
+          if (label != null)
+            expect(find.bySemanticsLabel(RegExp(label)), findsWidgets);
+          await tester.runAsync(() async {
+            await Future.wait([
+              for (int i = 0; i < 8; i++)
+                precacheImage(
+                  AssetImage('assets/cover$i.jpg'),
+                  tester.element(find.byType(Scaffold)),
+                ),
+            ]);
+          });
+          await tester.pumpAndSettle();
+          await expectLater(
+            find.byType(Scaffold),
+            matchesGoldenFile(
+              'goldens/$name-${wide ? 'desktop' : 'phone'}-${brightness.name}.png',
+            ),
+          );
+          if (name == 'mini') tester.view.physicalSize = const Size(360, 260);
+          await paint(2);
+          expect(tester.takeException(), isNull);
+        });
       }
     }
   }
@@ -125,10 +167,70 @@ void main() {
     await t.enterText(find.byType(TextFormField), 'Mazha');
     await t.pump(const Duration(milliseconds: 300));
     await t.pumpAndSettle();
-    expect(api.search.current.items.single.length, 2);
+    expect(api.search.current.groups.single.versions.length, 2);
     api.rejectNextEdit();
     await t.tap(find.byTooltip('Play next · മഴ').first);
     await t.pumpAndSettle();
     expect(find.textContaining('Queue changed'), findsOneWidget);
+  });
+
+  testWidgets('seek retains draft until a newer sample', (t) async {
+    final f = FakeAppApi()..deferSeek = true;
+    addTearDown(f.dispose);
+    final l = Luma(f, (_) => const SizedBox());
+    await t.pumpWidget(
+      MaterialApp(
+        theme: skin(Brightness.dark, oled: true),
+        home: Scaffold(body: l.block(Slot.player)),
+      ),
+    );
+    await t.pumpAndSettle();
+    Slider seek() => t.widget<Slider>(find.byType(Slider).first);
+    seek().onChanged!(90000);
+    seek().onChangeEnd!(90000);
+    await t.pump();
+    expect(seek().value, 90000);
+    expect(f.playback.current.positionMs, 42000);
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 3)),
+    );
+    f.flushSeek();
+    await t.pumpAndSettle();
+    expect(f.playback.current.positionMs, 90000);
+    await f.commands.seekBy(commandId: 'update', ms: 5000);
+    await t.pumpAndSettle();
+    expect(seek().value, 95000);
+  });
+  testWidgets('semantics debugger and fallback playlist picker', (t) async {
+    final f = FakeAppApi();
+    addTearDown(f.dispose);
+    final l = Luma(f, (_) => const SizedBox());
+    await t.pumpWidget(
+      MaterialApp(
+        showSemanticsDebugger: true,
+        home: Scaffold(
+          body: Builder(
+            builder: (c) => l.parts.endControl(c, l, f.queue.current),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (c) => l.parts.endControl(c, l, f.queue.current),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Play fallback playlist'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Slow mornings'));
+    await t.pumpAndSettle();
+    expect(f.queue.current.playlistId, 'slow');
   });
 }

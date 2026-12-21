@@ -31,13 +31,14 @@ sealed class Reply {
 }
 
 final class Ack extends Reply {
-  const Ack();
+  final String? createdId;
+  const Ack({this.createdId});
 }
 
 final class Rejected extends Reply {
   final ErrorCode reason;
   final String message;
-  final Duration? retryAfter;
+  final int? retryAfter;
   const Rejected(this.reason, [this.message = '', this.retryAfter]);
 }
 
@@ -84,8 +85,8 @@ typedef TrackView = ({
   String trackId,
   String title,
   String? romanizedTitle,
-  List<String> artists,
-  String album,
+  List<ArtistRef> artists,
+  AlbumRef album,
   ArtworkHandle? artwork,
   int durationMs,
   String sourceLabel,
@@ -101,7 +102,7 @@ typedef Playback = ({
   String? entryId,
   TrackView? track,
   int positionMs,
-  DateTime sampledAt,
+  int sampledAt,
   int durationMs,
   int volume,
   String outputRouteName,
@@ -133,7 +134,9 @@ typedef SourceStatus = ({
 });
 typedef SearchView = ({
   String query,
-  List<List<TrackView>> items,
+  SearchKind kind,
+  List<SearchGroup> groups,
+  List<MediaItem> items,
   List<SourceStatus> sources,
   bool loading,
   bool hasMore,
@@ -218,6 +221,7 @@ typedef Pulse = ({
 typedef Eq = ({
   bool enabled,
   String activeProfile,
+  List<String> presetNames,
   List<double> bandGains,
   double preampDb,
   bool autoHeadroom,
@@ -228,10 +232,10 @@ typedef Session = ({
   bool privateMode,
   List<String> outsideRequests,
   int familiarPercent,
-  Duration? sleepTimerRemaining,
+  int? sleepTimerRemaining,
   SleepTimer sleepTimer,
 });
-typedef Connectivity = ({Connection state, DateTime lastChange});
+typedef Connectivity = ({Connection state, int lastChange});
 typedef LyricLine = ({int startMs, String text, String? secondLine});
 typedef Lyrics = ({
   String? plain,
@@ -264,7 +268,7 @@ typedef Shelf = ({
   String shelfId,
   String kind,
   String title,
-  List<Object> items,
+  List<MediaItem> items,
   bool loading,
   ErrorCode? error,
 });
@@ -313,7 +317,7 @@ typedef Details = ({
 typedef HistoryEvent = ({
   String eventId,
   TrackView track,
-  DateTime playedAt,
+  int playedAt,
   int playedMs,
   bool manual,
   String device,
@@ -322,7 +326,7 @@ typedef LocalFolder = ({
   String folderId,
   String displayLabel,
   int trackCount,
-  DateTime? lastScan,
+  int? lastScan,
   bool scanning,
   double progress,
   List<String> errors,
@@ -334,7 +338,7 @@ typedef Notice = ({
   String kind,
   String textCode,
   List<String> relatedIds,
-  DateTime expiresAt,
+  int expiresAt,
 });
 typedef DownloadSettings = ({
   Quality quality,
@@ -387,7 +391,7 @@ class Condition extends Rule {
 typedef SmartOptions = ({
   String sort,
   int? count,
-  int? targetDurationMs,
+  int? targetintMs,
   int? maxPerArtist,
   int? maxPerSinger,
   String refresh,
@@ -406,7 +410,7 @@ typedef Server = ({
   String addressLabel,
   bool signedIn,
   String reachability,
-  DateTime? lastCheck,
+  int? lastCheck,
   bool writableShare,
 });
 typedef ImportJob = ({
@@ -427,7 +431,7 @@ typedef Device = ({
   String name,
   String platform,
   bool online,
-  DateTime? lastSeen,
+  int? lastSeen,
   TrackView? playing,
 });
 typedef Helper = ({
@@ -500,7 +504,7 @@ abstract interface class AppApi {
       ({
         RuleGroup rules,
         SmartOptions options,
-        DateTime lastRefreshed,
+        int lastRefreshed,
         Map<String, int> missingValues,
       })
     >
@@ -622,29 +626,21 @@ abstract interface class AppApi {
         int familiarPercent,
         Map<String, bool> sources,
         bool learningPaused,
-        Duration artistCooldown,
-        Duration trackCooldown,
+        int artistCooldown,
+        int trackCooldown,
         bool targetRelaxed,
       })
     >
   >
   get recommendation;
   Read<
-    AvailabilityResult<
-      List<({String blockId, String target, DateTime createdAt})>
-    >
+    AvailabilityResult<List<({String blockId, String target, int createdAt})>>
   >
   get blocks;
   Read<
     AvailabilityResult<
       List<
-        ({
-          String feedbackId,
-          String kind,
-          String target,
-          String aspect,
-          DateTime at,
-        })
+        ({String feedbackId, String kind, String target, String aspect, int at})
       >
     >
   >
@@ -670,7 +666,7 @@ abstract interface class AppApi {
   get devices;
   Read<
     AvailabilityResult<
-      ({String state, String? code, DateTime? expiresAt, String? reason})
+      ({String state, String? code, int? expiresAt, String? reason})
     >
   >
   get pairing;
@@ -684,7 +680,7 @@ abstract interface class AppApi {
   Read<
     AvailabilityResult<
       ({
-        DateTime lastSync,
+        int lastSync,
         int pending,
         int resolved,
         List<String> recent,
@@ -699,12 +695,7 @@ abstract interface class AppApi {
   get scrobbling;
   Read<
     AvailabilityResult<
-      ({
-        DateTime? lastExport,
-        String? label,
-        String restoreState,
-        String? reason,
-      })
+      ({int? lastExport, String? label, String restoreState, String? reason})
     >
   >
   get backups;
@@ -723,6 +714,47 @@ abstract interface class AppApi {
   Read<Connectivity> get connectivity;
   Read<Lyrics> lyrics(String trackId);
   Commands get commands;
+}
+
+typedef ArtistRef = ({String artistId, String name, String? romanizedName});
+typedef AlbumRef = ({String? albumId, String title});
+
+enum SearchKind { all, songs, videos, albums, artists, playlists }
+
+enum VersionKind { original, live, cover, remix, video }
+
+enum MediaKind { track, album, playlist, artist }
+
+typedef MediaItem = ({
+  MediaKind kind,
+  String id,
+  String title,
+  String? romanizedTitle,
+  String subtitle,
+  ArtworkHandle? artwork,
+  TrackView? track,
+});
+typedef SearchGroup = ({
+  String recordingId,
+  TrackView primary,
+  List<({VersionKind kind, TrackView track})> versions,
+});
+
+sealed class LoadTarget {
+  String get kind;
+  String? get id;
+  const LoadTarget();
+  static const search = _Page('search');
+  static const history = _Page('history');
+  static LoadTarget playlist(String id) => _Page('playlist', id);
+  static LoadTarget homeShelf(String id) => _Page('homeShelf', id);
+  static LoadTarget exploreShelf(String id) => _Page('exploreShelf', id);
+}
+
+final class _Page extends LoadTarget {
+  final String kind;
+  final String? id;
+  const _Page(this.kind, [this.id]);
 }
 
 abstract interface class Commands {
@@ -829,9 +861,12 @@ abstract interface class Commands {
   Future<Reply> search({
     required String commandId,
     required String query,
-    String? kind,
+    SearchKind kind = SearchKind.all,
   });
-  Future<Reply> loadMore({required String commandId});
+  Future<Reply> loadMore({
+    required String commandId,
+    required LoadTarget target,
+  });
   Future<Reply> openLink({required String commandId, required String text});
   Future<Reply> clearRecentSearches({required String commandId});
   Future<Reply> removeRecentSearch({
@@ -926,8 +961,15 @@ abstract interface class Commands {
     required String name,
     String? parentId,
   });
-  Future<Reply> renameFolder({required String commandId});
-  Future<Reply> deleteFolder({required String commandId});
+  Future<Reply> renameFolder({
+    required String commandId,
+    required String folderId,
+    required String name,
+  });
+  Future<Reply> deleteFolder({
+    required String commandId,
+    required String folderId,
+  });
   Future<Reply> moveToFolder({
     required String commandId,
     String? playlistId,
@@ -935,8 +977,12 @@ abstract interface class Commands {
     String? parentId,
   });
   Future<Reply> createTag({required String commandId, required String name});
-  Future<Reply> renameTag({required String commandId});
-  Future<Reply> deleteTag({required String commandId});
+  Future<Reply> renameTag({
+    required String commandId,
+    required String tagId,
+    required String name,
+  });
+  Future<Reply> deleteTag({required String commandId, required String tagId});
   Future<Reply> tag({
     required String commandId,
     required List<String> trackIds,
