@@ -36,8 +36,12 @@ TrackView _song(
   artists: [(artistId: 'a-$artist', name: artist, romanizedName: null)],
   album: (albumId: 'al-$album', title: album),
   artwork: SampleArt(const [2, 1, 6, 3, 4, 7, 5, 0][id % 8]),
-  durationMs: 222000 - id * 3700,
-  sourceLabel: id == 2 ? 'Local' : 'Luma Radio',
+  durationMs: 222000 - (id % 40) * 3700,
+  sourceLabel: id == 2
+      ? 'Local'
+      : id == 38
+      ? 'Navidrome'
+      : 'Luma Radio',
   versionLabel: version,
   availability: id == 7 ? Availability.unavailable : Availability.available,
   reason: id == 7 ? 'Release removed' : null,
@@ -60,6 +64,9 @@ const ack = Ack(),
     invalid = Rejected(ErrorCode.invalid);
 
 class FakeAppApi implements AppApi {
+  /// Expands the library and queue for viewport stress tests.
+  FakeAppApi({this.catalogSize = 40}) : assert(catalogSize >= 40);
+  final int catalogSize;
   late final _outputs = _value<({List<Output> available, String selected})>((
     available: <Output>[
       (id: 'speaker', name: 'This device', kind: 'speaker', eqProfile: 'Flat'),
@@ -144,35 +151,54 @@ class FakeAppApi implements AppApi {
   Read<List<String>> get recentSearches => _recentSearches;
   final _artist = <String, _Value<Artist?>>{};
   @override
-  Read<Artist?> artist(String artistId) => _artist.putIfAbsent(
-    artistId,
-    () => _value<Artist?>((
-      name: samples.first.artists.first.name,
-      romanizedName: null,
-      artwork: samples.first.artwork,
-      topTracks: [samples.first],
-      albums: ['Monsoon Radio'],
-      singles: [],
-      appearsOn: [],
-      relatedArtists: [],
-      blocked: false,
-    )),
-  );
+  Read<Artist?> artist(String artistId) => _artist.putIfAbsent(artistId, () {
+    final tracks = _catalog
+        .where((t) => t.artists.any((a) => a.artistId == artistId))
+        .toList();
+    final a = tracks.firstOrNull?.artists.firstWhere(
+      (a) => a.artistId == artistId,
+    );
+    return _value<Artist?>(
+      a == null
+          ? null
+          : (
+              name: a.name,
+              romanizedName: a.romanizedName,
+              artwork: tracks.first.artwork,
+              topTracks: tracks,
+              albums: tracks.map((t) => t.album.title).toSet().toList(),
+              singles: [],
+              appearsOn: [],
+              relatedArtists: [],
+              blocked: false,
+            ),
+    );
+  });
   final _album = <String, _Value<Album?>>{};
   @override
-  Read<Album?> album(String albumId) => _album.putIfAbsent(
-    albumId,
-    () => _value<Album?>((
-      title: 'Monsoon Radio',
-      artists: [samples.first.artists.first.name],
-      year: 2026,
-      filmYear: null,
-      artwork: samples.first.artwork,
-      tracks: [samples.first],
-      totalDuration: 222000,
-      offlineState: null,
-    )),
-  );
+  Read<Album?> album(String albumId) => _album.putIfAbsent(albumId, () {
+    final tracks = _catalog.where((t) => t.album.albumId == albumId).toList();
+    return _value<Album?>(
+      tracks.isEmpty
+          ? null
+          : (
+              title: tracks.first.album.title,
+              artists: tracks
+                  .expand((t) => t.artists.map((a) => a.name))
+                  .toSet()
+                  .toList(),
+              year: 2026,
+              filmYear: null,
+              artwork: tracks.first.artwork,
+              tracks: tracks,
+              totalDuration: tracks.fold<int>(
+                0,
+                (sum, t) => sum + t.durationMs,
+              ),
+              offlineState: null,
+            ),
+    );
+  });
   final _playlist = <String, _Value<Playlist?>>{};
   @override
   Read<Playlist?> playlist(String playlistId) => _playlist.putIfAbsent(
@@ -1023,6 +1049,8 @@ class FakeAppApi implements AppApi {
     entries: List.unmodifiable([
       for (final i in [0, 1, 2, 3, 4, 5])
         _make(samples[i], i < 3 ? Origin.manual : Origin.radio),
+      if (catalogSize > 40)
+        for (final t in _catalog.skip(6)) _make(t),
     ]),
     currentIndex: 0,
     repeat: (mode: RepeatMode.off, count: null),
@@ -1033,9 +1061,25 @@ class FakeAppApi implements AppApi {
   ));
   @override
   Read<QueueView> get queue => _queue;
+  late final _wave = _value<AvailabilityResult<Waveform>>(
+    const Unsupported<Waveform>(),
+  );
+  @override
+  Read<AvailabilityResult<Waveform>> waveform(String trackId) => _wave;
+  late final _detail = _value<AvailabilityResult<WaveformDetail>>(
+    const Unsupported<WaveformDetail>(),
+  );
+  @override
+  Read<AvailabilityResult<WaveformDetail>> get waveformDetail => _detail;
+
   late final _sources = _value<List<SourceStatus>>([
     (
       source: 'Luma Radio',
+      reason: null,
+      retryAfter: null,
+      savedPlayable: true,
+      localPlayable: true,
+      navidromePlayable: true,
       browsingUp: true,
       audioUp: true,
       message: 'Available',
@@ -1043,15 +1087,7 @@ class FakeAppApi implements AppApi {
   ]);
   @override
   Read<List<SourceStatus>> get sources => _sources;
-  late final _search = _value<SearchView>((
-    query: '',
-    kind: SearchKind.all,
-    groups: _groups(''),
-    items: _other('', SearchKind.all),
-    sources: sources.current,
-    loading: false,
-    hasMore: false,
-  ));
+  late final _search = _value<SearchView>(_page('', SearchKind.all));
   @override
   Read<SearchView> get search => _search;
   late final _session = _value<Session>((
@@ -1071,10 +1107,10 @@ class FakeAppApi implements AppApi {
   Read<Connectivity> get connectivity => _net;
   late final _catalog = [
     ...samples,
-    for (int i = 8; i < 40; i++)
+    for (int i = 8; i < catalogSize; i++)
       _song(
         i,
-        '${const ['Moonlit', 'Autumn', 'Silent', 'Coastal'][i ~/ 10]} ${const ['Rain', 'Air', 'Hills', 'Garden', 'Shores', 'Sun', 'Moon', 'Forest', 'Wind', 'River'][i % 10]}',
+        '${const ['Moonlit', 'Autumn', 'Silent', 'Coastal'][(i ~/ 10) % 4]} ${const ['Rain', 'Air', 'Hills', 'Garden', 'Shores', 'Sun', 'Moon', 'Forest', 'Wind', 'River'][i % 10]}',
         null,
         'Mira Vale',
         'Fields',
@@ -1199,10 +1235,17 @@ class FakeAppApi implements AppApi {
     _playlist[p.playlistId]?.emit(p);
   }
 
+  Set<String> _verified = {};
   Downloads _tiles() {
     final lists = library.current.playlists.where(
       (p) => _pinned.contains(p.playlistId),
     );
+    final pins = <String, Set<String>>{};
+    for (final p in lists) {
+      for (final e in p.entries) {
+        (pins[e.track.trackId] ??= <String>{}).add(p.playlistId);
+      }
+    }
     DownloadItem item(TrackView t) {
       final missing = _missing.contains(t.trackId);
       return (
@@ -1212,16 +1255,12 @@ class FakeAppApi implements AppApi {
         pinReasons: (
           manual: _manual.contains(t.trackId),
           automatic: false,
-          playlistIds: [
-            for (final p in lists)
-              if (p.entries.any((e) => e.track.trackId == t.trackId))
-                p.playlistId,
-          ],
+          playlistIds: pins[t.trackId]?.toList() ?? const <String>[],
         ),
       );
     }
 
-    Tile tile(String? id, String name, List<DownloadItem> items) => (
+    Tile tile(String id, String name, List<DownloadItem> items) => (
       playlistId: id,
       title: name,
       items: items,
@@ -1236,11 +1275,12 @@ class FakeAppApi implements AppApi {
               (i.pinReasons.manual || i.pinReasons.playlistIds.isNotEmpty),
         )
         .toList();
+    _verified = local.map((x) => x.track.trackId).toSet();
     return (
       storageUsed: local.length * 4800000,
       storageLimit: downloadSettings.current.storageLimit,
       tiles: [
-        tile(null, 'Offline Library', local),
+        tile(offlineLibraryId, 'Offline Library', local),
         for (final p in lists)
           tile(
             p.playlistId,
@@ -1375,23 +1415,64 @@ class FakeAppApi implements AppApi {
       state: offline ? Connection.offline : Connection.online,
       lastChange: DateTime.now().millisecondsSinceEpoch,
     ));
+    setProviderOutage(offline ? SourceDownReason.offline : null);
+  }
+
+  void setProviderOutage(SourceDownReason? reason, {int? retryAfter}) {
     _sources.emit([
       (
         source: 'Luma Radio',
-        browsingUp: !offline,
-        audioUp: !offline,
-        message: offline ? 'Offline' : 'Available',
+        reason: reason,
+        retryAfter: reason == null ? null : retryAfter,
+        savedPlayable: true,
+        localPlayable: true,
+        navidromePlayable: true,
+        browsingUp: reason == null,
+        audioUp: reason == null,
+        message: switch (reason) {
+          null => 'Available',
+          SourceDownReason.offline => 'Offline',
+          SourceDownReason.rate_limited => 'Too many requests',
+          SourceDownReason.blocked_by_provider =>
+            'Provider requires verification',
+          SourceDownReason.extractor_outdated => 'Update required',
+          SourceDownReason.server_unreachable => 'Server unreachable',
+        },
       ),
     ]);
     _find(search.current.query, search.current.kind);
   }
 
+  bool _available(TrackView t) {
+    if (sources.current.first.audioUp) return true;
+    // Materialize the initial snapshot before consulting its verified-ID index.
+    if (downloads.current.tiles.isEmpty)
+      return t.sourceLabel == 'Local' || t.sourceLabel == 'Navidrome';
+    return t.sourceLabel == 'Local' ||
+        t.sourceLabel == 'Navidrome' ||
+        _verified.contains(t.trackId);
+  }
+
+  Rejected get _outage {
+    final src = sources.current.first;
+    return Rejected(
+      switch (src.reason) {
+        SourceDownReason.offline => ErrorCode.offline,
+        SourceDownReason.rate_limited => ErrorCode.rate_limited,
+        SourceDownReason.blocked_by_provider => ErrorCode.blocked_by_provider,
+        SourceDownReason.extractor_outdated => ErrorCode.extractor_outdated,
+        SourceDownReason.server_unreachable => ErrorCode.server_unreachable,
+        null => ErrorCode.source_down,
+      },
+      src.message,
+      src.retryAfter,
+    );
+  }
+
   List<SearchGroup> _groups(String q) {
     final groups = <String, List<TrackView>>{};
     for (final t in samples) {
-      if (connectivity.current.state == Connection.offline &&
-          t.offlineState != OfflineState.ready)
-        continue;
+      if (!_available(t)) continue;
       groups.putIfAbsent(t.title, () => []).add(t);
     }
     return groups.values
@@ -1423,10 +1504,10 @@ class FakeAppApi implements AppApi {
   }
 
   List<MediaItem> _other(String q, SearchKind k) {
-    final items = <String, MediaItem>{};
+    final items = <(MediaKind, String), MediaItem>{};
     void add(MediaKind kind, String id, String title) {
       if (title.toLowerCase().contains(q.trim().toLowerCase()))
-        items[id] = (
+        items[(kind, id)] = (
           kind: kind,
           id: id,
           title: title,
@@ -1452,21 +1533,39 @@ class FakeAppApi implements AppApi {
     return items.values.toList();
   }
 
-  void _find(String q, SearchKind kind) {
-    _lookup?.cancel();
-    void send(bool loading) => _search.emit((
+  int _pages = 1;
+  SearchView _page(String q, SearchKind kind, {bool loading = false}) {
+    final groups =
+        !loading && (kind == SearchKind.all || kind == SearchKind.songs)
+        ? _groups(q)
+        : <SearchGroup>[];
+    final items = loading ? <MediaItem>[] : _other(q, kind);
+    final limit =
+        _pages *
+        switch (kind) {
+          SearchKind.all => 6,
+          SearchKind.playlists => 1,
+          _ => 4,
+        };
+    return (
       query: q,
       kind: kind,
-      items: loading ? [] : _other(q, kind),
-      groups: !loading && (kind == SearchKind.all || kind == SearchKind.songs)
-          ? _groups(q)
-          : [],
+      groups: groups.take(limit).toList(),
+      items: items.take(limit).toList(),
       sources: sources.current,
       loading: loading,
-      hasMore: false,
-    ));
-    send(true);
-    _lookup = Timer(const Duration(milliseconds: 240), () => send(false));
+      hasMore: groups.length > limit || items.length > limit,
+    );
+  }
+
+  void _find(String q, SearchKind kind) {
+    _lookup?.cancel();
+    _pages = 1;
+    _search.emit(_page(q, kind, loading: true));
+    _lookup = Timer(
+      const Duration(milliseconds: 240),
+      () => _search.emit(_page(q, kind)),
+    );
   }
 
   void _edit(
@@ -1549,9 +1648,7 @@ class FakeAppApi implements AppApi {
     final e = rows[i];
     if (e.track.availability == Availability.unavailable)
       return Rejected(ErrorCode.unavailable, e.track.reason ?? 'Unavailable');
-    if (connectivity.current.state == Connection.offline &&
-        e.track.offlineState != OfflineState.ready)
-      return const Rejected(ErrorCode.offline);
+    if (!_available(e.track)) return _outage;
     _edit(rows, index: i);
     _state(Status.loading, entry: e, ms: 0);
     _delay = Timer(const Duration(milliseconds: 180), () {
@@ -1583,9 +1680,7 @@ class _Commands implements Commands {
       if (t == null) return const Rejected(ErrorCode.not_found);
       if (t.availability == Availability.unavailable)
         return Rejected(ErrorCode.unavailable, t.reason ?? 'Unavailable');
-      if (f.connectivity.current.state == Connection.offline &&
-          t.offlineState != OfflineState.ready)
-        return const Rejected(ErrorCode.offline);
+      if (!f._available(t)) return f._outage;
       final i = q.entries.indexWhere((e) => e.track.trackId == trackId);
       if (i >= 0) return f._play(i);
       f._edit([...q.entries, f._make(t)]);
@@ -1958,11 +2053,26 @@ class _Commands implements Commands {
   }
 
   @override
+  Future<Reply> loadWaveformDetail({
+    required String commandId,
+    required String trackId,
+    required int startMs,
+    required int endMs,
+    required int points,
+  }) async => unsupported;
+
+  @override
   Future<Reply> loadMore({
     required String commandId,
     required LoadTarget target,
   }) async {
-    return const Rejected(ErrorCode.not_found);
+    if (target != LoadTarget.search) return unsupported;
+    final s = f.search.current;
+    if (!s.loading && s.hasMore) {
+      f._pages++;
+      f._search.emit(f._page(s.query, s.kind));
+    }
+    return ack;
   }
 
   @override
@@ -2009,7 +2119,9 @@ class _Commands implements Commands {
     required String commandId,
     required String artistId,
   }) async {
-    return unsupported;
+    return f.artist(artistId).current == null
+        ? const Rejected(ErrorCode.not_found)
+        : ack;
   }
 
   @override
@@ -2017,7 +2129,9 @@ class _Commands implements Commands {
     required String commandId,
     required String albumId,
   }) async {
-    return unsupported;
+    return f.album(albumId).current == null
+        ? const Rejected(ErrorCode.not_found)
+        : ack;
   }
 
   @override
@@ -2025,7 +2139,9 @@ class _Commands implements Commands {
     required String commandId,
     required String playlistId,
   }) async {
-    return unsupported;
+    return f.playlist(playlistId).current == null
+        ? const Rejected(ErrorCode.not_found)
+        : ack;
   }
 
   @override
@@ -2099,6 +2215,7 @@ class _Commands implements Commands {
     required String name,
     required int expectedRevision,
   }) async {
+    if (id == offlineLibraryId) return invalid;
     return unsupported;
   }
 
@@ -2109,6 +2226,7 @@ class _Commands implements Commands {
     required String text,
     required int expectedRevision,
   }) async {
+    if (id == offlineLibraryId) return invalid;
     return unsupported;
   }
 
@@ -2118,6 +2236,7 @@ class _Commands implements Commands {
     required String id,
     required int expectedRevision,
   }) async {
+    if (id == offlineLibraryId) return invalid;
     return unsupported;
   }
 
@@ -2128,6 +2247,7 @@ class _Commands implements Commands {
     required List<String> trackIds,
     required int expectedRevision,
   }) async {
+    if (id == offlineLibraryId) return invalid;
     return unsupported;
   }
 
@@ -2138,6 +2258,7 @@ class _Commands implements Commands {
     required List<String> entryIds,
     required int expectedRevision,
   }) async {
+    if (id == offlineLibraryId) return invalid;
     return unsupported;
   }
 
@@ -2149,6 +2270,7 @@ class _Commands implements Commands {
     required int toIndex,
     required int expectedRevision,
   }) async {
+    if (id == offlineLibraryId) return invalid;
     return unsupported;
   }
 
@@ -2328,6 +2450,7 @@ class _Commands implements Commands {
     required String commandId,
     required String playlistId,
   }) async {
+    if (playlistId == offlineLibraryId) return invalid;
     f._pinned.add(playlistId);
     f._downloads.emit(f._tiles());
     return ack;
@@ -2338,6 +2461,7 @@ class _Commands implements Commands {
     required String commandId,
     required String playlistId,
   }) async {
+    if (playlistId == offlineLibraryId) return invalid;
     f._pinned.remove(playlistId);
     f._downloads.emit(f._tiles());
     return ack;
@@ -2348,6 +2472,7 @@ class _Commands implements Commands {
     required String commandId,
     required String playlistId,
   }) async {
+    if (playlistId == offlineLibraryId) return invalid;
     f._missing.remove('t39');
     f._downloads.emit(f._tiles());
     return ack;
@@ -2820,7 +2945,11 @@ class _Commands implements Commands {
     required int index,
     required double gainDb,
   }) async {
-    if (index < 0 || index > 9 || !gainDb.isFinite || gainDb.abs() > 12)
+    if (index < 0 ||
+        index > 9 ||
+        !gainDb.isFinite ||
+        gainDb.abs() > 12 ||
+        gainDb * 2 != (gainDb * 2).round())
       return invalid;
     final bands = [...f.eq.current.bandGains];
     bands[index] = gainDb;

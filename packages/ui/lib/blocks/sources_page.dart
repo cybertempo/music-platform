@@ -18,7 +18,7 @@ Widget sourcesPage(BuildContext c, Luma l) => watch(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(source.source, style: c.headline),
-                  Text(source.message, style: c.detail),
+                  Text(_sourceSummary(c, source), style: c.detail),
                   c.gap,
                   for (final item in [
                     ('Browsing', source.browsingUp),
@@ -44,3 +44,23 @@ Widget sourcesPage(BuildContext c, Luma l) => watch(
     ),
   ),
 );
+
+String _sourceSummary(BuildContext c, SourceStatus s) {
+  final at = s.retryAfter;
+  final playable = [
+    if (s.savedPlayable) 'Saved',
+    if (s.localPlayable) 'local',
+    if (s.navidromePlayable) 'Navidrome',
+  ];
+  final time = at == null ? null : DateTime.fromMillisecondsSinceEpoch(at);
+  final labels = MaterialLocalizations.of(c);
+  return [
+    s.reason == SourceDownReason.blocked_by_provider
+        ? 'Provider blocked this network. Verification required.'
+        : s.message,
+    if (time != null)
+      'Next retry · ${labels.formatMediumDate(time)} ${labels.formatTimeOfDay(TimeOfDay.fromDateTime(time))}',
+    if (s.reason != null && playable.isNotEmpty)
+      'Still playable · ${playable.join(", ")}',
+  ].join('\n');
+}

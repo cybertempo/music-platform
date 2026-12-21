@@ -10,17 +10,27 @@ Widget downloadsPage(BuildContext c, Luma l) => watch(
       final width =
           (d.maxWidth - 2 * c.tokens.spaceL - c.tokens.tileGap * (cols - 1)) /
           cols;
-      return ListView(
+      final tiles = [
+        ...s.tiles.where((t) => t.playlistId == offlineLibraryId),
+        ...s.tiles.where((t) => t.playlistId != offlineLibraryId),
+      ];
+      return _lazyRows(
         padding: EdgeInsets.all(c.tokens.spaceL),
-        children: [
-          top(c, 'Downloads'),
-          c.gap,
-          Wrap(
+        header: [top(c, 'Downloads'), c.gap],
+        count: (tiles.length / cols).ceil(),
+        row: (ctx, index) => Padding(
+          key: ValueKey(tiles[index * cols].playlistId),
+          padding: EdgeInsets.only(bottom: c.tokens.spaceL),
+          child: Wrap(
             spacing: c.tokens.tileGap,
             runSpacing: c.tokens.spaceL,
             children: [
-              for (final t in s.tiles)
+              for (final t in tiles.getRange(
+                index * cols,
+                ((index + 1) * cols).clamp(0, tiles.length),
+              ))
                 SizedBox(
+                  key: ValueKey(t.playlistId),
                   width: width,
                   child: InkWell(
                     onTap: () => _sheet(
@@ -31,7 +41,10 @@ Widget downloadsPage(BuildContext c, Luma l) => watch(
                             .firstOrNull;
                         return next == null
                             ? const Text('Download removed')
-                            : downloadItems(c, l, next);
+                            : downloadItems(c, l, next, {
+                                for (final tile in v.tiles)
+                                  tile.playlistId: tile.title,
+                              });
                       }),
                     ),
                     child: Column(
@@ -43,7 +56,9 @@ Widget downloadsPage(BuildContext c, Luma l) => watch(
                             borderRadius: BorderRadius.circular(
                               c.tokens.radiusM,
                             ),
-                            child: t.playlistId == null || t.items.isEmpty
+                            child:
+                                t.playlistId == offlineLibraryId ||
+                                    t.items.isEmpty
                                 ? DecoratedBox(
                                     decoration: BoxDecoration(
                                       gradient: LinearGradient(
@@ -90,7 +105,7 @@ Widget downloadsPage(BuildContext c, Luma l) => watch(
                 ),
             ],
           ),
-        ],
+        ),
       );
     },
   ),
