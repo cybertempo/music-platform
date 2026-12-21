@@ -6,8 +6,9 @@ members = [
     "crates/engine",
     "crates/hub-protocol",
     "crates/cache",
+    "crates/source-local",
     "app/rust",
-    # Phase 2: "crates/source-local", "crates/downloads", "crates/eq",
+    # Phase 2: "crates/downloads", "crates/eq",
     # Phase 3: "crates/source-ytmusic", "crates/resolver-ytdlp",
     # Phase 4: "crates/hub-client", "server",
 ]

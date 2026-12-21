@@ -1,0 +1,23 @@
+[package]
+name = "source-local"
+description = "MusicSource for local music folders: scan, read tags, search; never modifies files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+music-core.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+lofty = "0.26"
+walkdir = "3"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true
