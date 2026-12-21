@@ -1,13 +1,18 @@
 name: ci
 # Build minutes on a private repository are limited (macOS counts 10x, Windows 2x), so:
 # - each change runs once: on its pull request, or on push to main, not both;
-# - pull requests run Linux checks plus the Android build; macOS and Windows run on main,
-#   on demand (Actions → ci → Run workflow), or on a pull request labelled `full-ci`;
+# - pull requests run the Linux Rust and Flutter checks only; the Android, macOS and Windows
+#   checks and app builds run on main, on demand (Actions → ci → Run workflow), or on a
+#   pull request labelled `full-ci`;
+# - changes that only touch docs run nothing;
 # - a newer push to the same pull request cancels the older run.
 on:
   push:
     branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
 
 concurrency:
@@ -128,12 +133,12 @@ jobs:
   # Full app builds on every primary platform, so platform breakage shows up immediately.
   build:
     needs: flutter
+    # App builds (Android APK, macOS, Windows) only on main, on demand or with `full-ci`.
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     strategy:
       fail-fast: false
       matrix:
-        # macOS and Windows app builds only on main, on demand or with the `full-ci` label.
-        # (A filtered `include` would re-add them, so the whole list is chosen here.)
-        target: ${{ fromJSON((github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')) && '[{"name":"android","os":"ubuntu-latest","cmd":"flutter build apk --debug --target-platform android-arm64","out":"app/build/app/outputs/flutter-apk/app-debug.apk"}]' || '[{"name":"android","os":"ubuntu-latest","cmd":"flutter build apk --debug --target-platform android-arm64","out":"app/build/app/outputs/flutter-apk/app-debug.apk"},{"name":"macos","os":"macos-latest","cmd":"flutter build macos --debug && ditto -c -k --keepParent build/macos/Build/Products/Debug/music_app.app build/music_app-macos.zip","out":"app/build/music_app-macos.zip"},{"name":"windows","os":"windows-latest","cmd":"flutter build windows --debug","out":"app/build/windows/x64/runner/Debug/"}]') }}
+        target: [{"name":"android","os":"ubuntu-latest","cmd":"flutter build apk --debug --target-platform android-arm64","out":"app/build/app/outputs/flutter-apk/app-debug.apk"},{"name":"macos","os":"macos-latest","cmd":"flutter build macos --debug && ditto -c -k --keepParent build/macos/Build/Products/Debug/music_app.app build/music_app-macos.zip","out":"app/build/music_app-macos.zip"},{"name":"windows","os":"windows-latest","cmd":"flutter build windows --debug","out":"app/build/windows/x64/runner/Debug/"}]
     name: build-${{ matrix.target.name }}
     runs-on: ${{ matrix.target.os }}
     defaults:
