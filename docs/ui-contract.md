@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.4, 2026-12-21. Changes to this file go through a pull request and bump the version.
+Status: draft v0.5, 2026-12-21. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -38,6 +38,28 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 - Paged streams (`history`, search results, long playlists) expose `items`, `hasMore` and a `loadMore` command.
 - Names below are fixed. A stream marked with a later milestone exists from day one and emits `unsupported` until then.
 
+## Dart representation (settled in v0.5)
+
+- A read is `Read<T>` with `current` and `changes`. Reads are getters on `AppApi` (`api.search`); commands live on
+  `api.commands` (`api.commands.search(...)`), so a name can be both.
+- A stream whose milestone hasn't come is `Read<AvailabilityResult<T>>`: `Unsupported()` until then, `Supported(value)` after.
+- Every command returns `Future<Reply>`: `Ack` or `Rejected(code, message, retryAfter?)`. A command that creates
+  something (feedback, playlist, folder, tag, passage, link rule, server, import preview, history import, interval
+  schedule, server job, pairing) returns its new ID in `Ack.createdId`, so it can be undone or referenced.
+- IDs are opaque strings. Never parse them or build them in the UI.
+- Times and durations are integer milliseconds. `sampledAt` is a UTC timestamp on this device's clock; for a
+  remote device (M5) the engine converts it to this device's clock before it reaches the UI.
+- Artwork is an opaque `ArtworkHandle`. The shell injects the widget builder that draws it; only tests and previews
+  resolve fixture handles.
+- Output names, EQ preset names and AutoEQ profiles arrive in `outputs`, `eq` and `autoEqResults`. The engine and shell
+  discover devices; the UI only shows names and sends IDs.
+- `move(entryId, toIndex)`: `toIndex` is the final zero-based index in the queue after the move.
+- `remove` on the current entry is allowed: playback moves to the next entry, as `next` would.
+- `loadMore(target)`: target is `search`, `history`, `playlist(playlistId)`, `homeShelf(shelfId)` or `exploreShelf(shelfId)`.
+- Search kinds: `all` (default), `songs`, `videos`, `albums`, `artists`, `playlists`.
+- Shelf, search and library items share one shape: `MediaItem = { kind: track | album | playlist | artist,
+  id, title, romanizedTitle?, subtitle, artwork?, track? (for kind track) }`.
+
 ## Read side (streams with a current value)
 
 ### Playback and queue
@@ -57,7 +79,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | --- | --- |
 | `home` | ordered shelves: shelf ID, kind (daily station, mixes, recent, forgotten favourites, Listen Later, downloads ready, continue listening), title, items (tracks, albums, playlists, artists); per-shelf loading and error |
 | `explore` | shelves from the providers (charts, moods, genres, new releases), by language where the provider supports it |
-| `search` | query, results grouped by recording (versions: live, cover, remix, video), per-source status, loading flag, has-more |
+| `search` | query, kind, groups (recording ID, primary `TrackView`, versions: each with kind original, live, cover, remix or video and its `TrackView`), other results as `MediaItem` (albums, artists, playlists), per-source status, loading flag, has-more |
 | `recentSearches` | recent queries (not written in private mode) |
 | `importPreview` | link type (song, playlist, both), source, title, artwork, owner, item count, available/unavailable rows with reasons, per row a proposed match + confidence and alternatives, duplicates against the library, suggested local name |
 
@@ -148,7 +170,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `diagnostics` | per device and source: status checks with pass/fail and redacted detail (after core passes) |
 | `uiPrefs` | key-value store owned by the UI (skin, layout, bottom-bar order, panel sizes); the engine stores but never reads it |
 
-`TrackView`: track ID, title, romanized title (optional), artists, album, artwork handle, duration ms,
+`TrackView`: track ID, title, romanized title (optional), artists (each: artist ID, name, romanized name optional), album (album ID optional, title), artwork handle, duration ms,
 source label, version label, availability (available, offline only, unavailable + reason), offline state,
 liked (true/false), in Listen Later (from M2a).
 
@@ -160,11 +182,11 @@ liked (true/false), in Listen Later (from M2a).
 | Queue | `playNext(trackId)`, `addToQueue(trackIds)`, `remove(entryId)`, `move(entryId, toIndex)`, `pinEntry(entryId, on)`, `setRepeat(off, one, all, count N)`, `setShuffle(off, tracks, albums)`, `setEndBehaviour(stop, radio, fallback playlistId)`, `clearAutoplay`, `clearQueue` |
 | Linked tracks | `linkTracks(trackA, trackB)`, `unlinkTracks(ruleId)` |
 | Playback modes | `setCrossfade(seconds)` (M4), `setGapless(on)`, `setNormalisation(on)`, `startHoldPreview(trackId)` / `endHoldPreview` (M4) |
-| Search | `search(query, kind)`, `loadMore`, `openLink(text)`, `clearRecentSearches`, `removeRecentSearch(query)` |
+| Search | `search(query, kind)`, `loadMore(target)`, `openLink(text)`, `clearRecentSearches`, `removeRecentSearch(query)` |
 | Browse | `loadHome`, `refreshHome`, `loadExplore(section)`, `openArtist(artistId)`, `openAlbum(albumId)`, `openPlaylist(playlistId)`, `openTrackDetails(trackId)` |
 | Track | `chooseVersion(trackId, versionTrackId)`, `correctIdentity(trackId, recordingId)`, `setTrim(trackId, startMs?, endMs?)` (M2b), `clearTrim(trackId)` (M2b), `shareLink(trackId)` (returns the public provider page link, never a stream link) |
 | Playlists | `createPlaylist(name, folderId?)`, `renamePlaylist(id, name)`, `setPlaylistDescription(id, text)`, `deletePlaylist(id)` (with Undo notice), `addToPlaylist(id, trackIds, expectedRevision)`, `removeFromPlaylist(id, entryIds, expectedRevision)`, `movePlaylistEntry(id, entryId, toIndex, expectedRevision)`, `duplicatePlaylist(id)` |
-| Folders and tags (M2a) | `createFolder(name, parentId?)`, `renameFolder`, `deleteFolder` (playlists move up), `moveToFolder(playlistId or folderId, folderId?)`, `createTag(name)`, `renameTag`, `deleteTag`, `tag(trackIds, tagId)`, `untag(trackIds, tagId)` |
+| Folders and tags (M2a) | `createFolder(name, parentId?)`, `renameFolder(folderId, name)`, `deleteFolder(folderId)` (playlists move up), `moveToFolder(playlistId or folderId, folderId?)`, `createTag(name)`, `renameTag(tagId, name)`, `deleteTag(tagId)`, `tag(trackIds, tagId)`, `untag(trackIds, tagId)` |
 | Listen Later (M2a) | `addToListenLater(trackIds)`, `removeFromListenLater(trackIds)` |
 | Smart playlists (M2b) | `previewSmartPlaylist(rules)`, `createSmartPlaylist(name, rules, options)`, `updateSmartPlaylist(id, rules, options)`, `refreshSmartPlaylist(id)` |
 | Save | `save(trackId)`, `unsave(trackId)`, `cancelSave(trackId)`, `savePlaylist(playlistId)`, `unsavePlaylist(playlistId)` (keeps other pins), `retryMissing(playlistId)`, `setOfflineExtra(kind, on, applyToExisting)` (all on by default; off can delete saved copies, on can fetch for past downloads), `setDownloadQuality(best, dataSaver)`, `setWifiOnly(on)`, `setStorageLimit(bytes)`, `clearTemporaryCache` |
