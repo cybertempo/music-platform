@@ -26,17 +26,21 @@ part 'layouts/layouts_helpers.dart';
 part 'layouts/luma_shell.dart';
 part 'tokens/skin.dart';
 part 'tokens/luma_tokens.dart';
+part 'components/draft_slider.dart';
 
 typedef ArtBuilder = Widget Function(ArtworkHandle? handle);
 
 enum Slot { mini, player, search, queue }
 
 typedef Block = Widget Function(BuildContext context, Luma luma);
+int _seq = 0;
+String _commandId() => '${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
 
 final class Luma {
   Luma(
     this.api,
     this.art, {
+    this.nextId = _commandId,
     this.parts = const Parts(),
     Map<Slot, Block> overrides = const {},
   }) : blocks = {
@@ -50,8 +54,8 @@ final class Luma {
   final AppApi api;
   final ArtBuilder art;
   final Map<Slot, Block> blocks;
-  static int _seq = 0;
-  String get id => '${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
+  final String Function() nextId;
+  String get id => nextId();
   Commands get cmd => api.commands;
   Widget block(Slot slot) => Builder(builder: (c) => blocks[slot]!(c, this));
 }

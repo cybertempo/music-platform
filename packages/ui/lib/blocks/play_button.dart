@@ -19,8 +19,10 @@ Widget _playButton(BuildContext c, Luma l, Playback p) {
           ),
     icon: busy
         ? SizedBox.square(
-            dimension: c.tokens.unit22,
-            child: CircularProgressIndicator(strokeWidth: c.tokens.unit2),
+            dimension: c.tokens.spinnerSize,
+            child: CircularProgressIndicator(
+              strokeWidth: c.tokens.spinnerStroke,
+            ),
           )
         : Icon(playing ? Icons.pause : Icons.play_arrow),
   );

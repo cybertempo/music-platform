@@ -8,7 +8,7 @@ Widget songRow(
   Widget? trailing,
   String? extra,
 }) => Padding(
-  padding: EdgeInsets.symmetric(vertical: c.tokens.unit5),
+  padding: EdgeInsets.symmetric(vertical: c.tokens.rowInset),
   child: Row(
     children: [
       Expanded(
@@ -25,7 +25,7 @@ Widget songRow(
           child: InkWell(
             onTap: onTap,
             child: Padding(
-              padding: EdgeInsets.symmetric(vertical: c.tokens.unit6),
+              padding: EdgeInsets.symmetric(vertical: c.tokens.spaceXs),
               child: Row(
                 children: [
                   l.parts.artwork(c, l, t, c.tokens.thumbnail),

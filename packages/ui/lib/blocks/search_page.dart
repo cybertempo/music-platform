@@ -1,7 +1,7 @@
 part of '../ui.dart';
 
 Widget searchPage(BuildContext c, Luma l) => Padding(
-  padding: EdgeInsets.all(c.tokens.unit16),
+  padding: EdgeInsets.all(c.tokens.spaceL),
   child: Column(
     children: [
       top(c, 'Search'),
@@ -12,7 +12,9 @@ Widget searchPage(BuildContext c, Luma l) => Padding(
           prefixIcon: Icon(Icons.search),
           hintText: 'Songs, artists or albums',
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.all(Radius.circular(c.tokens.unit26)),
+            borderRadius: BorderRadius.all(
+              Radius.circular(c.tokens.searchRadius),
+            ),
           ),
         ),
         onChanged: (q) => send(
@@ -57,7 +59,7 @@ Widget searchPage(BuildContext c, Luma l) => Padding(
               ),
               if (s.items.isEmpty && s.groups.isEmpty)
                 Padding(
-                  padding: EdgeInsets.all(c.tokens.unit20),
+                  padding: EdgeInsets.all(c.tokens.emptyInset),
                   child: Text('No matches. Try another spelling.'),
                 ),
               for (final group in s.groups) l.parts.searchGroup(c, l, group),

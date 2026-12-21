@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:app_api/app_api.dart';
@@ -152,7 +153,7 @@ void main() {
           if (name == 'mini') tester.view.physicalSize = const Size(360, 260);
           await paint(2);
           expect(tester.takeException(), isNull);
-        });
+        }, tags: ["golden"]);
       }
     }
   }
@@ -232,5 +233,78 @@ void main() {
     await t.tap(find.text('Slow mornings'));
     await t.pumpAndSettle();
     expect(f.queue.current.playlistId, 'slow');
+  });
+
+  testWidgets('periodic sample before seek ack cannot release draft', (
+    t,
+  ) async {
+    final f = FakeAppApi()
+      ..deferSeek = true
+      ..seekGate = Completer<Reply>();
+    addTearDown(f.dispose);
+    final l = Luma(f, (_) => const SizedBox(), nextId: () => 'test-id');
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: l.block(Slot.player))));
+    await t.pumpAndSettle();
+    Slider seek() => t.widget<Slider>(find.byType(Slider).first);
+    seek().onChanged!(90000);
+    seek().onChangeEnd!(90000);
+    await t.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 4)),
+    );
+    f.samplePosition(43000);
+    await t.pumpAndSettle();
+    expect(seek().value, 90000);
+    f.seekGate!.complete(const Ack());
+    await t.pumpAndSettle();
+    expect(seek().value, 90000);
+    f.flushSeek();
+    await t.pumpAndSettle();
+    expect(seek().value, 90000);
+  });
+  testWidgets('draft slider bounds drag traffic and waits for confirmation', (
+    t,
+  ) async {
+    final calls = <double>[];
+    Future<void> paint(double v, {bool release = false}) async {
+      await t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DraftSlider(
+              value: v,
+              max: 100,
+              releaseOnly: release,
+              format: (v) => '$v',
+              commit: (v) async {
+                calls.add(v);
+                return const Ack();
+              },
+            ),
+          ),
+        ),
+      );
+    }
+
+    await paint(0);
+    Slider slider() => t.widget<Slider>(find.byType(Slider));
+    for (int i = 1; i <= 50; i++) {
+      slider().onChanged!(i.toDouble());
+    }
+    slider().onChangeEnd!(50);
+    await paint(20);
+    expect(calls, [1, 50]);
+    expect(slider().value, 50);
+    await paint(50);
+    await paint(55, release: true);
+    expect(slider().value, 55);
+    slider().onChanged!(69);
+    expect(calls.length, 2);
+    slider().onChangeEnd!(69);
+    expect(calls.last, 69);
+  });
+  test('skin can replace individual roles', () {
+    const base = LumaTokens();
+    final skin = base.copyWith(spaceM: 21);
+    expect(skin.spaceM, 21);
+    expect(skin.radiusM, base.radiusM);
   });
 }

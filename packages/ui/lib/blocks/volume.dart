@@ -6,12 +6,12 @@ Widget _volume(BuildContext c, Luma l, Playback p) => Row(
     Expanded(
       child: Semantics(
         label: 'Volume',
-        child: Slider(
-          semanticFormatterCallback: (v) => '${v.round()} percent',
+        child: DraftSlider(
+          integer: true,
+          format: (v) => '${v.round()} percent',
           value: p.volume.toDouble(),
           max: 100,
-          onChanged: (v) =>
-              send(c, l.cmd.setVolume(commandId: l.id, volume: v.round())),
+          commit: (v) => l.cmd.setVolume(commandId: l.id, volume: v.round()),
         ),
       ),
     ),

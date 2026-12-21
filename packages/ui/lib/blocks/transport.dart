@@ -3,7 +3,7 @@ part of '../ui.dart';
 Widget _transport(BuildContext c, Luma l, Playback p) => Wrap(
   alignment: WrapAlignment.center,
   crossAxisAlignment: WrapCrossAlignment.center,
-  spacing: c.tokens.unit10,
+  spacing: c.tokens.spaceM,
   children: [
     action(
       'Back ten seconds',

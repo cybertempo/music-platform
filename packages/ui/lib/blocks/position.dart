@@ -18,7 +18,8 @@ class _PositionState extends State<_Position>
   });
   Duration last = Duration.zero;
   double? draft;
-  int? submitted;
+  int? ackAt;
+  bool pending = false;
   int generation = 0;
   void sync() {
     if (widget.p.status == Status.playing) {
@@ -40,9 +41,12 @@ class _PositionState extends State<_Position>
   @override
   void didUpdateWidget(_Position old) {
     super.didUpdateWidget(old);
-    if (submitted != null && widget.p.sampledAt > submitted!) {
+    if (pending &&
+        ((widget.p.positionMs - draft!).abs() <= 250 ||
+            (ackAt != null && widget.p.sampledAt > ackAt!))) {
       draft = null;
-      submitted = null;
+      pending = false;
+      ackAt = null;
     }
     sync();
   }
@@ -74,20 +78,26 @@ class _PositionState extends State<_Position>
             semanticFormatterCallback: (v) => timeLabel(v.round()),
             onChanged: (v) => setState(() {
               generation++;
-              submitted = null;
+              pending = false;
+              ackAt = null;
               draft = v;
             }),
             onChangeEnd: (v) async {
               final token = ++generation;
-              submitted = DateTime.now().millisecondsSinceEpoch;
+              pending = true;
+              ackAt = null;
               final accepted = await send(
                 context,
                 widget.l.cmd.seek(commandId: widget.l.id, ms: v.round()),
               );
-              if (mounted && !accepted && token == generation)
+              if (!mounted || token != generation || !pending) return;
+              if (accepted) {
+                ackAt = DateTime.now().millisecondsSinceEpoch;
+              } else
                 setState(() {
                   draft = null;
-                  submitted = null;
+                  pending = false;
+                  ackAt = null;
                 });
             },
           ),

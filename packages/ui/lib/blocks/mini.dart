@@ -4,9 +4,9 @@ Widget mini(BuildContext c, Luma l) => watch(
   l.api.playback,
   (p) => Material(
     color: c.colors.surfaceContainer,
-    borderRadius: BorderRadius.circular(c.tokens.unit14),
+    borderRadius: BorderRadius.circular(c.tokens.miniRadius),
     child: Padding(
-      padding: EdgeInsets.symmetric(horizontal: c.tokens.unit10),
+      padding: EdgeInsets.symmetric(horizontal: c.tokens.spaceM),
       child: p.track == null
           ? const Text('Nothing playing')
           : songRow(

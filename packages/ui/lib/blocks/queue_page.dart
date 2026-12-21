@@ -3,7 +3,7 @@ part of '../ui.dart';
 Widget queuePage(BuildContext c, Luma l) => watch(l.api.queue, (q) {
   final current = q.currentIndex;
   return ListView(
-    padding: EdgeInsets.all(c.tokens.unit16),
+    padding: EdgeInsets.all(c.tokens.spaceL),
     children: [
       top(c, 'Queue'),
       c.gap,

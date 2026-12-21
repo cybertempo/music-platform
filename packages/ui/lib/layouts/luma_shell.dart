@@ -45,7 +45,7 @@ class _ShellState extends State<LumaShell> {
                   if (page != Slot.player)
                     Padding(
                       padding: EdgeInsets.symmetric(
-                        horizontal: c.tokens.unit10,
+                        horizontal: c.tokens.spaceM,
                       ),
                       child: l.block(Slot.mini),
                     ),

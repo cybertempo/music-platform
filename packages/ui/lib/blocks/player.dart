@@ -13,7 +13,7 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: c.tokens.playerWidth),
           child: ListView(
-            padding: EdgeInsets.all(c.tokens.unit18),
+            padding: EdgeInsets.all(c.tokens.pageInset),
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -37,7 +37,7 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
                       ],
                     ),
                   ),
-                  SizedBox(width: c.tokens.unit8),
+                  SizedBox(width: c.tokens.spaceS),
                   Flexible(child: Text(p.outputRouteName, style: c.detail)),
                 ],
               ),

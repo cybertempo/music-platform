@@ -1122,6 +1122,8 @@ class FakeAppApi implements AppApi {
   late final _preview = _value<ImportPreview?>(null);
   @override
   Read<ImportPreview?> get importPreview => _preview;
+  Completer<Reply>? seekGate;
+  void samplePosition(int ms) => _state(Status.paused, ms: ms);
   bool deferSeek = false;
   int? pendingSeek;
   void flushSeek() {
@@ -1607,7 +1609,7 @@ class _Commands implements Commands {
     if (ms < 0 || ms > f.playback.current.durationMs) return invalid;
     if (f.deferSeek) {
       f.pendingSeek = ms;
-      return ack;
+      return f.seekGate?.future ?? Future.value(ack);
     }
     f._state(
       f.playback.current.status == Status.playing
