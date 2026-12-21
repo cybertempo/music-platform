@@ -24,7 +24,10 @@ use music_core::{
 use tokio::sync::mpsc;
 
 pub use bus::{EventBus, Subscription};
-pub use queue::{Queue, QueueEntry, QueueSnapshot, RepeatMode};
+pub use queue::{
+    Advance, EndBehaviour, EntryOrigin, LinkRule, Queue, QueueEntry, QueueSnapshot, Reason,
+    RepeatMode, ShuffleMode, Trigger,
+};
 pub use registry::Registry;
 
 /// Wall clock in unix ms. One place so tests can reason about it.
@@ -128,10 +131,14 @@ impl Engine {
     pub fn set_shuffle(&self, on: bool, seed: u64) {
         let rev = {
             let mut q = lock(&self.inner.queue);
-            if on {
-                q.shuffle(seed)
+            let mode = if on {
+                ShuffleMode::Tracks
             } else {
-                q.unshuffle()
+                ShuffleMode::Off
+            };
+            // No expected revision: this internal call can't be stale.
+            if let Err(e) = q.set_shuffle(None, mode, seed) {
+                tracing::warn!(error = %e, "shuffle failed");
             }
             q.revision()
         };
@@ -186,10 +193,26 @@ impl Engine {
     }
 
     pub async fn next(&self) -> Result<()> {
-        let next = lock(&self.inner.queue).peek_next();
-        match next {
-            Some(e) => self.play_entry(e, 0).await,
-            None => {
+        let step = lock(&self.inner.queue).advance(Trigger::Skip);
+        self.follow(step).await
+    }
+
+    /// Acts on the queue planner's decision.
+    async fn follow(&self, step: Advance) -> Result<()> {
+        let rev = lock(&self.inner.queue).revision();
+        self.emit(EngineEvent::QueueUpdated { revision: rev });
+        match step {
+            Advance::Play(e) => self.play_entry(e, 0).await,
+            Advance::RestorePrevious {
+                entry: Some(e),
+                position_ms,
+            } => self.play_entry(e, position_ms).await,
+            // Radio and fallback loading arrive with the recommender and library (M1/M3);
+            // until then the queue simply ends.
+            Advance::NeedRadio
+            | Advance::NeedFallback(_)
+            | Advance::RestorePrevious { entry: None, .. }
+            | Advance::Stop => {
                 self.send(PlayerCommand::Stop);
                 self.emit(EngineEvent::TrackChanged { track: None });
                 Ok(())
@@ -222,12 +245,8 @@ impl Engine {
                 self.emit(EngineEvent::TrackChanged { track });
             }
             PlayerEvent::Ended { entry } if Some(entry) == current => {
-                let repeat_one = lock(&self.inner.queue).repeat() == RepeatMode::One;
-                if repeat_one {
-                    self.play_entry(entry, 0).await?
-                } else {
-                    self.next().await?
-                }
+                let step = lock(&self.inner.queue).advance(Trigger::Ended);
+                self.follow(step).await?
             }
             PlayerEvent::Error {
                 entry: Some(entry),
