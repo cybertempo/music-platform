@@ -343,10 +343,10 @@ impl Queue {
         for (k, e) in new.into_iter().enumerate() {
             self.entries.insert(at + k, e);
         }
-        if self.current.is_none() {
-            if let Some(first) = ids.first() {
-                self.make_current(*first);
-            }
+        if self.current.is_none()
+            && let Some(first) = ids.first()
+        {
+            self.make_current(*first);
         }
         ids
     }
@@ -689,12 +689,12 @@ impl Queue {
             self.bump();
             return Advance::Play(next);
         }
-        if self.repeat == RepeatMode::All {
-            if let Some(first) = self.entries.first().map(|e| e.id) {
-                self.make_current(first);
-                self.bump();
-                return Advance::Play(first);
-            }
+        if self.repeat == RepeatMode::All
+            && let Some(first) = self.entries.first().map(|e| e.id)
+        {
+            self.make_current(first);
+            self.bump();
+            return Advance::Play(first);
         }
         if self.saved.is_some() {
             return self.restore_previous();

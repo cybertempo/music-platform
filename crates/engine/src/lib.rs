@@ -27,6 +27,7 @@ use tokio::sync::mpsc;
 
 pub use bus::{EventBus, Subscription};
 pub use media::HandleRole;
+pub use music_library::Library;
 pub use queue::{
     Advance, EndBehaviour, EntryOrigin, LinkRule, Queue, QueueEntry, QueueSnapshot, Reason,
     RepeatMode, ShuffleMode, Trigger,
@@ -74,6 +75,7 @@ struct Preload {
 struct Inner {
     env: HostEnv,
     registry: Arc<Registry>,
+    library: Arc<Library>,
     media: media::Media,
     bus: EventBus,
     queue: Mutex<Queue>,
@@ -103,13 +105,43 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Engine {
+    /// Opens the library at `data_dir/library.db`. If it can't be opened (for example
+    /// a newer app wrote it), the engine runs on an empty in-memory library and warns,
+    /// rather than touching the file.
     pub fn new(env: HostEnv, registry: Registry) -> (Self, PlayerCommands) {
+        let path = env.data_dir.join("library.db");
+        let (library, problem) = match Library::open(&path, &env.device_id.0) {
+            Ok(l) => (l, None),
+            Err(e) => {
+                tracing::error!(error = %e, "library unavailable");
+                let fallback = Library::open_in_memory(&env.device_id.0)
+                    .or_else(|_| Library::open_in_memory("device"))
+                    .expect("in-memory SQLite always opens");
+                (fallback, Some(e))
+            }
+        };
+        let (engine, cmds) = Self::with_library(env, registry, library);
+        if let Some(e) = problem {
+            engine.emit(EngineEvent::Warning {
+                message: format!("Your library couldn't be opened, so changes won't be kept: {e}"),
+            });
+        }
+        (engine, cmds)
+    }
+
+    /// Like [`Engine::new`] with a library the caller opened (tests, other profiles).
+    pub fn with_library(
+        env: HostEnv,
+        registry: Registry,
+        library: Library,
+    ) -> (Self, PlayerCommands) {
         let (player_tx, rx) = mpsc::unbounded_channel();
         let engine = Self {
             inner: Arc::new(Inner {
                 media: media::Media::new(env.cache_dir.clone()),
                 env,
                 registry: Arc::new(registry),
+                library: Arc::new(library),
                 bus: EventBus::new(1024),
                 queue: Mutex::new(Queue::default()),
                 play: Mutex::new(PlayState {
@@ -134,6 +166,9 @@ impl Engine {
     }
     pub fn registry(&self) -> &Registry {
         &self.inner.registry
+    }
+    pub fn library(&self) -> &Library {
+        &self.inner.library
     }
     pub fn subscribe(&self) -> Subscription {
         self.inner.bus.subscribe()
@@ -388,19 +423,25 @@ impl Engine {
             source: source.id().to_string(),
             algorithm_version: RADIO_ALGORITHM_VERSION,
         };
+        // Blocks apply to automatic suggestions like these (never to what the listener
+        // queues). If they can't be read, radio goes on unfiltered rather than stopping.
+        let blocks = self.inner.library.block_filter().unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "blocks unavailable");
+            Default::default()
+        });
         let added = {
             let mut q = lock(&self.inner.queue);
             let mut seen = std::collections::HashSet::new();
             let tracks: Vec<_> = page
                 .items
                 .into_iter()
+                .filter(|t| !blocks.blocks(t))
                 .filter(|t| !q.contains_track(&t.id) && seen.insert(t.id.clone()))
                 .map(|t| (t, reason.clone()))
                 .collect();
             let n = tracks.len();
             let rev = q.revision();
-            // Blocks arrive with the library (M1); nothing is blocked until then.
-            q.refresh_radio(rev, tracks, |_| false)?;
+            q.refresh_radio(rev, tracks, |t| blocks.blocks(t))?;
             n
         };
         Ok(added)
