@@ -52,6 +52,7 @@ class LumaTokens extends ThemeExtension<LumaTokens> {
     this.emptyInset = 20,
     this.emptyArtIcon = 70,
     this.playlistThumb = 48,
+    this.eqSliderLength = 176,
   });
   final String family;
   final Duration duration, tick;
@@ -99,7 +100,8 @@ class LumaTokens extends ThemeExtension<LumaTokens> {
       searchRadius,
       emptyInset,
       emptyArtIcon,
-      playlistThumb;
+      playlistThumb,
+      eqSliderLength;
   @override
   LumaTokens copyWith({
     String? family,
@@ -147,6 +149,7 @@ class LumaTokens extends ThemeExtension<LumaTokens> {
     double? emptyInset,
     double? emptyArtIcon,
     double? playlistThumb,
+    double? eqSliderLength,
     double? radiusS,
     double? railRadius,
     double? miniRadius,
@@ -198,6 +201,7 @@ class LumaTokens extends ThemeExtension<LumaTokens> {
     emptyInset: emptyInset ?? this.emptyInset,
     emptyArtIcon: emptyArtIcon ?? this.emptyArtIcon,
     playlistThumb: playlistThumb ?? this.playlistThumb,
+    eqSliderLength: eqSliderLength ?? this.eqSliderLength,
     radiusS: radiusS ?? this.radiusS,
     railRadius: railRadius ?? this.railRadius,
     miniRadius: miniRadius ?? this.miniRadius,

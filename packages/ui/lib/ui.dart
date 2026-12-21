@@ -33,13 +33,26 @@ part 'blocks/playlist_pane.dart';
 part 'blocks/import_page.dart';
 part 'blocks/link_form.dart';
 part 'blocks/review.dart';
+part 'blocks/frequencies.dart';
+part 'blocks/equalizer.dart';
+part 'blocks/future_modes.dart';
 part 'tokens/skin.dart';
 part 'tokens/luma_tokens.dart';
 part 'components/draft_slider.dart';
 
 typedef ArtBuilder = Widget Function(ArtworkHandle? handle);
 
-enum Slot { downloads, library, importLink, mini, player, search, queue }
+enum Slot {
+  eq,
+  workout,
+  downloads,
+  library,
+  importLink,
+  mini,
+  player,
+  search,
+  queue,
+}
 
 typedef Block = Widget Function(BuildContext context, Luma luma);
 int _seq = 0;
@@ -53,6 +66,8 @@ final class Luma {
     this.parts = const Parts(),
     Map<Slot, Block> overrides = const {},
   }) : blocks = {
+         Slot.eq: equalizer,
+         Slot.workout: futureModes,
          Slot.downloads: downloadsPage,
          Slot.library: libraryPage,
          Slot.importLink: importPage,
