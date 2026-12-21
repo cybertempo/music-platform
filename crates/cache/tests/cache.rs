@@ -1,0 +1,519 @@
+//! Shared cache and local proxy, tested against a controlled audio file (a generated
+//! WAV) served by an in-memory origin and by a real local HTTP origin.
+#![allow(clippy::unwrap_used)]
+
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use music_cache::{
+    Asset, AssetConfig, AssetIdentity, CacheError, ChunkFetcher, FetchError, HttpFetcher, Proxy,
+    ProxyError, Source,
+};
+
+const CHUNK: u64 = 1024;
+
+/// A short 8 kHz mono 16-bit sine WAV: about 11 chunks, the last one partial.
+fn wav() -> Vec<u8> {
+    let samples: Vec<i16> = (0..5300)
+        .map(|i| ((i as f32 * 440.0 * std::f32::consts::TAU / 8000.0).sin() * 12000.0) as i16)
+        .collect();
+    let data_len = (samples.len() * 2) as u32;
+    let mut v = Vec::new();
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&(36 + data_len).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    v.extend_from_slice(&1u16.to_le_bytes()); // mono
+    v.extend_from_slice(&8000u32.to_le_bytes());
+    v.extend_from_slice(&16000u32.to_le_bytes());
+    v.extend_from_slice(&2u16.to_le_bytes());
+    v.extend_from_slice(&16u16.to_le_bytes());
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&data_len.to_le_bytes());
+    for s in samples {
+        v.extend_from_slice(&s.to_le_bytes());
+    }
+    v
+}
+
+/// In-memory origin with request counters and failure switches.
+struct Origin {
+    data: Mutex<Vec<u8>>,
+    key: Mutex<String>,
+    requests: AtomicUsize,
+    opens: AtomicUsize,
+    /// The next N fetches answer "expired".
+    expire_next: AtomicUsize,
+    delay: Duration,
+}
+
+impl Origin {
+    fn new(data: Vec<u8>) -> Arc<Self> {
+        Self::with_delay(data, Duration::ZERO)
+    }
+    fn with_delay(data: Vec<u8>, delay: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            data: Mutex::new(data),
+            key: Mutex::new("test:track:251".into()),
+            requests: AtomicUsize::new(0),
+            opens: AtomicUsize::new(0),
+            expire_next: AtomicUsize::new(0),
+            delay,
+        })
+    }
+    fn requests(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
+    }
+}
+
+struct MemSource(Arc<Origin>);
+struct MemFetcher(Arc<Origin>);
+
+#[async_trait]
+impl Source for MemSource {
+    async fn open(&self) -> Result<(AssetIdentity, Arc<dyn ChunkFetcher>), FetchError> {
+        self.0.opens.fetch_add(1, Ordering::SeqCst);
+        let id = AssetIdentity {
+            source_key: self.0.key.lock().unwrap().clone(),
+            content_length: self.0.data.lock().unwrap().len() as u64,
+        };
+        Ok((id, Arc::new(MemFetcher(self.0.clone()))))
+    }
+}
+
+#[async_trait]
+impl ChunkFetcher for MemFetcher {
+    async fn fetch(&self, start: u64, end: u64) -> Result<Bytes, FetchError> {
+        self.0.requests.fetch_add(1, Ordering::SeqCst);
+        if !self.0.delay.is_zero() {
+            tokio::time::sleep(self.0.delay).await;
+        }
+        let expired = self
+            .0
+            .expire_next
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok();
+        if expired {
+            return Err(FetchError::Expired);
+        }
+        let data = self.0.data.lock().unwrap();
+        Ok(Bytes::copy_from_slice(&data[start as usize..=end as usize]))
+    }
+}
+
+fn cfg(dir: &std::path::Path) -> AssetConfig {
+    AssetConfig {
+        dir: dir.to_path_buf(),
+        id: "track-1".into(),
+        extension: "wav".into(),
+        chunk_bytes: CHUNK,
+        mime: "audio/wav".into(),
+    }
+}
+
+async fn open(dir: &std::path::Path, origin: &Arc<Origin>) -> Arc<Asset> {
+    Asset::open(cfg(dir), Arc::new(MemSource(origin.clone())))
+        .await
+        .unwrap()
+}
+
+fn chunks(len: usize) -> usize {
+    len.div_ceil(CHUNK as usize)
+}
+
+#[tokio::test]
+async fn seek_first_then_save_fills_the_rest_without_refetching() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    let asset = open(dir.path(), &origin).await;
+
+    // A seek into the middle fetches only that chunk.
+    let got = asset.read(5000, 100).await.unwrap();
+    assert_eq!(&got[..], &data[5000..5100]);
+    assert_eq!(origin.requests(), 1);
+    assert!(
+        !dir.path().join("track-1.wav").exists(),
+        "nothing published yet"
+    );
+
+    let path = asset.save().await.unwrap();
+    assert_eq!(
+        origin.requests(),
+        chunks(data.len()),
+        "each chunk fetched exactly once"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    assert!(!dir.path().join("track-1.part").exists());
+    let p = asset.progress().await;
+    assert!(p.published);
+    assert_eq!(p.done, p.total);
+
+    // Reads after publishing come from the published file.
+    assert_eq!(&asset.read(0, 44).await.unwrap()[..], &data[..44]);
+    assert_eq!(origin.requests(), chunks(data.len()));
+}
+
+#[tokio::test]
+async fn killed_transfer_resumes_from_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    {
+        let asset = open(dir.path(), &origin).await;
+        asset.read(0, 3 * CHUNK).await.unwrap();
+        assert_eq!(asset.progress().await.done, 3);
+    } // dropped: simulates the app being killed
+
+    let asset = open(dir.path(), &origin).await;
+    assert_eq!(asset.progress().await.done, 3, "progress survived");
+    asset.save().await.unwrap();
+    assert_eq!(
+        origin.requests(),
+        chunks(data.len()),
+        "no chunk fetched twice"
+    );
+    assert_eq!(std::fs::read(dir.path().join("track-1.wav")).unwrap(), data);
+}
+
+#[tokio::test]
+async fn concurrent_reads_of_one_chunk_share_one_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::with_delay(data.clone(), Duration::from_millis(50));
+    let asset = open(dir.path(), &origin).await;
+
+    let reads: Vec<_> = (0..8)
+        .map(|i| {
+            let a = asset.clone();
+            tokio::spawn(async move { a.read(2 * CHUNK + i * 10, 10).await })
+        })
+        .collect();
+    for r in reads {
+        r.await.unwrap().unwrap();
+    }
+    assert_eq!(origin.requests(), 1);
+}
+
+#[tokio::test]
+async fn expired_link_is_refreshed_once_and_continues() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    let asset = open(dir.path(), &origin).await;
+    asset.read(0, CHUNK).await.unwrap();
+
+    origin.expire_next.store(1, Ordering::SeqCst);
+    let got = asset.read(CHUNK, CHUNK).await.unwrap();
+    assert_eq!(&got[..], &data[CHUNK as usize..2 * CHUNK as usize]);
+    assert_eq!(origin.opens.load(Ordering::SeqCst), 2, "one refresh");
+    assert_eq!(asset.progress().await.done, 2, "earlier chunk kept");
+}
+
+#[tokio::test]
+async fn second_refusal_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = Origin::new(wav());
+    let asset = open(dir.path(), &origin).await;
+
+    origin.expire_next.store(2, Ordering::SeqCst);
+    let err = asset.read(0, 10).await.unwrap_err();
+    assert!(matches!(err, CacheError::Denied), "got {err:?}");
+    assert_eq!(
+        origin.opens.load(Ordering::SeqCst),
+        2,
+        "refreshed only once"
+    );
+}
+
+#[tokio::test]
+async fn changed_source_restarts_the_partial_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    let asset = open(dir.path(), &origin).await;
+    asset.read(0, 2 * CHUNK).await.unwrap();
+
+    // The refreshed link points at a different file.
+    *origin.key.lock().unwrap() = "test:track:140".into();
+    origin.expire_next.store(1, Ordering::SeqCst);
+    let err = asset.read(3 * CHUNK, 10).await.unwrap_err();
+    assert!(matches!(err, CacheError::IdentityChanged), "got {err:?}");
+    assert_eq!(asset.progress().await.done, 0, "partial bytes discarded");
+
+    // Reopening starts cleanly against the new identity.
+    drop(asset);
+    let asset = open(dir.path(), &origin).await;
+    assert_eq!(asset.progress().await.done, 0);
+    asset.save().await.unwrap();
+    assert_eq!(std::fs::read(dir.path().join("track-1.wav")).unwrap(), data);
+}
+
+#[tokio::test]
+async fn different_length_on_reopen_restarts() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    open(dir.path(), &origin)
+        .await
+        .read(0, CHUNK)
+        .await
+        .unwrap();
+
+    let shorter = data[..data.len() - 500].to_vec();
+    let origin2 = Origin::new(shorter.clone());
+    let asset = open(dir.path(), &origin2).await;
+    assert_eq!(asset.progress().await.done, 0);
+    asset.save().await.unwrap();
+    assert_eq!(
+        std::fs::read(dir.path().join("track-1.wav")).unwrap(),
+        shorter
+    );
+}
+
+#[tokio::test]
+async fn crash_between_publish_and_progress_write_is_reconciled() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    open(dir.path(), &origin).await.save().await.unwrap();
+    let before = origin.requests();
+
+    // Lose the progress record, as if the app died right after the rename.
+    std::fs::remove_file(dir.path().join("track-1.progress.json")).unwrap();
+    let asset = open(dir.path(), &origin).await;
+    let p = asset.progress().await;
+    assert!(p.published);
+    assert_eq!(&asset.read(100, 200).await.unwrap()[..], &data[100..300]);
+    assert_eq!(origin.requests(), before, "nothing refetched");
+    assert!(!dir.path().join("track-1.part").exists());
+}
+
+#[tokio::test]
+async fn reads_past_the_end_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    let asset = open(dir.path(), &origin).await;
+    let len = data.len() as u64;
+    assert!(matches!(
+        asset.read(len - 5, 10).await,
+        Err(CacheError::OutOfRange)
+    ));
+    assert!(matches!(
+        asset.read(u64::MAX, 2).await,
+        Err(CacheError::OutOfRange)
+    ));
+    assert_eq!(origin.requests(), 0);
+}
+
+// ---------- local proxy ----------
+
+async fn get(url: &str, range: Option<&str>) -> reqwest::Response {
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let mut req = client.get(url);
+    if let Some(r) = range {
+        req = req.header("Range", r);
+    }
+    req.send().await.unwrap()
+}
+
+#[tokio::test]
+async fn proxy_serves_ranges_and_revokes_handles() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let len = data.len();
+    let origin = Origin::new(data.clone());
+    let asset = open(dir.path(), &origin).await;
+    let proxy = Proxy::start(4).await.unwrap();
+    assert!(proxy.addr().ip().is_loopback());
+    let h = proxy.register(asset).unwrap();
+    assert!(
+        !h.url.contains("test:track"),
+        "the URL carries only the token"
+    );
+
+    // Seek: a range in the middle fetches only the chunks it covers.
+    let r = get(&h.url, Some("bytes=5000-5999")).await;
+    assert_eq!(r.status(), 206);
+    assert_eq!(
+        r.headers()["content-range"],
+        format!("bytes 5000-5999/{len}")
+    );
+    assert_eq!(r.headers()["content-type"], "audio/wav");
+    assert_eq!(r.headers()["accept-ranges"], "bytes");
+    assert_eq!(&r.bytes().await.unwrap()[..], &data[5000..6000]);
+    assert_eq!(origin.requests(), 2, "chunks 4 and 5 only");
+
+    let r = get(&h.url, Some("bytes=-100")).await;
+    assert_eq!(r.status(), 206);
+    assert_eq!(&r.bytes().await.unwrap()[..], &data[len - 100..]);
+
+    let r = get(&h.url, Some(&format!("bytes={len}-"))).await;
+    assert_eq!(r.status(), 416);
+    assert_eq!(r.headers()["content-range"], format!("bytes */{len}"));
+
+    let r = get(&h.url, None).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-length"], len.to_string());
+    assert_eq!(&r.bytes().await.unwrap()[..], &data[..]);
+    assert_eq!(
+        origin.requests(),
+        chunks(len),
+        "playback filled each chunk once"
+    );
+
+    assert!(proxy.revoke(&h.token));
+    assert_eq!(get(&h.url, None).await.status(), 404);
+    let unknown = format!("http://{}/a/{}", proxy.addr(), "0".repeat(32));
+    assert_eq!(get(&unknown, None).await.status(), 404);
+}
+
+#[tokio::test]
+async fn proxy_limits_open_handles() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = Origin::new(wav());
+    let asset = open(dir.path(), &origin).await;
+    let proxy = Proxy::start(2).await.unwrap();
+    let a = proxy.register(asset.clone()).unwrap();
+    let b = proxy.register(asset.clone()).unwrap();
+    assert_ne!(a.token, b.token);
+    assert!(matches!(
+        proxy.register(asset.clone()),
+        Err(ProxyError::Full(2))
+    ));
+    proxy.revoke(&a.token);
+    proxy.register(asset).unwrap();
+    assert_eq!(proxy.open_handles(), 2);
+}
+
+// ---------- real HTTP origin ----------
+
+/// A tiny local origin that honours `Range`, counts requests and can expire once.
+mod http_origin {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::Router;
+    use axum::extract::State;
+    use axum::http::{HeaderMap, StatusCode, header};
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::get;
+
+    pub struct Served {
+        pub data: Vec<u8>,
+        pub requests: AtomicUsize,
+        pub expire_next: AtomicUsize,
+    }
+
+    async fn file(State(s): State<Arc<Served>>, headers: HeaderMap) -> Response {
+        s.requests.fetch_add(1, Ordering::SeqCst);
+        if s.expire_next
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .is_ok()
+        {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        let range = headers
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("bytes="))
+            .and_then(|v| v.split_once('-'))
+            .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)));
+        match range {
+            Some((a, b)) => {
+                let b = b.min(s.data.len() - 1);
+                (
+                    StatusCode::PARTIAL_CONTENT,
+                    [(
+                        header::CONTENT_RANGE,
+                        format!("bytes {a}-{b}/{}", s.data.len()),
+                    )],
+                    s.data[a..=b].to_vec(),
+                )
+                    .into_response()
+            }
+            None => s.data.clone().into_response(),
+        }
+    }
+
+    pub async fn start(data: Vec<u8>) -> (String, Arc<Served>) {
+        let served = Arc::new(Served {
+            data,
+            requests: AtomicUsize::new(0),
+            expire_next: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/audio", get(file))
+            .with_state(served.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (format!("http://{addr}/audio"), served)
+    }
+}
+
+struct HttpSource {
+    url: String,
+    len: u64,
+    opens: AtomicUsize,
+}
+
+#[async_trait]
+impl Source for HttpSource {
+    async fn open(&self) -> Result<(AssetIdentity, Arc<dyn ChunkFetcher>), FetchError> {
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let id = AssetIdentity {
+            source_key: "test:http".into(),
+            content_length: self.len,
+        };
+        Ok((
+            id,
+            Arc::new(HttpFetcher::new(client, self.url.clone(), vec![])),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn http_fetcher_end_to_end_with_expiry_and_proxy() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let (url, served) = http_origin::start(data.clone()).await;
+    let fetcher = HttpFetcher::new(reqwest::Client::new(), url.clone(), vec![]);
+    assert!(
+        !format!("{fetcher:?}").contains("127.0.0.1"),
+        "URL is redacted in logs"
+    );
+
+    let source = Arc::new(HttpSource {
+        url,
+        len: data.len() as u64,
+        opens: AtomicUsize::new(0),
+    });
+    let asset = Asset::open(cfg(dir.path()), source.clone()).await.unwrap();
+    let proxy = Proxy::start(4).await.unwrap();
+    let h = proxy.register(asset.clone()).unwrap();
+
+    let r = get(&h.url, Some("bytes=3000-3499")).await;
+    assert_eq!(&r.bytes().await.unwrap()[..], &data[3000..3500]);
+
+    served.expire_next.store(1, Ordering::SeqCst);
+    let path = asset.save().await.unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), data);
+    assert_eq!(
+        source.opens.load(Ordering::SeqCst),
+        2,
+        "refreshed once after the 403"
+    );
+    // One expired attempt plus one request per chunk.
+    assert_eq!(
+        served.requests.load(Ordering::SeqCst),
+        chunks(data.len()) + 1
+    );
+}
