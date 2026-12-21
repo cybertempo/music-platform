@@ -1,0 +1,30 @@
+name: ui
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.14.0
+  app_api:
+    path: ../app_api
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/
+  fonts:
+    - family: Manrope
+      fonts:
+        - asset: assets/Manrope.ttf
+    - family: NotoSansMalayalam
+      fonts:
+        - asset: assets/NotoSansMalayalam.ttf
+    - family: NotoSansDevanagari
+      fonts:
+        - asset: assets/NotoSansDevanagari.ttf
+    - family: NotoSansTamil
+      fonts:
+        - asset: assets/NotoSansTamil.ttf

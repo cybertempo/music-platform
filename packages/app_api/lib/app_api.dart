@@ -1,0 +1,1374 @@
+import 'dart:async';
+
+abstract interface class Read<T> {
+  T get current;
+  Stream<T> get changes;
+}
+
+enum ErrorCode {
+  network,
+  offline,
+  rate_limited,
+  not_found,
+  unavailable,
+  source_down,
+  extractor_outdated,
+  forbidden,
+  storage_full,
+  cancelled,
+  unsupported,
+  stale_revision,
+  invalid,
+  internal,
+  needs_sign_in,
+  server_unreachable,
+  permission_needed,
+  cycle_rejected,
+}
+
+sealed class Reply {
+  const Reply();
+}
+
+final class Ack extends Reply {
+  final String? createdId;
+  const Ack({this.createdId});
+}
+
+final class Rejected extends Reply {
+  final ErrorCode reason;
+  final String message;
+  final int? retryAfter;
+  const Rejected(this.reason, [this.message = '', this.retryAfter]);
+}
+
+enum Status { idle, loading, buffering, playing, paused, ended, error }
+
+enum Availability { available, offlineOnly, unavailable }
+
+enum OfflineState { ready, partial, queued, failed }
+
+enum Origin { manual, radio, linked, fallback }
+
+enum RepeatMode { off, one, all, count }
+
+enum EndBehaviour { stop, continueRadio, playFallbackPlaylist }
+
+enum Connection { online, offline, limited }
+
+enum ExtraKind {
+  artwork,
+  lyrics,
+  metadataAndCredits,
+  analysisAndWaveform,
+  offlineRadio,
+  artistAndAlbum,
+}
+
+enum ExtraState { ready, missing, off }
+
+enum LinkKind { song, playlist, both }
+
+enum PassageKind { pulseRegion, favourite }
+
+enum FavouriteTag { melody, voice, rhythm, feeling }
+
+enum PulseMode { off, periodic, intelligent }
+
+enum Cue { manualRegion, detectedSection, steady }
+
+enum SecondLine { none, romanized, translation }
+
+abstract interface class ArtworkHandle {}
+
+typedef TrackView = ({
+  String trackId,
+  String title,
+  String? romanizedTitle,
+  List<ArtistRef> artists,
+  AlbumRef album,
+  ArtworkHandle? artwork,
+  int durationMs,
+  String sourceLabel,
+  String versionLabel,
+  Availability availability,
+  String? reason,
+  OfflineState? offlineState,
+  bool liked,
+  bool inListenLater,
+});
+typedef Playback = ({
+  Status status,
+  String? entryId,
+  TrackView? track,
+  int positionMs,
+  int sampledAt,
+  int durationMs,
+  int volume,
+  String outputRouteName,
+  ErrorCode? errorCode,
+});
+typedef Entry = ({
+  String entryId,
+  TrackView track,
+  Origin origin,
+  bool pinned,
+  Reason? recommendationReason,
+});
+typedef Repeat = ({RepeatMode mode, int? count});
+typedef QueueView = ({
+  int revision,
+  List<Entry> entries,
+  int currentIndex,
+  Repeat repeat,
+  Shuffle shuffle,
+  EndBehaviour endBehaviour,
+  String? playlistId,
+  bool temporary,
+});
+typedef SourceStatus = ({
+  String source,
+  bool browsingUp,
+  bool audioUp,
+  String message,
+});
+typedef SearchView = ({
+  String query,
+  SearchKind kind,
+  List<SearchGroup> groups,
+  List<MediaItem> items,
+  List<SourceStatus> sources,
+  bool loading,
+  bool hasMore,
+});
+typedef Playlist = ({
+  String playlistId,
+  int revision,
+  String title,
+  String description,
+  ArtworkHandle? artwork,
+  String owner,
+  List<({String entryId, TrackView track})> entries,
+  int totalDuration,
+  OfflineState? offlineState,
+  bool smart,
+  String? folderId,
+});
+typedef Library = ({
+  List<Playlist> playlists,
+  List<Folder> folders,
+  List<TrackView> listenLater,
+  List<Tag> tags,
+  List<TrackView> likedSongs,
+  List<TrackView> localFiles,
+  List<String> serverLibraries,
+});
+typedef PinReasons = ({bool manual, List<String> playlistIds, bool automatic});
+typedef DownloadItem = ({
+  TrackView track,
+  OfflineState state,
+  String? reason,
+  PinReasons pinReasons,
+});
+typedef Tile = ({
+  String? playlistId,
+  String title,
+  int ready,
+  int total,
+  List<DownloadItem> items,
+});
+typedef Downloads = ({List<Tile> tiles, int storageUsed, int storageLimit});
+typedef Extra = ({
+  ExtraKind kind,
+  ExtraState state,
+  String? reason,
+  int storageUsed,
+});
+typedef ImportRow = ({
+  String rowId,
+  TrackView track,
+  String? reason,
+  bool duplicate,
+  TrackView? proposedMatch,
+  double? confidence,
+  List<TrackView> alternatives,
+});
+typedef ImportPreview = ({
+  String previewId,
+  LinkKind linkType,
+  String source,
+  String title,
+  ArtworkHandle? artwork,
+  String? owner,
+  int itemCount,
+  List<ImportRow> rows,
+  String suggestedLocalName,
+});
+typedef Passage = ({
+  String passageId,
+  int startMs,
+  int endMs,
+  PassageKind kind,
+  Set<FavouriteTag> tags,
+  String timeBase,
+});
+typedef Pulse = ({
+  PulseMode mode,
+  int cycleS,
+  double depthDb,
+  Cue activeCueSource,
+});
+typedef Eq = ({
+  bool enabled,
+  String activeProfile,
+  List<String> presetNames,
+  List<double> bandGains,
+  double preampDb,
+  bool autoHeadroom,
+  bool bypass,
+  String perOutputProfile,
+});
+typedef Session = ({
+  bool privateMode,
+  List<String> outsideRequests,
+  int familiarPercent,
+  int? sleepTimerRemaining,
+  SleepTimer sleepTimer,
+});
+typedef Connectivity = ({Connection state, int lastChange});
+typedef LyricLine = ({int startMs, String text, String? secondLine});
+typedef Lyrics = ({
+  String? plain,
+  List<LyricLine> lines,
+  String sourceLabel,
+  int offsetMs,
+});
+
+enum Shuffle { off, tracks, albums }
+
+enum Quality { best, dataSaver }
+
+enum TimerMode { off, minutes, endOfTrack, afterTracks }
+
+typedef SleepTimer = ({TimerMode mode, int? value, bool fadeOut});
+typedef Reason = ({
+  String code,
+  String text,
+  String source,
+  String algorithmVersion,
+});
+typedef Folder = ({
+  String id,
+  String name,
+  String? parent,
+  List<String> children,
+});
+typedef Tag = ({String id, String name, int count});
+typedef Shelf = ({
+  String shelfId,
+  String kind,
+  String title,
+  List<MediaItem> items,
+  bool loading,
+  ErrorCode? error,
+});
+typedef Artist = ({
+  String name,
+  String? romanizedName,
+  ArtworkHandle? artwork,
+  List<TrackView> topTracks,
+  List<String> albums,
+  List<TrackView> singles,
+  List<String> appearsOn,
+  List<String> relatedArtists,
+  bool blocked,
+});
+typedef Album = ({
+  String title,
+  List<String> artists,
+  int year,
+  int? filmYear,
+  ArtworkHandle? artwork,
+  List<TrackView> tracks,
+  int totalDuration,
+  OfflineState? offlineState,
+});
+typedef Details = ({
+  String title,
+  String? romanizedTitle,
+  List<String> artists,
+  List<String> singers,
+  List<String> composers,
+  List<String> lyricists,
+  String album,
+  int? year,
+  String? language,
+  String? genre,
+  List<String> credits,
+  List<TrackView> versions,
+  List<String> sources,
+  String chosenVersion,
+  ({int startMs, int endMs})? trim,
+  String? identityCorrection,
+  int playCount,
+  int? providerPopularity,
+  OfflineState? offlineState,
+});
+typedef HistoryEvent = ({
+  String eventId,
+  TrackView track,
+  int playedAt,
+  int playedMs,
+  bool manual,
+  String device,
+});
+typedef LocalFolder = ({
+  String folderId,
+  String displayLabel,
+  int trackCount,
+  int? lastScan,
+  bool scanning,
+  double progress,
+  List<String> errors,
+});
+typedef Output = ({String id, String name, String kind, String eqProfile});
+typedef LinkRule = ({String ruleId, TrackView trackA, TrackView trackB});
+typedef Notice = ({
+  String noticeId,
+  String kind,
+  String textCode,
+  List<String> relatedIds,
+  int expiresAt,
+});
+typedef DownloadSettings = ({
+  Quality quality,
+  bool wifiOnly,
+  int storageLimit,
+  Map<ExtraKind, bool> extras,
+});
+typedef Settings = ({
+  String scriptDisplay,
+  String translationLanguage,
+  bool crashReports,
+  String scrobblingSummary,
+  bool discordStatus,
+  String startupBehaviour,
+  String language,
+});
+typedef Feature = ({
+  String id,
+  String name,
+  bool on,
+  String milestone,
+  String description,
+});
+typedef Plugin = ({
+  String moduleId,
+  String name,
+  String kind,
+  String version,
+  List<String> capabilities,
+  bool on,
+});
+
+sealed class Rule {
+  const Rule();
+}
+
+class RuleGroup extends Rule {
+  final String op;
+  final bool not;
+  final List<Rule> items;
+  const RuleGroup(this.op, this.not, this.items);
+}
+
+class Condition extends Rule {
+  final String field, comparator;
+  final Object? value;
+  const Condition(this.field, this.comparator, this.value);
+}
+
+typedef SmartOptions = ({
+  String sort,
+  int? count,
+  int? targetintMs,
+  int? maxPerArtist,
+  int? maxPerSinger,
+  String refresh,
+  bool pinOffline,
+});
+typedef Schedule = ({
+  String id,
+  String name,
+  List<({String kind, int durationS, int? targetSpm, String? energy})> steps,
+  int repeat,
+});
+typedef Server = ({
+  String serverId,
+  String kind,
+  String displayName,
+  String addressLabel,
+  bool signedIn,
+  String reachability,
+  int? lastCheck,
+  bool writableShare,
+});
+typedef ImportJob = ({
+  String importId,
+  String source,
+  String fileLabel,
+  String state,
+  String? reason,
+  double progress,
+  int rows,
+  int matched,
+  int unresolved,
+  int duplicates,
+  bool undoable,
+});
+typedef Device = ({
+  String deviceId,
+  String name,
+  String platform,
+  bool online,
+  int? lastSeen,
+  TrackView? playing,
+});
+typedef Helper = ({
+  String version,
+  bool updateAvailable,
+  String state,
+  String? reason,
+});
+
+/// A later milestone has a stream but no data until it is supported.
+sealed class AvailabilityResult<T> {
+  const AvailabilityResult();
+}
+
+final class Unsupported<T> extends AvailabilityResult<T> {
+  const Unsupported();
+}
+
+final class Supported<T> extends AvailabilityResult<T> {
+  final T value;
+  const Supported(this.value);
+}
+
+abstract interface class AppApi {
+  Read<({List<Output> available, String selected})> get outputs;
+  Read<
+    ({
+      double? crossfadeSeconds,
+      bool gapless,
+      bool normalisation,
+      bool holdToPreview,
+      Map<String, String?> effects,
+    })
+  >
+  get playbackModes;
+  Read<List<LinkRule>> get linkedTracks;
+  Read<List<Notice>> get notices;
+  Read<List<Shelf>> get home;
+  Read<List<Shelf>> get explore;
+  Read<List<String>> get recentSearches;
+  Read<Artist?> artist(String artistId);
+  Read<Album?> album(String albumId);
+  Read<Playlist?> playlist(String playlistId);
+  Read<Details?> trackDetails(String trackId);
+  Read<({List<HistoryEvent> items, bool hasMore})> get history;
+  Read<List<LocalFolder>> get localFolders;
+  Read<DownloadSettings> get downloadSettings;
+  Read<({Map<String, int> totals, Map<String, List<String>> reasons})>
+  get storage;
+  Read<Settings> get settings;
+  Read<
+    ({
+      String currentVersion,
+      String channel,
+      String? availableVersion,
+      String? notes,
+      String state,
+      String? reason,
+    })
+  >
+  get appUpdate;
+  Read<Map<String, Helper>> get helpers;
+  Read<({bool batteryOptimisation, bool notifications, bool localFiles})?>
+  get deviceHealth;
+  Read<List<Feature>> get features;
+  Read<List<Plugin>> get plugins;
+  Read<Map<String, Object>> get uiPrefs;
+  Read<
+    AvailabilityResult<
+      ({
+        RuleGroup rules,
+        SmartOptions options,
+        int lastRefreshed,
+        Map<String, int> missingValues,
+      })
+    >
+  >
+  smartPlaylist(String playlistId);
+  Read<
+    AvailabilityResult<
+      ({
+        List<TrackView> tracks,
+        int count,
+        int totalDuration,
+        Map<String, int> missingValues,
+      })
+    >
+  >
+  get smartPreview;
+  Read<
+    AvailabilityResult<
+      ({
+        String period,
+        int minutes,
+        int plays,
+        List<TrackView> topTracks,
+        List<String> artists,
+        List<String> albums,
+        List<String> languages,
+        List<int> listeningByHour,
+      })
+    >
+  >
+  stats(String period);
+  Read<AvailabilityResult<List<Server>>> get servers;
+  Read<
+    AvailabilityResult<
+      List<
+        ({
+          String jobId,
+          TrackView track,
+          String server,
+          String state,
+          String? reason,
+        })
+      >
+    >
+  >
+  get serverJobs;
+  Read<AvailabilityResult<List<ImportJob>>> get historyImports;
+  Read<
+    AvailabilityResult<
+      List<
+        ({
+          String rowId,
+          String originalTitle,
+          String artist,
+          Map<String, double> candidates,
+          String? chosen,
+          bool skipped,
+        })
+      >
+    >
+  >
+  importReview(String importId);
+  Read<AvailabilityResult<List<Passage>>> passages(String trackId);
+  Read<AvailabilityResult<Pulse>> get pulse;
+  Read<
+    AvailabilityResult<
+      ({
+        bool enabled,
+        double ceiling,
+        double baselineReductionDb,
+        double rampS,
+        String? activeRegionId,
+        String state,
+      })
+    >
+  >
+  get lift;
+  Read<
+    AvailabilityResult<
+      ({
+        String mode,
+        int targetSpm,
+        String source,
+        int? detectedSpm,
+        String tempoMultiplier,
+        double? bpm,
+        double? matchQuality,
+      })
+    >
+  >
+  get cadence;
+  Read<
+    AvailabilityResult<
+      ({
+        List<Schedule> schedules,
+        String? runningSchedule,
+        int currentStep,
+        int remainingS,
+      })
+    >
+  >
+  get intervals;
+  Read<
+    AvailabilityResult<
+      List<
+        ({
+          String profileId,
+          String headphoneName,
+          String source,
+          String licenceNote,
+        })
+      >
+    >
+  >
+  get autoEqResults;
+  Read<
+    AvailabilityResult<
+      ({
+        int familiarPercent,
+        Map<String, bool> sources,
+        bool learningPaused,
+        int artistCooldown,
+        int trackCooldown,
+        bool targetRelaxed,
+      })
+    >
+  >
+  get recommendation;
+  Read<
+    AvailabilityResult<List<({String blockId, String target, int createdAt})>>
+  >
+  get blocks;
+  Read<
+    AvailabilityResult<
+      List<
+        ({String feedbackId, String kind, String target, String aspect, int at})
+      >
+    >
+  >
+  get feedbackLog;
+  Read<
+    AvailabilityResult<
+      ({
+        Device thisDevice,
+        List<Device> paired,
+        List<
+          ({
+            String receiverId,
+            String name,
+            String kind,
+            bool supported,
+            String? reason,
+          })
+        >
+        receivers,
+      })
+    >
+  >
+  get devices;
+  Read<
+    AvailabilityResult<
+      ({String state, String? code, int? expiresAt, String? reason})
+    >
+  >
+  get pairing;
+  Read<
+    AvailabilityResult<
+      ({String handoffId, String target, String state, String? reason})
+    >
+  >
+  get handoff;
+  Read<AvailabilityResult<String>> get remoteTarget;
+  Read<
+    AvailabilityResult<
+      ({
+        int lastSync,
+        int pending,
+        int resolved,
+        List<String> recent,
+        bool historySync,
+      })
+    >
+  >
+  get sync;
+  Read<
+    AvailabilityResult<Map<String, ({bool connected, bool on, int pending})>>
+  >
+  get scrobbling;
+  Read<
+    AvailabilityResult<
+      ({int? lastExport, String? label, String restoreState, String? reason})
+    >
+  >
+  get backups;
+  Read<AvailabilityResult<List<({bool pass, String detail})>>> get diagnostics;
+
+  Read<Playback> get playback;
+  Read<QueueView> get queue;
+  Read<SearchView> get search;
+  Read<Library> get library;
+  Read<Downloads> get downloads;
+  Read<List<Extra>> offlineExtras(String trackId);
+  Read<ImportPreview?> get importPreview;
+  Read<Eq> get eq;
+  Read<List<SourceStatus>> get sources;
+  Read<Session> get session;
+  Read<Connectivity> get connectivity;
+  Read<Lyrics> lyrics(String trackId);
+  Commands get commands;
+}
+
+typedef ArtistRef = ({String artistId, String name, String? romanizedName});
+typedef AlbumRef = ({String? albumId, String title});
+
+enum SearchKind { all, songs, videos, albums, artists, playlists }
+
+enum VersionKind { original, live, cover, remix, video }
+
+enum MediaKind { track, album, playlist, artist }
+
+typedef MediaItem = ({
+  MediaKind kind,
+  String id,
+  String title,
+  String? romanizedTitle,
+  String subtitle,
+  ArtworkHandle? artwork,
+  TrackView? track,
+});
+typedef SearchGroup = ({
+  String recordingId,
+  TrackView primary,
+  List<({VersionKind kind, TrackView track})> versions,
+});
+
+sealed class LoadTarget {
+  String get kind;
+  String? get id;
+  const LoadTarget();
+  static const search = _Page('search');
+  static const history = _Page('history');
+  static LoadTarget playlist(String id) => _Page('playlist', id);
+  static LoadTarget homeShelf(String id) => _Page('homeShelf', id);
+  static LoadTarget exploreShelf(String id) => _Page('exploreShelf', id);
+}
+
+final class _Page extends LoadTarget {
+  final String kind;
+  final String? id;
+  const _Page(this.kind, [this.id]);
+}
+
+abstract interface class Commands {
+  Future<Reply> play({
+    required String commandId,
+    String? trackId,
+    String? entryId,
+  });
+  Future<Reply> playCollection({
+    required String commandId,
+    required String kind,
+    required String id,
+    required int startIndex,
+    required bool shuffle,
+  });
+  Future<Reply> pause({required String commandId});
+  Future<Reply> resume({required String commandId});
+  Future<Reply> seek({required String commandId, required int ms});
+  Future<Reply> seekBy({required String commandId, required int ms});
+  Future<Reply> next({required String commandId});
+  Future<Reply> previous({required String commandId});
+  Future<Reply> setVolume({required String commandId, required int volume});
+  Future<Reply> selectOutput({
+    required String commandId,
+    required String outputId,
+  });
+  Future<Reply> playTemporarily({
+    required String commandId,
+    required List<String> trackIds,
+  });
+  Future<Reply> playNext({
+    required String commandId,
+    required int expectedRevision,
+    required String trackId,
+  });
+  Future<Reply> addToQueue({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> trackIds,
+  });
+  Future<Reply> remove({
+    required String commandId,
+    required int expectedRevision,
+    required String entryId,
+  });
+  Future<Reply> move({
+    required String commandId,
+    required int expectedRevision,
+    required String entryId,
+    required int toIndex,
+  });
+  Future<Reply> pinEntry({
+    required String commandId,
+    required String entryId,
+    required bool on,
+    required int expectedRevision,
+  });
+  Future<Reply> setRepeat({
+    required String commandId,
+    required int expectedRevision,
+    required Repeat repeat,
+  });
+  Future<Reply> setShuffle({
+    required String commandId,
+    required int expectedRevision,
+    required Shuffle mode,
+  });
+  Future<Reply> setEndBehaviour({
+    required String commandId,
+    required int expectedRevision,
+    required EndBehaviour behaviour,
+    String? playlistId,
+  });
+  Future<Reply> clearAutoplay({
+    required String commandId,
+    required int expectedRevision,
+  });
+  Future<Reply> clearQueue({
+    required String commandId,
+    required int expectedRevision,
+  });
+  Future<Reply> linkTracks({
+    required String commandId,
+    required String trackA,
+    required String trackB,
+    required int expectedRevision,
+  });
+  Future<Reply> unlinkTracks({
+    required String commandId,
+    required String ruleId,
+    required int expectedRevision,
+  });
+  Future<Reply> setCrossfade({
+    required String commandId,
+    required double seconds,
+  });
+  Future<Reply> setGapless({required String commandId, required bool on});
+  Future<Reply> setNormalisation({required String commandId, required bool on});
+  Future<Reply> startHoldPreview({
+    required String commandId,
+    required String trackId,
+  });
+  Future<Reply> endHoldPreview({required String commandId});
+  Future<Reply> search({
+    required String commandId,
+    required String query,
+    SearchKind kind = SearchKind.all,
+  });
+  Future<Reply> loadMore({
+    required String commandId,
+    required LoadTarget target,
+  });
+  Future<Reply> openLink({required String commandId, required String text});
+  Future<Reply> clearRecentSearches({required String commandId});
+  Future<Reply> removeRecentSearch({
+    required String commandId,
+    required String query,
+  });
+  Future<Reply> loadHome({required String commandId});
+  Future<Reply> refreshHome({required String commandId});
+  Future<Reply> loadExplore({
+    required String commandId,
+    required String section,
+  });
+  Future<Reply> openArtist({
+    required String commandId,
+    required String artistId,
+  });
+  Future<Reply> openAlbum({required String commandId, required String albumId});
+  Future<Reply> openPlaylist({
+    required String commandId,
+    required String playlistId,
+  });
+  Future<Reply> openTrackDetails({
+    required String commandId,
+    required String trackId,
+  });
+  Future<Reply> chooseVersion({
+    required String commandId,
+    required String trackId,
+    required String versionTrackId,
+  });
+  Future<Reply> correctIdentity({
+    required String commandId,
+    required String trackId,
+    required String recordingId,
+  });
+  Future<Reply> setTrim({
+    required String commandId,
+    required String trackId,
+    int? startMs,
+    int? endMs,
+  });
+  Future<Reply> clearTrim({required String commandId, required String trackId});
+  Future<Reply> shareLink({required String commandId, required String trackId});
+  Future<Reply> createPlaylist({
+    required String commandId,
+    required String name,
+    String? folderId,
+  });
+  Future<Reply> renamePlaylist({
+    required String commandId,
+    required String id,
+    required String name,
+    required int expectedRevision,
+  });
+  Future<Reply> setPlaylistDescription({
+    required String commandId,
+    required String id,
+    required String text,
+    required int expectedRevision,
+  });
+  Future<Reply> deletePlaylist({
+    required String commandId,
+    required String id,
+    required int expectedRevision,
+  });
+  Future<Reply> addToPlaylist({
+    required String commandId,
+    required String id,
+    required List<String> trackIds,
+    required int expectedRevision,
+  });
+  Future<Reply> removeFromPlaylist({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  });
+  Future<Reply> movePlaylistEntry({
+    required String commandId,
+    required String id,
+    required String entryId,
+    required int toIndex,
+    required int expectedRevision,
+  });
+  Future<Reply> duplicatePlaylist({
+    required String commandId,
+    required String id,
+    required int expectedRevision,
+  });
+  Future<Reply> createFolder({
+    required String commandId,
+    required String name,
+    String? parentId,
+  });
+  Future<Reply> renameFolder({
+    required String commandId,
+    required String folderId,
+    required String name,
+  });
+  Future<Reply> deleteFolder({
+    required String commandId,
+    required String folderId,
+  });
+  Future<Reply> moveToFolder({
+    required String commandId,
+    String? playlistId,
+    String? folderId,
+    String? parentId,
+  });
+  Future<Reply> createTag({required String commandId, required String name});
+  Future<Reply> renameTag({
+    required String commandId,
+    required String tagId,
+    required String name,
+  });
+  Future<Reply> deleteTag({required String commandId, required String tagId});
+  Future<Reply> tag({
+    required String commandId,
+    required List<String> trackIds,
+    required String tagId,
+  });
+  Future<Reply> untag({
+    required String commandId,
+    required List<String> trackIds,
+    required String tagId,
+  });
+  Future<Reply> addToListenLater({
+    required String commandId,
+    required List<String> trackIds,
+  });
+  Future<Reply> removeFromListenLater({
+    required String commandId,
+    required List<String> trackIds,
+  });
+  Future<Reply> previewSmartPlaylist({
+    required String commandId,
+    required RuleGroup rules,
+  });
+  Future<Reply> createSmartPlaylist({
+    required String commandId,
+    required String name,
+    required RuleGroup rules,
+    required SmartOptions options,
+  });
+  Future<Reply> updateSmartPlaylist({
+    required String commandId,
+    required String id,
+    required RuleGroup rules,
+    required SmartOptions options,
+    required int expectedRevision,
+  });
+  Future<Reply> refreshSmartPlaylist({
+    required String commandId,
+    required String id,
+    required int expectedRevision,
+  });
+  Future<Reply> save({required String commandId, required String trackId});
+  Future<Reply> unsave({required String commandId, required String trackId});
+  Future<Reply> cancelSave({
+    required String commandId,
+    required String trackId,
+  });
+  Future<Reply> savePlaylist({
+    required String commandId,
+    required String playlistId,
+  });
+  Future<Reply> unsavePlaylist({
+    required String commandId,
+    required String playlistId,
+  });
+  Future<Reply> retryMissing({
+    required String commandId,
+    required String playlistId,
+  });
+  Future<Reply> setOfflineExtra({
+    required String commandId,
+    required ExtraKind kind,
+    required bool on,
+    required bool applyToExisting,
+  });
+  Future<Reply> setDownloadQuality({
+    required String commandId,
+    required Quality quality,
+  });
+  Future<Reply> setWifiOnly({required String commandId, required bool on});
+  Future<Reply> setStorageLimit({
+    required String commandId,
+    required int bytes,
+  });
+  Future<Reply> clearTemporaryCache({required String commandId});
+  Future<Reply> addLocalFolder({required String commandId});
+  Future<Reply> removeLocalFolder({
+    required String commandId,
+    required String folderId,
+  });
+  Future<Reply> rescanLocalFolder({
+    required String commandId,
+    required String folderId,
+  });
+  Future<Reply> addServer({
+    required String commandId,
+    required String kind,
+    required String address,
+  });
+  Future<Reply> signInServer({
+    required String commandId,
+    required String serverId,
+    required String username,
+    required String password,
+  });
+  Future<Reply> testServer({
+    required String commandId,
+    required String serverId,
+  });
+  Future<Reply> removeServer({
+    required String commandId,
+    required String serverId,
+  });
+  Future<Reply> saveToServer({
+    required String commandId,
+    required List<String> trackIds,
+    required String serverId,
+  });
+  Future<Reply> retryServerJob({
+    required String commandId,
+    required String jobId,
+  });
+  Future<Reply> cancelServerJob({
+    required String commandId,
+    required String jobId,
+  });
+  Future<Reply> previewImport({
+    required String commandId,
+    required String link,
+    LinkKind? kindHint,
+  });
+  Future<Reply> chooseImportMatch({
+    required String commandId,
+    required String previewId,
+    required String rowId,
+    String? trackId,
+    required bool skip,
+  });
+  Future<Reply> addImportToLibrary({
+    required String commandId,
+    required String previewId,
+    required String localName,
+  });
+  Future<Reply> refreshImport({
+    required String commandId,
+    required String playlistId,
+  });
+  Future<Reply> startHistoryImport({
+    required String commandId,
+    required String source,
+  });
+  Future<Reply> chooseHistoryMatch({
+    required String commandId,
+    required String importId,
+    required String rowId,
+    String? trackId,
+    required bool skip,
+  });
+  Future<Reply> finishHistoryImport({
+    required String commandId,
+    required String importId,
+  });
+  Future<Reply> undoHistoryImport({
+    required String commandId,
+    required String importId,
+  });
+  Future<Reply> loadMoreHistory({required String commandId});
+  Future<Reply> removeHistoryEvent({
+    required String commandId,
+    required String eventId,
+  });
+  Future<Reply> clearHistory({
+    required String commandId,
+    required String range,
+  });
+  Future<Reply> setHistorySync({required String commandId, required bool on});
+  Future<Reply> savePassage({
+    required String commandId,
+    required String trackId,
+    required int startMs,
+    required int endMs,
+    required PassageKind kind,
+    required Set<FavouriteTag> tags,
+  });
+  Future<Reply> updatePassage({
+    required String commandId,
+    required String passageId,
+    required int startMs,
+    required int endMs,
+  });
+  Future<Reply> removePassage({
+    required String commandId,
+    required String passageId,
+  });
+  Future<Reply> previewPassage({
+    required String commandId,
+    required String trackId,
+    required int startMs,
+    required int endMs,
+  });
+  Future<Reply> setPulseMode({
+    required String commandId,
+    required PulseMode mode,
+  });
+  Future<Reply> setPulsePeriodic({
+    required String commandId,
+    required int cycleS,
+    required double depthDb,
+  });
+  Future<Reply> allowFavouritesAsPulseCues({
+    required String commandId,
+    required bool on,
+  });
+  Future<Reply> setLift({required String commandId, required bool on});
+  Future<Reply> setLiftLevels({
+    required String commandId,
+    required double baselineReductionDb,
+    required double rampS,
+  });
+  Future<Reply> setCadence({
+    required String commandId,
+    required bool match,
+    int? spm,
+    required String source,
+  });
+  Future<Reply> setTempoMultiplier({
+    required String commandId,
+    required String multiplier,
+  });
+  Future<Reply> saveIntervalSchedule({
+    required String commandId,
+    required Schedule schedule,
+  });
+  Future<Reply> deleteIntervalSchedule({
+    required String commandId,
+    required String id,
+  });
+  Future<Reply> startIntervals({
+    required String commandId,
+    required String scheduleId,
+  });
+  Future<Reply> stopIntervals({required String commandId});
+  Future<Reply> planWorkoutQueue({
+    required String commandId,
+    required String scheduleId,
+  });
+  Future<Reply> setEq({required String commandId, required bool enabled});
+  Future<Reply> selectEqPreset({
+    required String commandId,
+    required String name,
+  });
+  Future<Reply> setEqBand({
+    required String commandId,
+    required int index,
+    required double gainDb,
+  });
+  Future<Reply> saveCustomEq({required String commandId});
+  Future<Reply> setPreamp({required String commandId, required double db});
+  Future<Reply> setAutoHeadroom({required String commandId, required bool on});
+  Future<Reply> setEqBypass({required String commandId, required bool on});
+  Future<Reply> assignEqToOutput({
+    required String commandId,
+    required String outputId,
+    required String profile,
+  });
+  Future<Reply> searchAutoEq({
+    required String commandId,
+    required String query,
+  });
+  Future<Reply> applyAutoEq({
+    required String commandId,
+    required String profileId,
+  });
+  Future<Reply> like({required String commandId, required String trackId});
+  Future<Reply> unlike({required String commandId, required String trackId});
+  Future<Reply> likeAspect({
+    required String commandId,
+    String? trackId,
+    String? passageId,
+    required FavouriteTag aspect,
+  });
+  Future<Reply> notNow({required String commandId, required String trackId});
+  Future<Reply> blockArtist({
+    required String commandId,
+    required String artistId,
+  });
+  Future<Reply> blockTrack({
+    required String commandId,
+    required String trackId,
+  });
+  Future<Reply> unblock({required String commandId, required String blockId});
+  Future<Reply> undoFeedback({
+    required String commandId,
+    required String feedbackId,
+  });
+  Future<Reply> setRecommendationSource({
+    required String commandId,
+    required String sourceId,
+    required bool on,
+  });
+  Future<Reply> pauseLearning({required String commandId, required bool on});
+  Future<Reply> resetLearning({
+    required String commandId,
+    required String scope,
+  });
+  Future<Reply> setLyricsOffset({
+    required String commandId,
+    required String trackId,
+    required int ms,
+  });
+  Future<Reply> setLyricsSecondLine({
+    required String commandId,
+    required SecondLine secondLine,
+  });
+  Future<Reply> setPrivateMode({required String commandId, required bool on});
+  Future<Reply> setMixRatio({
+    required String commandId,
+    required int familiarPercent,
+  });
+  Future<Reply> setSleepTimer({
+    required String commandId,
+    required SleepTimer timer,
+  });
+  Future<Reply> undo({required String commandId, required String noticeId});
+  Future<Reply> dismiss({required String commandId, required String noticeId});
+  Future<Reply> connectScrobbler({
+    required String commandId,
+    required String service,
+  });
+  Future<Reply> disconnectScrobbler({
+    required String commandId,
+    required String service,
+  });
+  Future<Reply> setScrobbling({
+    required String commandId,
+    required String service,
+    required bool on,
+  });
+  Future<Reply> startPairing({required String commandId});
+  Future<Reply> confirmPairing({
+    required String commandId,
+    required String code,
+  });
+  Future<Reply> revokeDevice({
+    required String commandId,
+    required String deviceId,
+  });
+  Future<Reply> controlDevice({required String commandId, String? deviceId});
+  Future<Reply> handoff({required String commandId, required String deviceId});
+  Future<Reply> castTo({required String commandId, required String receiverId});
+  Future<Reply> stopCasting({required String commandId});
+  Future<Reply> setScriptDisplay({
+    required String commandId,
+    required String mode,
+  });
+  Future<Reply> setTranslationLanguage({
+    required String commandId,
+    required String code,
+  });
+  Future<Reply> setCrashReports({required String commandId, required bool on});
+  Future<Reply> setAppLanguage({
+    required String commandId,
+    required String code,
+  });
+  Future<Reply> setFeature({
+    required String commandId,
+    required String id,
+    required bool on,
+  });
+  Future<Reply> setPluginEnabled({
+    required String commandId,
+    required String moduleId,
+    required bool on,
+  });
+  Future<Reply> setUpdateChannel({
+    required String commandId,
+    required String channel,
+  });
+  Future<Reply> checkForUpdate({required String commandId});
+  Future<Reply> openUpdate({required String commandId});
+  Future<Reply> updateHelpers({required String commandId});
+  Future<Reply> openSystemSetting({
+    required String commandId,
+    required String setting,
+  });
+  Future<Reply> exportBackup({required String commandId});
+  Future<Reply> restoreBackup({required String commandId});
+  Future<Reply> runDiagnostics({required String commandId});
+  Future<Reply> exportDiagnostics({required String commandId});
+  Future<Reply> setWindowMode({
+    required String commandId,
+    required String mode,
+  });
+  Future<Reply> setUiPref({
+    required String commandId,
+    required String key,
+    required Object value,
+  });
+  Future<Reply> removeUiPref({required String commandId, required String key});
+}
