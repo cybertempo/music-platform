@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 music-core.workspace = true
+music-cache.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
 serde.workspace = true
@@ -20,3 +21,6 @@ workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }
 serde_json.workspace = true
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+reqwest = { version = "0.12", default-features = false }
+tempfile = "3"

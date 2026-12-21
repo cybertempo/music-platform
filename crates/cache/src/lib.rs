@@ -19,5 +19,7 @@ mod fetch;
 mod proxy;
 
 pub use asset::{Asset, AssetConfig, CacheError, Progress};
-pub use fetch::{AssetIdentity, ChunkFetcher, FetchError, HttpFetcher, Source};
+pub use fetch::{
+    AssetIdentity, ChunkFetcher, FetchError, HttpFetcher, RangeMode, Source, http_client,
+};
 pub use proxy::{Handle, Proxy, ProxyError};

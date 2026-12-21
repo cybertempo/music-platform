@@ -37,19 +37,53 @@ pub trait Source: Send + Sync {
     async fn open(&self) -> Result<(AssetIdentity, Arc<dyn ChunkFetcher>), FetchError>;
 }
 
-/// Plain HTTP fetcher using `Range` headers. The URL is never logged.
+/// A process-wide HTTP client (rustls), so connections are reused across assets.
+pub fn http_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .read_timeout(std::time::Duration::from_secs(30))
+                .build()
+                .unwrap_or_default()
+        })
+        .clone()
+}
+
+/// How a byte range is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RangeMode {
+    /// `Range: bytes=a-b` header; expects 206 (a 200 full body is sliced).
+    Header,
+    /// `range=a-b` query parameter (YouTube's scheme); the 200 body is the range itself.
+    Query,
+}
+
+/// Plain HTTP fetcher. The URL is never logged.
 pub struct HttpFetcher {
     client: reqwest::Client,
     url: String,
     headers: Vec<(String, String)>,
+    mode: RangeMode,
 }
 
 impl HttpFetcher {
     pub fn new(client: reqwest::Client, url: String, headers: Vec<(String, String)>) -> Self {
+        Self::with_mode(client, url, headers, RangeMode::Header)
+    }
+
+    pub fn with_mode(
+        client: reqwest::Client,
+        url: String,
+        headers: Vec<(String, String)>,
+        mode: RangeMode,
+    ) -> Self {
         Self {
             client,
             url,
             headers,
+            mode,
         }
     }
 }
@@ -63,10 +97,17 @@ impl std::fmt::Debug for HttpFetcher {
 #[async_trait]
 impl ChunkFetcher for HttpFetcher {
     async fn fetch(&self, start: u64, end: u64) -> Result<Bytes, FetchError> {
-        let mut req = self
-            .client
-            .get(&self.url)
-            .header("Range", format!("bytes={start}-{end}"));
+        let mut req = match self.mode {
+            RangeMode::Header => self
+                .client
+                .get(&self.url)
+                .header("Range", format!("bytes={start}-{end}")),
+            RangeMode::Query => {
+                let sep = if self.url.contains('?') { '&' } else { '?' };
+                self.client
+                    .get(format!("{}{sep}range={start}-{end}", self.url))
+            }
+        };
         for (k, v) in &self.headers {
             req = req.header(k, v);
         }
@@ -82,6 +123,8 @@ impl ChunkFetcher for HttpFetcher {
         };
         match status {
             206 => body(resp).await,
+            // With a range query the 200 body is exactly the range.
+            200 if self.mode == RangeMode::Query => body(resp).await,
             // Server ignored the range and sent the whole file: slice it.
             200 => {
                 let all = body(resp).await?;

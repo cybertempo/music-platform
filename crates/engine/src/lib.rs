@@ -11,6 +11,7 @@
 
 pub mod bus;
 pub mod cadence;
+mod media;
 pub mod queue;
 pub mod registry;
 pub mod runtime;
@@ -24,6 +25,7 @@ use music_core::{
 use tokio::sync::mpsc;
 
 pub use bus::{EventBus, Subscription};
+pub use media::HandleRole;
 pub use queue::{
     Advance, EndBehaviour, EntryOrigin, LinkRule, Queue, QueueEntry, QueueSnapshot, Reason,
     RepeatMode, ShuffleMode, Trigger,
@@ -47,7 +49,8 @@ struct PlayState {
 
 struct Inner {
     env: HostEnv,
-    registry: Registry,
+    registry: Arc<Registry>,
+    media: media::Media,
     bus: EventBus,
     queue: Mutex<Queue>,
     play: Mutex<PlayState>,
@@ -74,8 +77,9 @@ impl Engine {
         let (player_tx, rx) = mpsc::unbounded_channel();
         let engine = Self {
             inner: Arc::new(Inner {
+                media: media::Media::new(env.cache_dir.clone()),
                 env,
-                registry,
+                registry: Arc::new(registry),
                 bus: EventBus::new(1024),
                 queue: Mutex::new(Queue::default()),
                 play: Mutex::new(PlayState {
@@ -165,7 +169,7 @@ impl Engine {
         self.emit(EngineEvent::TrackChanged {
             track: Some(track.id.clone()),
         });
-        let location = self.locate(&track.id).await?;
+        let location = self.locate(&track.id, HandleRole::Current).await?;
         self.send(PlayerCommand::Load {
             entry,
             location,
@@ -175,11 +179,46 @@ impl Engine {
         Ok(())
     }
 
-    async fn locate(&self, id: &TrackId) -> Result<StreamLocation> {
+    /// Resolves `id`. Chunked streams go through the shared cache and the local proxy,
+    /// so playback and Save share one transfer; others are played directly.
+    async fn locate(&self, id: &TrackId, role: HandleRole) -> Result<StreamLocation> {
         let pref = lock(&self.inner.pref).clone();
         let stream = self.inner.registry.resolve(id, &pref).await?;
-        // Phase 3: route chunked strategies through the local proxy.
-        Ok(StreamLocation::Remote { stream })
+        if !media::Media::wants(&stream) {
+            return Ok(StreamLocation::Remote { stream });
+        }
+        let asset = self
+            .inner
+            .media
+            .asset(
+                Arc::downgrade(&self.inner.registry),
+                id,
+                &pref,
+                stream.clone(),
+            )
+            .await?;
+        let url = self.inner.media.serve(role, asset).await?;
+        Ok(StreamLocation::Proxied { url, stream })
+    }
+
+    /// Saves `id` for offline use and returns the published file. Shares the transfer
+    /// with playback when the track is playing. The save keeps running in the background
+    /// if the caller stops waiting or playback moves on.
+    pub async fn save(&self, id: &TrackId) -> Result<std::path::PathBuf> {
+        let pref = lock(&self.inner.pref).clone();
+        let stream = self.inner.registry.resolve(id, &pref).await?;
+        if !media::Media::wants(&stream) {
+            return Err(Error::unsupported("saving a stream of unknown length"));
+        }
+        let asset = self
+            .inner
+            .media
+            .asset(Arc::downgrade(&self.inner.registry), id, &pref, stream)
+            .await?;
+        tokio::spawn(async move { asset.save().await })
+            .await
+            .map_err(|e| Error::internal(e.to_string()))?
+            .map_err(media::cache_error)
     }
 
     pub fn pause(&self) {
@@ -214,6 +253,7 @@ impl Engine {
             | Advance::RestorePrevious { entry: None, .. }
             | Advance::Stop => {
                 self.send(PlayerCommand::Stop);
+                self.inner.media.release(HandleRole::Current);
                 self.emit(EngineEvent::TrackChanged { track: None });
                 Ok(())
             }
@@ -264,7 +304,7 @@ impl Engine {
                         .current()
                         .map(|e| e.track.id.clone());
                     if let Some(t) = track {
-                        let location = self.locate(&t).await?;
+                        let location = self.locate(&t, HandleRole::Current).await?;
                         self.send(PlayerCommand::Load {
                             entry,
                             location,

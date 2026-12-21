@@ -1,0 +1,222 @@
+//! Playback and Save through the shared cache and local proxy.
+//!
+//! A chunked remote stream is never handed to the player directly. The engine opens an
+//! [`Asset`] for it and gives the player a proxy handle on 127.0.0.1, so playback and
+//! Save share one transfer, a seek fetches its chunk first, an expired link is refreshed
+//! once through the resolvers, and stream URLs never leave the engine.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, Weak};
+
+use async_trait::async_trait;
+use music_cache::{
+    Asset, AssetConfig, AssetIdentity, CacheError, ChunkFetcher, FetchError, HttpFetcher, Proxy,
+    RangeMode, Source, http_client,
+};
+use music_core::{
+    AudioCodec, AudioPreference, Container, Error, FetchStrategy, ResolvedStream, Result, TrackId,
+    UnavailableReason,
+};
+use tokio::sync::OnceCell;
+
+use crate::registry::Registry;
+
+/// Handles the proxy keeps open; older ones are revoked (design: "proxy handles").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HandleRole {
+    Current,
+    Next,
+    Preview,
+}
+
+pub(crate) struct Media {
+    dir: PathBuf,
+    proxy: OnceCell<Proxy>,
+    assets: Mutex<HashMap<String, Weak<Asset>>>,
+    handles: Mutex<HashMap<HandleRole, String>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Media {
+    pub(crate) fn new(cache_dir: PathBuf) -> Self {
+        Self {
+            dir: cache_dir.join("streams"),
+            proxy: OnceCell::new(),
+            assets: Mutex::new(HashMap::new()),
+            handles: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Whether this stream should go through the cache.
+    pub(crate) fn wants(stream: &ResolvedStream) -> bool {
+        stream.content_length.is_some() && stream.fetch != FetchStrategy::Whole
+    }
+
+    /// Opens (or reuses) the asset for `track` in this format.
+    pub(crate) async fn asset(
+        &self,
+        registry: Weak<Registry>,
+        track: &TrackId,
+        pref: &AudioPreference,
+        stream: ResolvedStream,
+    ) -> Result<Arc<Asset>> {
+        let id = asset_id(track, &stream);
+        if let Some(a) = lock(&self.assets).get(&id).and_then(Weak::upgrade) {
+            return Ok(a);
+        }
+        let chunk_bytes = match stream.fetch {
+            FetchStrategy::RangeHeader { chunk_bytes }
+            | FetchStrategy::RangeQuery { chunk_bytes } => chunk_bytes,
+            FetchStrategy::Whole => stream.content_length.unwrap_or(1).max(1),
+        };
+        let cfg = AssetConfig {
+            dir: self.dir.clone(),
+            id: id.clone(),
+            extension: extension(stream.container).into(),
+            chunk_bytes,
+            mime: mime(stream.container, stream.codec).into(),
+        };
+        let source = Arc::new(ResolverSource {
+            registry,
+            track: track.clone(),
+            pref: pref.clone(),
+            first: Mutex::new(Some(stream)),
+        });
+        let asset = Asset::open(cfg, source).await.map_err(cache_error)?;
+        let mut assets = lock(&self.assets);
+        assets.retain(|_, w| w.strong_count() > 0);
+        assets.insert(id, Arc::downgrade(&asset));
+        Ok(asset)
+    }
+
+    /// Registers `asset` for `role`, revoking whatever held that role before.
+    pub(crate) async fn serve(&self, role: HandleRole, asset: Arc<Asset>) -> Result<String> {
+        let proxy = self
+            .proxy
+            .get_or_try_init(|| Proxy::start(8))
+            .await
+            .map_err(Error::from)?;
+        let handle = proxy
+            .register(asset)
+            .map_err(|e| Error::internal(e.to_string()))?;
+        if let Some(old) = lock(&self.handles).insert(role, handle.token) {
+            proxy.revoke(&old);
+        }
+        Ok(handle.url)
+    }
+
+    /// Revokes the handle held for `role`, if any.
+    pub(crate) fn release(&self, role: HandleRole) {
+        let token = lock(&self.handles).remove(&role);
+        if let (Some(t), Some(p)) = (token, self.proxy.get()) {
+            p.revoke(&t);
+        }
+    }
+}
+
+/// Re-resolves the track when the cache asks (on open and once per expiry). The
+/// first open reuses the stream the engine already resolved.
+struct ResolverSource {
+    registry: Weak<Registry>,
+    track: TrackId,
+    pref: AudioPreference,
+    first: Mutex<Option<ResolvedStream>>,
+}
+
+#[async_trait]
+impl Source for ResolverSource {
+    async fn open(
+        &self,
+    ) -> std::result::Result<(AssetIdentity, Arc<dyn ChunkFetcher>), FetchError> {
+        let seeded = lock(&self.first).take();
+        let stream = match seeded {
+            Some(s) => s,
+            None => {
+                let registry = self
+                    .registry
+                    .upgrade()
+                    .ok_or_else(|| FetchError::Network("engine stopped".into()))?;
+                registry
+                    .resolve(&self.track, &self.pref)
+                    .await
+                    .map_err(|e| match e {
+                        Error::Unavailable { .. }
+                        | Error::NotFound { .. }
+                        | Error::AuthRequired => FetchError::Denied(0),
+                        other => FetchError::Network(other.to_string()),
+                    })?
+            }
+        };
+        let content_length = stream
+            .content_length
+            .ok_or_else(|| FetchError::Protocol("stream length unknown".into()))?;
+        let identity = AssetIdentity {
+            source_key: format!("{}:{}", self.track, format_key(&stream)),
+            content_length,
+        };
+        let mode = match stream.fetch {
+            FetchStrategy::RangeQuery { .. } => RangeMode::Query,
+            _ => RangeMode::Header,
+        };
+        let fetcher = HttpFetcher::with_mode(http_client(), stream.url, stream.headers, mode);
+        Ok((identity, Arc::new(fetcher)))
+    }
+}
+
+/// Stable, filesystem-safe asset ID for a track in one format.
+fn asset_id(track: &TrackId, stream: &ResolvedStream) -> String {
+    let raw = format!("{track}|{}", format_key(stream));
+    raw.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+fn format_key(s: &ResolvedStream) -> String {
+    format!(
+        "{:?}-{:?}-{}",
+        s.codec,
+        s.container,
+        s.bitrate_kbps.unwrap_or(0)
+    )
+}
+
+fn extension(c: Container) -> &'static str {
+    match c {
+        Container::Webm => "webm",
+        Container::M4a => "m4a",
+        Container::Ogg => "ogg",
+        Container::Mp3 => "mp3",
+        Container::Flac => "flac",
+        Container::Other => "bin",
+    }
+}
+
+fn mime(c: Container, codec: AudioCodec) -> &'static str {
+    match (c, codec) {
+        (Container::Webm, _) => "audio/webm",
+        (Container::M4a, _) => "audio/mp4",
+        (Container::Ogg, _) => "audio/ogg",
+        (Container::Mp3, _) | (_, AudioCodec::Mp3) => "audio/mpeg",
+        (Container::Flac, _) | (_, AudioCodec::Flac) => "audio/flac",
+        _ => "application/octet-stream",
+    }
+}
+
+pub(crate) fn cache_error(e: CacheError) -> Error {
+    match e {
+        CacheError::Fetch(FetchError::Network(m)) => Error::Network { message: m },
+        CacheError::Fetch(FetchError::Expired)
+        | CacheError::Denied
+        | CacheError::Fetch(FetchError::Denied(_)) => Error::Unavailable {
+            reason: UnavailableReason::Other,
+        },
+        CacheError::Fetch(FetchError::Protocol(m)) | CacheError::Verify(m) => Error::internal(m),
+        CacheError::IdentityChanged => Error::Network {
+            message: "the source changed; the download restarts".into(),
+        },
+        CacheError::OutOfRange => Error::invalid("read past end of file"),
+        CacheError::Io(e) => e.into(),
+    }
+}

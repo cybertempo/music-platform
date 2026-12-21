@@ -23,6 +23,7 @@ publish = false
 music-core   = { path = "crates/core" }
 music-engine = { path = "crates/engine" }
 hub-protocol = { path = "crates/hub-protocol" }
+music-cache  = { path = "crates/cache" }
 async-trait  = "0.1.89"
 serde        = { version = "1.0", features = ["derive"] }
 serde_json   = "1.0"
