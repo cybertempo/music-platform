@@ -522,3 +522,63 @@ async fn http_fetcher_end_to_end_with_expiry_and_proxy() {
         chunks(data.len()) + 1
     );
 }
+
+#[tokio::test]
+async fn same_length_damage_is_detected_and_refetched() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    let path = open(dir.path(), &origin).await.save().await.unwrap();
+
+    // Flip one byte without changing the length.
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    std::fs::write(&path, &bytes).unwrap();
+
+    let before = origin.requests();
+    let asset = open(dir.path(), &origin).await;
+    assert!(
+        !asset.progress().await.published,
+        "damaged file isn't trusted"
+    );
+    assert_eq!(
+        &asset.read(last as u64, 1).await.unwrap()[..],
+        &data[last..],
+        "the right byte comes back"
+    );
+    assert!(
+        origin.requests() > before,
+        "the damaged part was fetched again"
+    );
+    let again = asset.save().await.unwrap();
+    assert_eq!(std::fs::read(again).unwrap(), data);
+}
+
+#[tokio::test]
+async fn a_published_file_with_no_checksum_on_record_is_not_trusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    open(dir.path(), &origin).await.save().await.unwrap();
+    // Lose both records: nothing vouches for the file any more.
+    std::fs::remove_file(dir.path().join("track-1.progress.json")).unwrap();
+    std::fs::remove_file(dir.path().join("track-1.sha256")).unwrap();
+    let asset = open(dir.path(), &origin).await;
+    assert!(!asset.progress().await.published);
+    assert!(!dir.path().join("track-1.wav").exists());
+    assert_eq!(std::fs::read(asset.save().await.unwrap()).unwrap(), data);
+}
+
+#[tokio::test]
+async fn an_intact_saved_file_reopens_without_refetching() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    open(dir.path(), &origin).await.save().await.unwrap();
+    let before = origin.requests();
+    let asset = open(dir.path(), &origin).await;
+    assert!(asset.progress().await.published);
+    assert_eq!(&asset.read(0, 64).await.unwrap()[..], &data[..64]);
+    assert_eq!(origin.requests(), before);
+}
