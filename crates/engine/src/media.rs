@@ -34,6 +34,9 @@ pub(crate) struct Media {
     dir: PathBuf,
     proxy: OnceCell<Proxy>,
     assets: Mutex<HashMap<String, Weak<Asset>>>,
+    /// One open at a time per asset, so playback and a preload of the same track
+    /// share one asset instead of racing over its files.
+    opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     handles: Mutex<HashMap<HandleRole, String>>,
 }
 
@@ -47,6 +50,7 @@ impl Media {
             dir: cache_dir.join("streams"),
             proxy: OnceCell::new(),
             assets: Mutex::new(HashMap::new()),
+            opening: Mutex::new(HashMap::new()),
             handles: Mutex::new(HashMap::new()),
         }
     }
@@ -65,6 +69,12 @@ impl Media {
         stream: ResolvedStream,
     ) -> Result<Arc<Asset>> {
         let id = asset_id(track, &stream);
+        if let Some(a) = lock(&self.assets).get(&id).and_then(Weak::upgrade) {
+            return Ok(a);
+        }
+        let gate = lock(&self.opening).entry(id.clone()).or_default().clone();
+        let _open = gate.lock().await;
+        // Another caller may have opened it while this one waited.
         if let Some(a) = lock(&self.assets).get(&id).and_then(Weak::upgrade) {
             return Ok(a);
         }
@@ -87,9 +97,16 @@ impl Media {
             first: Mutex::new(Some(stream)),
         });
         let asset = Asset::open(cfg, source).await.map_err(cache_error)?;
-        let mut assets = lock(&self.assets);
-        assets.retain(|_, w| w.strong_count() > 0);
-        assets.insert(id, Arc::downgrade(&asset));
+        {
+            let mut assets = lock(&self.assets);
+            assets.retain(|_, w| w.strong_count() > 0);
+            assets.insert(id.clone(), Arc::downgrade(&asset));
+        }
+        // Drop the gate once nobody else is waiting on it.
+        let mut opening = lock(&self.opening);
+        if opening.get(&id).is_some_and(|g| Arc::strong_count(g) <= 2) {
+            opening.remove(&id);
+        }
         Ok(asset)
     }
 
@@ -107,6 +124,21 @@ impl Media {
             proxy.revoke(&old);
         }
         Ok(handle.url)
+    }
+
+    /// Moves the handle held for `from` to `to` (the player moved on to the
+    /// preloaded track by itself), revoking whatever `to` held.
+    pub(crate) fn promote(&self, from: HandleRole, to: HandleRole) {
+        let old = {
+            let mut h = lock(&self.handles);
+            match h.remove(&from) {
+                Some(t) => h.insert(to, t),
+                None => h.remove(&to),
+            }
+        };
+        if let (Some(t), Some(p)) = (old, self.proxy.get()) {
+            p.revoke(&t);
+        }
     }
 
     /// Revokes the handle held for `role`, if any.

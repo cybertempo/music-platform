@@ -63,6 +63,16 @@ fn env() -> HostEnv {
     }
 }
 
+/// The next command that isn't gapless preload traffic.
+async fn next_load(cmds: &mut music_engine::PlayerCommands) -> PlayerCommand {
+    loop {
+        match cmds.0.recv().await.unwrap() {
+            PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload => continue,
+            other => return other,
+        }
+    }
+}
+
 fn url_of(cmd: PlayerCommand) -> (QueueEntryId, String, u64) {
     match cmd {
         PlayerCommand::Load {
@@ -83,7 +93,7 @@ async fn play_reresolve_on_forbidden_then_advance() {
     let ids = engine.enqueue(vec![track("a"), track("b")]);
 
     engine.play_entry(ids[0], 0).await.unwrap();
-    let (e, url, _) = url_of(cmds.0.recv().await.unwrap());
+    let (e, url, _) = url_of(next_load(&mut cmds).await);
     assert_eq!((e, url.as_str()), (ids[0], "https://example.invalid/a/1"));
 
     // Player reports position, then the URL expires mid-track.
@@ -103,7 +113,7 @@ async fn play_reresolve_on_forbidden_then_advance() {
         })
         .await
         .unwrap();
-    let (e, url, start) = url_of(cmds.0.recv().await.unwrap());
+    let (e, url, start) = url_of(next_load(&mut cmds).await);
     assert_eq!(
         (e, url.as_str(), start),
         (ids[0], "https://example.invalid/a/2", 42_000)
@@ -114,12 +124,20 @@ async fn play_reresolve_on_forbidden_then_advance() {
         .on_player_event(PlayerEvent::Ended { entry: ids[1] })
         .await
         .unwrap();
-    assert!(cmds.0.try_recv().is_err());
+    while let Ok(c) = cmds.0.try_recv() {
+        assert!(
+            matches!(
+                c,
+                PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload
+            ),
+            "late event caused {c:?}"
+        );
+    }
     engine
         .on_player_event(PlayerEvent::Ended { entry: ids[0] })
         .await
         .unwrap();
-    let (e, _, _) = url_of(cmds.0.recv().await.unwrap());
+    let (e, _, _) = url_of(next_load(&mut cmds).await);
     assert_eq!(e, ids[1]);
 
     // End of queue stops the player.
@@ -127,5 +145,5 @@ async fn play_reresolve_on_forbidden_then_advance() {
         .on_player_event(PlayerEvent::Ended { entry: ids[1] })
         .await
         .unwrap();
-    assert_eq!(cmds.0.recv().await.unwrap(), PlayerCommand::Stop);
+    assert_eq!(next_load(&mut cmds).await, PlayerCommand::Stop);
 }
