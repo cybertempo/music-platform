@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.5, 2026-12-21. Changes to this file go through a pull request and bump the version.
+Status: draft v0.6, 2026-12-21. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -56,6 +56,8 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 - `move(entryId, toIndex)`: `toIndex` is the final zero-based index in the queue after the move.
 - `remove` on the current entry is allowed: playback moves to the next entry, as `next` would.
 - `loadMore(target)`: target is `search`, `history`, `playlist(playlistId)`, `homeShelf(shelfId)` or `exploreShelf(shelfId)`.
+- The Offline Library tile uses the reserved playlist ID `offline:library`. It is computed (every verified track), so
+  rename, delete and reorder commands on it are rejected with `invalid`.
 - Search kinds: `all` (default), `songs`, `videos`, `albums`, `artists`, `playlists`.
 - Shelf, search and library items share one shape: `MediaItem = { kind: track | album | playlist | artist,
   id, title, romanizedTitle?, subtitle, artwork?, track? (for kind track) }`.
@@ -125,12 +127,14 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 
 | Stream | Contents |
 | --- | --- |
+| `waveform(trackId)` | overview for the passage editor: duration ms, 1,000 peak values (0–1) evenly spaced over the song; `missing` until analysis has run (M3) |
+| `waveformDetail` | the zoomed window last requested: track ID, start ms, end ms, peak values (M3) |
 | `passages(trackId)` | saved regions: ID, start ms, end ms, kind (pulse region, favourite), favourite tags (melody, voice, rhythm, feeling), version/time base |
 | `pulse` | mode (off, periodic, intelligent), cycle s, depth dB, active cue source (manual region, detected section, steady) (M4) |
 | `lift` | enabled, ceiling (your chosen level), baseline reduction dB, ramp s, active region ID, state (steady, rising, holding, releasing) (M4) |
 | `cadence` | mode (off, match), target steps per minute and its source (manual, phone sensor), detected spm, half/double tempo choice, current track BPM and match quality (M4) |
 | `intervals` | schedules (ID, name, steps: kind work/rest, duration s, target spm or energy), running schedule, current step, remaining s (M4) |
-| `eq` | enabled, active profile (preset name, custom or AutoEQ profile), 10 band gains, preamp dB, auto headroom, bypass, per-output profile |
+| `eq` | enabled, active profile (preset name, custom or AutoEQ profile), preset names (from the engine), 10 band gains, preamp dB, auto headroom, bypass, per-output profile. Bands are fixed peaking filters at 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k and 16k Hz, Q about 1.41; gain −12 to +12 dB in 0.5 dB steps; preamp −12 to 0 dB |
 | `autoEqResults` | AutoEQ search results: profile ID, headphone name, source, licence note (M2b) |
 | `lyrics(trackId)` | none, plain text, or synced lines (start ms, text, optional second line for romanization or translation); source label; offset ms |
 
@@ -195,7 +199,7 @@ liked (true/false), in Listen Later (from M2a).
 | Link import | `previewImport(link, kindHint)`, `chooseImportMatch(previewId, rowId, trackId or skip)`, `addImportToLibrary(previewId, localName)` (saves references only, never downloads), `refreshImport(playlistId)` |
 | History import | `startHistoryImport(source)` (shell opens the picker; M2a YouTube Music, M3 others), `chooseHistoryMatch(importId, rowId, trackId or skip)`, `finishHistoryImport(importId)`, `undoHistoryImport(importId)` |
 | History | `loadMoreHistory`, `removeHistoryEvent(eventId)`, `clearHistory(range)`, `setHistorySync(on)` (M5) |
-| Passages | `savePassage(trackId, startMs, endMs, kind, tags)`, `updatePassage(passageId, startMs, endMs)`, `removePassage(passageId)`, `previewPassage(trackId, startMs, endMs)` (restores position and state after) |
+| Passages | `loadWaveformDetail(trackId, startMs, endMs, points)` (M3), `savePassage(trackId, startMs, endMs, kind, tags)`, `updatePassage(passageId, startMs, endMs)`, `removePassage(passageId)`, `previewPassage(trackId, startMs, endMs)` (restores position and state after) |
 | Pulse (M4) | `setPulseMode(off, periodic, intelligent)`, `setPulsePeriodic(cycleS, depthDb)`, `allowFavouritesAsPulseCues(on)` (off by default) |
 | Lift (M4) | `setLift(on)`, `setLiftLevels(baselineReductionDb, rampS)` (ceiling is your chosen volume; system volume never changes) |
 | Cadence and intervals (M4) | `setCadence(off or match, spm?, source manual or sensor)`, `setTempoMultiplier(half, normal, double)`, `saveIntervalSchedule(schedule)`, `deleteIntervalSchedule(id)`, `startIntervals(scheduleId)`, `stopIntervals`, `planWorkoutQueue(scheduleId)` |
@@ -297,7 +301,7 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Backup, export and restore | M2b | `backups` | Backup |
 | Recommender reasons and controls | M3 | `queue` (reasons), `recommendation`, `feedbackLog` | Recommendations, Feedback |
 | Blocks (automatic suggestions only) | M3 | `blocks` | `blockArtist`, `blockTrack`, `unblock` |
-| Passage marks (pulse regions, favourites) | M3 | `passages` | Passages |
+| Passage marks (pulse regions, favourites) | M3 | `passages`, `waveform`, `waveformDetail` | Passages |
 | Other history importers (Spotify, Apple, Last.fm) | M3 | `historyImports` | `startHistoryImport` |
 | Crossfade | M4 | `playbackModes` | `setCrossfade` |
 | Hold-to-preview | M4 | `playbackModes` | `startHoldPreview`, `endHoldPreview` |
