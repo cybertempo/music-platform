@@ -1,0 +1,115 @@
+part of '../ui.dart';
+
+class _Position extends StatefulWidget {
+  const _Position({super.key, required this.p, required this.l});
+  final Playback p;
+  final Luma l;
+  @override
+  State<_Position> createState() => _PositionState();
+}
+
+class _PositionState extends State<_Position>
+    with SingleTickerProviderStateMixin {
+  late final Ticker ticker = createTicker((t) {
+    if (t - last >= context.tokens.tick) {
+      last = t;
+      setState(() {});
+    }
+  });
+  Duration last = Duration.zero;
+  double? draft;
+  int? ackAt;
+  bool pending = false;
+  int generation = 0;
+  void sync() {
+    if (widget.p.status == Status.playing) {
+      if (!ticker.isActive) {
+        last = Duration.zero;
+        ticker.start();
+      }
+    } else {
+      ticker.stop();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    sync();
+  }
+
+  @override
+  void didUpdateWidget(_Position old) {
+    super.didUpdateWidget(old);
+    if (pending &&
+        ((widget.p.positionMs - draft!).abs() <= 250 ||
+            (ackAt != null && widget.p.sampledAt > ackAt!))) {
+      draft = null;
+      pending = false;
+      ackAt = null;
+    }
+    sync();
+  }
+
+  @override
+  void dispose() {
+    ticker.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.p;
+    final ms =
+        draft ??
+        (p.positionMs +
+                (p.status == Status.playing
+                    ? DateTime.now().millisecondsSinceEpoch - p.sampledAt
+                    : 0))
+            .clamp(0, p.durationMs)
+            .toDouble();
+    return Column(
+      children: [
+        Semantics(
+          label: "Playback position",
+          child: Slider(
+            value: ms.clamp(0, p.durationMs.toDouble()),
+            max: p.durationMs.toDouble(),
+            semanticFormatterCallback: (v) => timeLabel(v.round()),
+            onChanged: (v) => setState(() {
+              generation++;
+              pending = false;
+              ackAt = null;
+              draft = v;
+            }),
+            onChangeEnd: (v) async {
+              final token = ++generation;
+              pending = true;
+              ackAt = null;
+              final accepted = await send(
+                context,
+                widget.l.cmd.seek(commandId: widget.l.id, ms: v.round()),
+              );
+              if (!mounted || token != generation || !pending) return;
+              if (accepted) {
+                ackAt = DateTime.now().millisecondsSinceEpoch;
+              } else
+                setState(() {
+                  draft = null;
+                  pending = false;
+                  ackAt = null;
+                });
+            },
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(timeLabel(ms.round()), style: context.detail),
+            Text(timeLabel(p.durationMs), style: context.detail),
+          ],
+        ),
+      ],
+    );
+  }
+}
