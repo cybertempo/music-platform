@@ -47,6 +47,52 @@ jobs:
       - run: flutter test
       - run: xvfb-run -a flutter test integration_test -d linux
 
+  # The swappable UI packages (packages/app_api, packages/ui): analysis, unit and golden tests.
+  # Goldens run on macOS, where they are recorded, because font rendering differs per OS.
+  ui-packages:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: present
+        run: |
+          if [ -f packages/app_api/pubspec.yaml ] && [ -f packages/ui/pubspec.yaml ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "UI packages not on this branch yet; skipping."
+          fi
+      - if: steps.present.outputs.yes == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: app_api (pure Dart)
+        if: steps.present.outputs.yes == 'true'
+        working-directory: packages/app_api
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+      - name: ui
+        if: steps.present.outputs.yes == 'true'
+        working-directory: packages/ui
+        run: |
+          flutter pub get
+          flutter analyze --fatal-infos
+          flutter test
+      - name: Nothing outside app/ imports the ui package
+        if: steps.present.outputs.yes == 'true'
+        run: |
+          if grep -rlE "package:ui/" --include=*.dart . | grep -vE "^\./(app|packages/ui)/"; then
+            echo "Only app/ and packages/ui itself may import package:ui"; exit 1
+          fi
+      - if: failure() && steps.present.outputs.yes == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-failures
+          path: packages/ui/test/failures/
+          if-no-files-found: ignore
+
   # Full app builds on every primary platform, so platform breakage shows up immediately.
   build:
     needs: flutter
