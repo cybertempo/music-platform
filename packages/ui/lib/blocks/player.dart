@@ -94,6 +94,23 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
                     icon: Icon(Icons.queue_music),
                     label: const Text('Queue'),
                   ),
+                  TextButton.icon(
+                    onPressed: () => _open(c, Slot.eq),
+                    icon: Icon(Icons.equalizer),
+                    label: const Text('Equalizer'),
+                  ),
+                  TextButton(
+                    onPressed: () => _open(c, Slot.workout),
+                    child: _modeStatuses(
+                      l,
+                      t.trackId,
+                      (states) => Text(
+                        states.values.every((s) => s == 'Coming later')
+                            ? 'Passages & workout · Coming later'
+                            : 'Passages & workout',
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ],

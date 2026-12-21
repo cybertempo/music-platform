@@ -235,6 +235,32 @@ void main() {
     expect(f.queue.current.playlistId, 'slow');
   });
 
+  testWidgets('desktop keyboard controls and lyrics panel', (t) async {
+    t.view.devicePixelRatio = 1;
+    t.view.physicalSize = const Size(1200, 850);
+    addTearDown(t.view.reset);
+    final f = FakeAppApi();
+    addTearDown(f.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: skin(Brightness.light),
+        home: LumaShell(Luma(f, (_) => const SizedBox())),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await t.pump();
+    expect(f.playback.current.positionMs, 52000);
+    await t.sendKeyEvent(LogicalKeyboardKey.space);
+    await t.pump();
+    expect(f.playback.current.status, Status.playing);
+    await t.sendKeyEvent(LogicalKeyboardKey.space);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Lyrics'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('quiet road'), findsOneWidget);
+  });
+
   testWidgets('periodic sample before seek ack cannot release draft', (
     t,
   ) async {
@@ -335,5 +361,38 @@ void main() {
     await t.tap(find.text('Create'));
     await t.pumpAndSettle();
     expect(f.library.current.playlists.last.title, 'Evening');
+  });
+
+  testWidgets('synced lyrics use offset and follow the sampled position', (
+    t,
+  ) async {
+    final f = FakeAppApi();
+    addTearDown(f.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        home: MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: Scaffold(
+            body: Luma(f, (_) => const SizedBox()).block(Slot.lyrics),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    String active() {
+      final row = t.widget<ListTile>(
+        find.byWidgetPredicate((w) => w is ListTile && w.selected),
+      );
+      return (row.title as Text).data!;
+    }
+
+    expect(active(), contains('quiet road'));
+    await t.tap(find.byTooltip('Lyrics later by 100 milliseconds'));
+    await t.pumpAndSettle();
+    expect(find.text('100 ms'), findsOneWidget);
+    expect(active(), contains('Streetlights'));
+    f.samplePosition(60000);
+    await t.pumpAndSettle();
+    expect(active(), contains('morning'));
   });
 }
