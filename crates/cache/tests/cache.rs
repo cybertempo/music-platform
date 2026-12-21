@@ -93,17 +93,25 @@ impl ChunkFetcher for MemFetcher {
         if !self.0.delay.is_zero() {
             tokio::time::sleep(self.0.delay).await;
         }
-        let expired = self
-            .0
-            .expire_next
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok();
-        if expired {
+        if take_one(&self.0.expire_next) {
             return Err(FetchError::Expired);
         }
         let data = self.0.data.lock().unwrap();
         Ok(Bytes::copy_from_slice(&data[start as usize..=end as usize]))
     }
+}
+
+/// Decrements the counter if it is above zero; returns whether it did.
+/// (A compare-exchange loop: `fetch_update` is deprecated on newer toolchains.)
+fn take_one(n: &AtomicUsize) -> bool {
+    let mut cur = n.load(Ordering::SeqCst);
+    while cur > 0 {
+        match n.compare_exchange(cur, cur - 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return true,
+            Err(actual) => cur = actual,
+        }
+    }
+    false
 }
 
 fn cfg(dir: &std::path::Path) -> AssetConfig {
@@ -413,10 +421,7 @@ mod http_origin {
 
     async fn file(State(s): State<Arc<Served>>, headers: HeaderMap) -> Response {
         s.requests.fetch_add(1, Ordering::SeqCst);
-        if s.expire_next
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok()
-        {
+        if super::take_one(&s.expire_next) {
             return StatusCode::FORBIDDEN.into_response();
         }
         let range = headers
