@@ -217,6 +217,63 @@ impl Queue {
         }
     }
 
+    /// What should be preloaded for a gapless handoff when the current entry ends
+    /// on its own. `None` when it repeats, the queue runs out or a temporary queue
+    /// is about to restore the previous one.
+    pub fn planned_next(&self) -> Option<QueueEntryId> {
+        let i = self.current_index()?;
+        let repeats = match self.repeat {
+            RepeatMode::One => true,
+            RepeatMode::Count(n) => self.plays_of_current + 1 < n,
+            _ => false,
+        };
+        if repeats {
+            return None;
+        }
+        match self.entries.get(i + 1) {
+            Some(e) => Some(e.id),
+            None if self.repeat == RepeatMode::All => self.entries.first().map(|e| e.id),
+            None => None,
+        }
+    }
+
+    /// Number of entries after the current one.
+    pub fn remaining(&self) -> usize {
+        self.current_index()
+            .map_or(self.entries.len(), |i| self.entries.len() - i - 1)
+    }
+
+    /// Whether radio should be topped up now: end behaviour is radio, nothing blocks
+    /// autoplay, and fewer than `low_water` entries are left.
+    pub fn wants_radio(&self, low_water: usize) -> bool {
+        self.end == EndBehaviour::Radio
+            && !self.autoplay_blocked
+            && self.saved.is_none()
+            && self.repeat != RepeatMode::All
+            && self.current.is_some()
+            && self.remaining() < low_water
+    }
+
+    /// The track radio continues from: the last entry that the listener chose
+    /// (manual, linked or fallback), or the last entry when all are radio.
+    pub fn radio_seed(&self) -> Option<&Track> {
+        self.entries
+            .iter()
+            .rev()
+            .find(|e| e.origin != EntryOrigin::Radio)
+            .or_else(|| self.entries.last())
+            .map(|e| &e.track)
+    }
+
+    /// Whether `track` is already queued.
+    pub fn contains_track(&self, track: &TrackId) -> bool {
+        self.entries.iter().any(|e| &e.track.id == track)
+    }
+
+    pub fn end_behaviour(&self) -> &EndBehaviour {
+        &self.end
+    }
+
     pub fn peek_previous(&self) -> Option<QueueEntryId> {
         let i = self.current_index()?;
         i.checked_sub(1).map(|p| self.entries[p].id)

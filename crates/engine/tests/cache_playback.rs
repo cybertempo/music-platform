@@ -192,6 +192,16 @@ async fn setup(
     (dir, engine, cmds, origin, resolver)
 }
 
+/// The next Load or Stop, skipping gapless preload traffic.
+async fn next_load(cmds: &mut music_engine::PlayerCommands) -> PlayerCommand {
+    loop {
+        match cmds.0.recv().await.unwrap() {
+            PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload => continue,
+            other => return other,
+        }
+    }
+}
+
 fn proxied(cmd: PlayerCommand) -> String {
     match cmd {
         PlayerCommand::Load {
@@ -270,9 +280,9 @@ async fn the_previous_handle_is_revoked_when_the_track_changes() {
     let (_dir, engine, mut cmds, _origin, _r) = setup(false).await;
     let ids = engine.enqueue(vec![track("a"), track("b")]);
     engine.play_entry(ids[0], 0).await.unwrap();
-    let first = proxied(cmds.0.recv().await.unwrap());
+    let first = proxied(next_load(&mut cmds).await);
     engine.play_entry(ids[1], 0).await.unwrap();
-    let second = proxied(cmds.0.recv().await.unwrap());
+    let second = proxied(next_load(&mut cmds).await);
     assert_ne!(first, second);
     assert_eq!(player_get(&first, "bytes=0-9").await.0, 404);
     assert_eq!(player_get(&second, "bytes=0-9").await.0, 206);

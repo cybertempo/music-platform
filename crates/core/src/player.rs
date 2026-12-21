@@ -14,6 +14,7 @@ use crate::stream::StreamLocation;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum PlayerCommand {
+    /// Replaces what the player holds, including any preload.
     Load {
         entry: QueueEntryId,
         location: StreamLocation,
@@ -31,6 +32,7 @@ pub enum PlayerCommand {
     Seek {
         position_ms: u64,
     },
+    /// Stops and drops the current track and any preload.
     Stop,
     /// 0.0–1.0 linear, applied after filters.
     SetVolume {

@@ -19,8 +19,9 @@ pub mod runtime;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use music_core::{
-    AudioPreference, EngineEvent, Error, HostEnv, Origin, PlaybackState, PlayerCommand,
-    PlayerErrorKind, PlayerEvent, QueueEntryId, Result, StreamLocation, Track, TrackId,
+    AudioPreference, Availability, Continuation, EngineEvent, Error, HostEnv, Origin,
+    PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent, PlaylistEntry, PlaylistId,
+    QueueEntryId, Result, StreamLocation, Track, TrackId,
 };
 use tokio::sync::mpsc;
 
@@ -47,6 +48,29 @@ struct PlayState {
     retries: u8,
 }
 
+/// Radio is topped up when fewer entries than this are left after the current one,
+/// so the next radio track can be preloaded for a gapless handoff.
+const RADIO_LOW_WATER: usize = 2;
+/// Upper bound on a fallback playlist loaded into the queue.
+const FALLBACK_MAX_TRACKS: usize = 500;
+/// Version of the plain-radio rule, shown with each radio entry's reason.
+const RADIO_ALGORITHM_VERSION: u32 = 1;
+
+/// Where radio continues from.
+#[derive(Default)]
+struct RadioCursor {
+    seed: Option<TrackId>,
+    next: Option<Continuation>,
+}
+
+/// The entry preloaded in the player for a gapless handoff.
+#[derive(Default)]
+struct Preload {
+    entry: Option<QueueEntryId>,
+    /// Bumped on every change, so a slow resolve for an old choice is dropped.
+    generation: u64,
+}
+
 struct Inner {
     env: HostEnv,
     registry: Arc<Registry>,
@@ -56,6 +80,12 @@ struct Inner {
     play: Mutex<PlayState>,
     pref: Mutex<AudioPreference>,
     player_tx: mpsc::UnboundedSender<PlayerCommand>,
+    preload: Mutex<Preload>,
+    /// Serialises preload resolves so an older one can't take the handle last.
+    preload_turn: tokio::sync::Mutex<()>,
+    /// Held while radio is fetched, so a top-up and an end-of-queue fetch never
+    /// add the same page twice.
+    radio: tokio::sync::Mutex<RadioCursor>,
 }
 
 /// Cheap to clone; all clones share state.
@@ -89,6 +119,9 @@ impl Engine {
                 }),
                 pref: Mutex::new(AudioPreference::default()),
                 player_tx,
+                preload: Mutex::new(Preload::default()),
+                preload_turn: tokio::sync::Mutex::new(()),
+                radio: tokio::sync::Mutex::new(RadioCursor::default()),
             }),
         };
         let warm = engine.clone();
@@ -123,13 +156,22 @@ impl Engine {
     // ---- queue -------------------------------------------------------------
 
     pub fn enqueue(&self, tracks: Vec<Track>) -> Vec<QueueEntryId> {
-        let (ids, rev) = {
+        self.edit_queue(|q| Ok(q.append(tracks)))
+            .unwrap_or_default()
+    }
+
+    /// Applies a queue command (the UI contract's queue commands map one to one onto
+    /// [`Queue`] methods), announces the new revision, then keeps radio topped up and
+    /// the gapless preload in step with the new order.
+    pub fn edit_queue<T>(&self, edit: impl FnOnce(&mut Queue) -> Result<T>) -> Result<T> {
+        let (out, rev) = {
             let mut q = lock(&self.inner.queue);
-            let ids = q.append(tracks);
-            (ids, q.revision())
+            let out = edit(&mut q)?;
+            (out, q.revision())
         };
         self.emit(EngineEvent::QueueUpdated { revision: rev });
-        ids
+        self.after_queue_change();
+        Ok(out)
     }
 
     pub fn set_shuffle(&self, on: bool, seed: u64) {
@@ -147,6 +189,7 @@ impl Engine {
             q.revision()
         };
         self.emit(EngineEvent::QueueUpdated { revision: rev });
+        self.after_queue_change();
     }
 
     // ---- playback ----------------------------------------------------------
@@ -170,12 +213,15 @@ impl Engine {
             track: Some(track.id.clone()),
         });
         let location = self.locate(&track.id, HandleRole::Current).await?;
+        // A Load drops the player's preload, so only our record of it is reset here.
+        self.forget_preload();
         self.send(PlayerCommand::Load {
             entry,
             location,
             start_ms,
             autoplay: true,
         });
+        self.after_queue_change();
         Ok(())
     }
 
@@ -240,23 +286,250 @@ impl Engine {
     async fn follow(&self, step: Advance) -> Result<()> {
         let rev = lock(&self.inner.queue).revision();
         self.emit(EngineEvent::QueueUpdated { revision: rev });
-        match step {
-            Advance::Play(e) => self.play_entry(e, 0).await,
+        let refill = match step {
+            Advance::Play(e) => return self.play_entry(e, 0).await,
             Advance::RestorePrevious {
                 entry: Some(e),
                 position_ms,
-            } => self.play_entry(e, position_ms).await,
-            // Radio and fallback loading arrive with the recommender and library (M1/M3);
-            // until then the queue simply ends.
-            Advance::NeedRadio
-            | Advance::NeedFallback(_)
-            | Advance::RestorePrevious { entry: None, .. }
-            | Advance::Stop => {
-                self.send(PlayerCommand::Stop);
-                self.inner.media.release(HandleRole::Current);
-                self.emit(EngineEvent::TrackChanged { track: None });
-                Ok(())
+            } => return self.play_entry(e, position_ms).await,
+            Advance::NeedRadio => self.fetch_radio(1).await.map_err(|e| ("Radio", e)),
+            Advance::NeedFallback(p) => self
+                .fetch_fallback(&p)
+                .await
+                .map_err(|e| ("The fallback playlist", e)),
+            Advance::RestorePrevious { entry: None, .. } | Advance::Stop => {
+                self.stop_playback();
+                return Ok(());
             }
+        };
+        match refill {
+            Ok(_) => {
+                // Only a Play can come back now: the queue has entries after the current
+                // one again. Anything else means it ran out and stops below.
+                let again = lock(&self.inner.queue).advance(Trigger::Skip);
+                if let Advance::Play(e) = again {
+                    let rev = lock(&self.inner.queue).revision();
+                    self.emit(EngineEvent::QueueUpdated { revision: rev });
+                    return self.play_entry(e, 0).await;
+                }
+            }
+            Err((what, e)) => {
+                tracing::warn!(error = %e, "{what} couldn't continue");
+                self.emit(EngineEvent::Warning {
+                    message: format!("{what} couldn't continue: {e}"),
+                });
+            }
+        }
+        self.stop_playback();
+        Ok(())
+    }
+
+    fn stop_playback(&self) {
+        // A Stop drops the player's preload too.
+        self.forget_preload();
+        lock(&self.inner.play).state = PlaybackState::Idle;
+        self.send(PlayerCommand::Stop);
+        self.inner.media.release(HandleRole::Current);
+        self.emit(EngineEvent::TrackChanged { track: None });
+    }
+
+    // ---- radio and fallback ----------------------------------------------------
+
+    /// Adds the next page of radio after the queue when fewer than `low_water` entries
+    /// are left, and returns how many tracks it added. Radio continues from the last track the listener chose; when that seed's
+    /// radio runs out it reseeds from the last track. Tracks already queued are skipped.
+    async fn fetch_radio(&self, low_water: usize) -> Result<usize> {
+        let mut cursor = self.inner.radio.lock().await;
+        let (seed, last) = {
+            let q = lock(&self.inner.queue);
+            if !q.wants_radio(low_water) {
+                // Already refilled (by the other path or the listener), or radio is off.
+                return Ok(0);
+            }
+            (
+                q.radio_seed().cloned(),
+                q.snapshot().entries.last().map(|e| e.track.clone()),
+            )
+        };
+        let Some(mut seed) = seed else {
+            return Ok(0);
+        };
+        let mut next = None;
+        if cursor.seed.as_ref() == Some(&seed.id) {
+            match cursor.next.clone() {
+                Some(c) => next = Some(c),
+                None => match last {
+                    Some(l) if l.id != seed.id => seed = l,
+                    _ => {}
+                },
+            }
+        }
+        let source = self
+            .inner
+            .registry
+            .source(seed.id.source())
+            .cloned()
+            .ok_or_else(|| Error::unsupported(format!("no source for {}", seed.id.source())))?;
+        if !source.capabilities().radio {
+            return Err(Error::unsupported(format!(
+                "radio from {}",
+                source.display_name()
+            )));
+        }
+        if source.availability() == Availability::Offline {
+            return Err(Error::Offline);
+        }
+        let page = source.radio(&seed.id, next.as_ref()).await?;
+        cursor.seed = Some(seed.id.clone());
+        cursor.next = page.next;
+        let reason = Reason {
+            code: "radio".into(),
+            text: format!("Radio from {}", seed.title),
+            source: source.id().to_string(),
+            algorithm_version: RADIO_ALGORITHM_VERSION,
+        };
+        let added = {
+            let mut q = lock(&self.inner.queue);
+            let mut seen = std::collections::HashSet::new();
+            let tracks: Vec<_> = page
+                .items
+                .into_iter()
+                .filter(|t| !q.contains_track(&t.id) && seen.insert(t.id.clone()))
+                .map(|t| (t, reason.clone()))
+                .collect();
+            let n = tracks.len();
+            let rev = q.revision();
+            // Blocks arrive with the library (M1); nothing is blocked until then.
+            q.refresh_radio(rev, tracks, |_| false)?;
+            n
+        };
+        Ok(added)
+    }
+
+    /// Adds the fallback playlist (from its source, else from a playlist provider)
+    /// after the queue and returns how many tracks it added.
+    async fn fetch_fallback(&self, id: &PlaylistId) -> Result<usize> {
+        let mut tracks = Vec::new();
+        if let Some(source) = self.inner.registry.source(id.source()).cloned() {
+            let mut next = None;
+            loop {
+                let page = source.playlist_tracks(id, next.as_ref()).await?;
+                tracks.extend(page.items);
+                next = page.next;
+                if next.is_none() || tracks.len() >= FALLBACK_MAX_TRACKS {
+                    break;
+                }
+            }
+        } else {
+            let mut found = None;
+            for p in self.inner.registry.providers() {
+                match p.entries(id, None).await {
+                    Ok(page) => {
+                        found = Some(page);
+                        break;
+                    }
+                    Err(Error::NotFound { .. } | Error::Unsupported { .. }) => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            let page = found.ok_or_else(|| Error::not_found("fallback playlist"))?;
+            // Text-only entries need matching against sources, which arrives with
+            // imports; until then they are skipped.
+            tracks.extend(page.items.into_iter().filter_map(|e| match e {
+                PlaylistEntry::Track(t) => Some(t),
+                PlaylistEntry::Unresolved(_) => None,
+            }));
+        }
+        tracks.truncate(FALLBACK_MAX_TRACKS);
+        let n = tracks.len();
+        if n > 0 {
+            lock(&self.inner.queue).append_fallback(tracks);
+        }
+        Ok(n)
+    }
+
+    // ---- keeping ahead of the player ---------------------------------------------
+
+    /// Tops up radio in the background when it is running low, and preloads whatever
+    /// plays next.
+    fn after_queue_change(&self) {
+        if lock(&self.inner.queue).wants_radio(RADIO_LOW_WATER) {
+            let me = self.clone();
+            runtime::spawn(async move {
+                match me.fetch_radio(RADIO_LOW_WATER).await {
+                    Ok(n) if n > 0 => {
+                        let rev = lock(&me.inner.queue).revision();
+                        me.emit(EngineEvent::QueueUpdated { revision: rev });
+                        me.sync_preload();
+                    }
+                    Ok(_) => {}
+                    // The end-of-queue path retries and reports it to the listener.
+                    Err(e) => tracing::debug!(error = %e, "radio top-up failed"),
+                }
+            });
+        }
+        self.sync_preload();
+    }
+
+    /// Preloads the planned next entry, or clears a preload the queue no longer plans.
+    fn sync_preload(&self) {
+        // Nothing to hand over to until something is playing.
+        if lock(&self.inner.play).state == PlaybackState::Idle {
+            return;
+        }
+        let want = {
+            let q = lock(&self.inner.queue);
+            q.planned_next().and_then(|id| {
+                q.snapshot()
+                    .entries
+                    .iter()
+                    .find(|e| e.id == id)
+                    .map(|e| (id, e.track.id.clone()))
+            })
+        };
+        let generation = {
+            let mut p = lock(&self.inner.preload);
+            if p.entry == want.as_ref().map(|w| w.0) {
+                return;
+            }
+            if p.entry.take().is_some() {
+                self.send(PlayerCommand::ClearPreload);
+                self.inner.media.release(HandleRole::Next);
+            }
+            p.generation += 1;
+            p.entry = want.as_ref().map(|w| w.0);
+            p.generation
+        };
+        let Some((entry, track)) = want else { return };
+        let me = self.clone();
+        runtime::spawn(async move {
+            let _turn = me.inner.preload_turn.lock().await;
+            let current = || lock(&me.inner.preload).generation == generation;
+            if !current() {
+                return;
+            }
+            match me.locate(&track, HandleRole::Next).await {
+                Ok(location) if current() => me.send(PlayerCommand::Preload { entry, location }),
+                Ok(_) => {}
+                Err(e) => {
+                    // Not fatal: the entry is resolved again when it is reached.
+                    tracing::debug!(error = %e, "preload failed");
+                    let mut p = lock(&me.inner.preload);
+                    if p.generation == generation {
+                        p.entry = None;
+                    }
+                }
+            }
+        });
+    }
+
+    /// Forgets the preload without telling the player, for commands that already
+    /// drop it (Load, Stop).
+    fn forget_preload(&self) {
+        let mut p = lock(&self.inner.preload);
+        p.generation += 1;
+        if p.entry.take().is_some() {
+            self.inner.media.release(HandleRole::Next);
         }
     }
 
@@ -282,7 +555,24 @@ impl Engine {
                     q.set_current(entry)?;
                     q.current().map(|e| e.track.id.clone())
                 };
+                {
+                    let mut p = lock(&self.inner.preload);
+                    if p.entry == Some(entry) {
+                        // The preloaded handle is the one playing now.
+                        p.entry = None;
+                        p.generation += 1;
+                        self.inner
+                            .media
+                            .promote(HandleRole::Next, HandleRole::Current);
+                    }
+                }
+                {
+                    let mut p = lock(&self.inner.play);
+                    p.position_ms = 0;
+                    p.retries = 0;
+                }
                 self.emit(EngineEvent::TrackChanged { track });
+                self.after_queue_change();
             }
             PlayerEvent::Ended { entry } if Some(entry) == current => {
                 let step = lock(&self.inner.queue).advance(Trigger::Ended);
