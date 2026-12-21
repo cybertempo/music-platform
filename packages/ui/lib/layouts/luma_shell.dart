@@ -11,6 +11,8 @@ const destinations = [
   (Slot.search, 'Search', Icons.search),
   (Slot.player, 'Now playing', Icons.graphic_eq),
   (Slot.queue, 'Queue', Icons.queue_music),
+  (Slot.library, 'Library', Icons.library_music_outlined),
+  (Slot.downloads, 'Downloads', Icons.download_rounded),
 ];
 
 class _ShellState extends State<LumaShell> {

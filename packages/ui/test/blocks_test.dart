@@ -307,4 +307,33 @@ void main() {
     expect(skin.spaceM, 21);
     expect(skin.radiusM, base.radiusM);
   });
+
+  testWidgets('create a playlist with a button and reject blank names', (
+    t,
+  ) async {
+    final f = FakeAppApi();
+    addTearDown(f.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Luma(f, (_) => const SizedBox()).block(Slot.library),
+        ),
+      ),
+    );
+    await t.tap(find.byTooltip('Create playlist'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byType(TextField), '   ');
+    await t.pump();
+    expect(
+      t
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Create'))
+          .onPressed,
+      isNull,
+    );
+    await t.enterText(find.byType(TextField), ' Evening ');
+    await t.pump();
+    await t.tap(find.text('Create'));
+    await t.pumpAndSettle();
+    expect(f.library.current.playlists.last.title, 'Evening');
+  });
 }
