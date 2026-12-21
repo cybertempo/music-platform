@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.6, 2026-12-21. Changes to this file go through a pull request and bump the version.
+Status: draft v0.7, 2026-12-21. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -160,7 +160,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 
 | Stream | Contents |
 | --- | --- |
-| `sources` | per source: browsing up/down, audio up/down, short status message |
+| `sources` | per source: browsing up/down, audio up/down, reason when down (offline, rate limited, `blocked_by_provider`: the provider is asking this network to prove it isn't a bot, extractor outdated, server unreachable), retry-after if known, short status message, and whether saved, local and Navidrome music still play (they do) |
 | `session` | private mode on/off and which outside requests still happen, mix ratio (familiar %), sleep timer (remaining, mode, fade-out) |
 | `connectivity` | online, offline, or limited (network up but a source unreachable); last change time |
 | `settings` | script display (original, original + romanized, romanized), translation language, crash reports (opt-in, off by default), scrobbling summary, Discord status (desktop, later), startup behaviour, language of the app |
@@ -236,7 +236,8 @@ Fixture: 45 minutes of pre-1990 Malayalam or Tamil, medium energy, at most two s
 `network`, `offline`, `rate_limited` (with retry-after), `not_found`, `unavailable` (with reason),
 `source_down` (browsing or audio), `extractor_outdated`, `forbidden`, `storage_full`, `cancelled`,
 `unsupported`, `stale_revision`, `invalid`, `internal`, `needs_sign_in`, `server_unreachable`,
-`permission_needed`, `cycle_rejected`. The UI maps each to its own wording.
+`permission_needed`, `cycle_rejected`, `blocked_by_provider` (YouTube is blocking this network; saved, local and
+Navidrome music still play; the app retries later and never hammers the provider). The UI maps each to its own wording.
 
 ## Feature map
 
