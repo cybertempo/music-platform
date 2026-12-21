@@ -4,7 +4,12 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.3, 2026-12-21. Changes to this file go through a pull request and bump the version.
+Status: draft v0.4, 2026-12-21. Changes to this file go through a pull request and bump the version.
+
+**Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
+naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
+before its row exists. A feature whose milestone hasn't come yet still has its names fixed here; its
+streams emit `unsupported` and its commands return `Rejected(unsupported)` until then.
 
 ## Packages and the dependency rule
 
@@ -22,62 +27,272 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 ## Rules
 
 - The engine owns all real state. The UI renders snapshots and sends commands; it never keeps its own copy of the queue.
-- Every command carries a `commandId` and gets `Ack` or `Rejected(reason)`. Queue edits carry the `expectedRevision`; a stale one is rejected, and the UI shows the new snapshot.
+- Every command carries a `commandId` and gets `Ack` or `Rejected(reason)`. Queue and playlist edits carry the `expectedRevision`; a stale one is rejected, and the UI shows the new snapshot.
 - Position updates are sampled with a timestamp; the UI interpolates between them.
-- No stream URLs, tokens or file paths ever reach the UI. Artwork comes as an opaque image handle.
+- No stream URLs, tokens or file paths ever reach the UI. Artwork comes as an opaque image handle; local folders and backup files appear only as a display label.
+- File and folder pickers, browser sign-ins and system settings pages are opened by the shell when the UI sends the command (for example `addLocalFolder()`), so the UI never handles a path or a token.
+- Secrets typed by the user (a server password) are passed once in the command and never come back in any stream.
 - Errors arrive as typed codes plus a short message. The UI decides wording and layout.
 - Text keeps the original script; a romanized form is supplied separately when known.
+- UI-only preferences (skin, layout, bottom-bar order, panel sizes) are stored through `uiPrefs`, so the UI still keeps no state of its own.
+- Paged streams (`history`, search results, long playlists) expose `items`, `hasMore` and a `loadMore` command.
+- Names below are fixed. A stream marked with a later milestone exists from day one and emits `unsupported` until then.
 
 ## Read side (streams with a current value)
 
+### Playback and queue
+
 | Stream | Contents |
 | --- | --- |
-| `playback` | status (idle, loading, buffering, playing, paused, ended, error), current entry ID, track, position ms + sampled-at time, duration ms, output route name, error code |
-| `queue` | revision, entries (entry ID, track, origin: manual, radio, linked, fallback; pinned flag; recommendation reason if any), current index, repeat (off, one, all, count N), shuffle on/off, end behaviour (stop, continue radio, play fallback playlist) |
+| `playback` | status (idle, loading, buffering, playing, paused, ended, error), current entry ID, track, position ms + sampled-at time, duration ms, volume (0–100, app volume only), output route name, error code |
+| `queue` | revision, entries (entry ID, track, origin: manual, radio, linked, fallback; pinned flag; recommendation reason if any: reason code, short text, source, algorithm version), current index, repeat (off, one, all, count N), shuffle (off, tracks, albums), end behaviour (stop, continue radio, play fallback playlist + its playlist ID), temporary flag (true while "Play temporarily" holds the previous queue) |
+| `outputs` | available outputs (ID, name, kind: speaker, headphones, Bluetooth, USB, HDMI, cast receiver), selected output, per-output EQ profile name |
+| `playbackModes` | crossfade seconds (0 = off), gapless same-album on/off, loudness normalisation on/off, hold-to-preview available, and per effect (crossfade, Lift, Pulse, EQ, normalisation) whether this backend and output support it, with a reason when not (M4 effects: `unsupported` until M4) |
+| `linkedTracks` | rules: rule ID, track A, track B (B always follows A); rejected cycles come back as `invalid` |
+| `notices` | short-lived messages with an optional Undo: notice ID, kind (info, undo, warning, error), text code, related IDs, expires-at |
+
+### Discovery and search
+
+| Stream | Contents |
+| --- | --- |
+| `home` | ordered shelves: shelf ID, kind (daily station, mixes, recent, forgotten favourites, Listen Later, downloads ready, continue listening), title, items (tracks, albums, playlists, artists); per-shelf loading and error |
+| `explore` | shelves from the providers (charts, moods, genres, new releases), by language where the provider supports it |
 | `search` | query, results grouped by recording (versions: live, cover, remix, video), per-source status, loading flag, has-more |
-| `library` | playlists, folders, Listen Later, tags (from M2) |
+| `recentSearches` | recent queries (not written in private mode) |
+| `importPreview` | link type (song, playlist, both), source, title, artwork, owner, item count, available/unavailable rows with reasons, per row a proposed match + confidence and alternatives, duplicates against the library, suggested local name |
+
+### Detail pages
+
+| Stream | Contents |
+| --- | --- |
+| `artist(artistId)` | name, romanized name, artwork, top tracks, albums, singles, appears on, related artists, blocked flag |
+| `album(albumId)` | title, artists, year (film year separate from reissue), artwork, tracks in order, total duration, offline state |
+| `playlist(playlistId)` | revision, title, description, artwork, owner (you, imported from + source), entries (entry ID, track), total duration, offline state, smart flag, folder ID |
+| `trackDetails(trackId)` | title, romanized title, artists, singers, composers, lyricists, album, year, language, genre, credits, versions (live, cover, remix, video) with links to each, sources it is available from, chosen version, trim (start ms, end ms), identity correction if any, play count (yours) and provider popularity (kept separate), offline state |
+
+### Library
+
+| Stream | Contents |
+| --- | --- |
+| `library` | playlists, folders (ID, name, parent, children), Listen Later, tags (ID, name, count), liked songs, local files, server libraries |
+| `history` | paged listening log: event ID, track, played at, played ms, manual or automatic, device; not written in private mode (M1) |
+| `localFolders` | folders added by the user: folder ID, display label, track count, last scan, scanning flag + progress, errors (M1) |
+| `smartPlaylist(playlistId)` | rules (see Schemas), sort, target duration, refresh schedule, offline pinning, last refreshed, missing-value counts (M2b) |
+| `smartPreview` | tracks the draft rules would select, count, total duration, missing values shown (M2b) |
+| `stats(period)` | period (week, month, year, all), totals (minutes, plays), top tracks, artists, albums, languages, listening by hour; provider popularity never mixed in (M2b) |
+
+### Downloads, storage and servers
+
+| Stream | Contents |
+| --- | --- |
 | `downloads` | playlist tiles only: Offline Library first (computed: every verified track), then each downloaded playlist; per tile ready/total ("38 of 40 ready"), missing items with reasons; per track: ready, partial, queued, failed + reason, pin reasons (manual, playlist IDs, automatic); storage used and limit |
 | `offlineExtras(trackId)` | per extra saved with the song: artwork, lyrics, metadata and credits, analysis and waveform overview, offline radio features, artist and album info; each ready, missing (with reason) or turned off; storage used per extra. Audio readiness never waits on extras |
-| `importPreview` | link type (song, playlist, both), source, title, artwork, owner, item count, available/unavailable rows with reasons, duplicates against the library, suggested local name |
+| `downloadSettings` | quality (best available, data saver), Wi-Fi only on/off, storage limit, per-extra switches (all on by default) |
+| `storage` | totals by kind (downloads, temporary cache, extras, local index), and per file why it is kept (pins, cache, in queue) |
+| `servers` | server profiles: server ID, kind (Navidrome, hub later), display name, address label, signed in (yes/no), reachability (reachable, unreachable via tunnel, unknown) + last check, writable share for Save to home server yes/no (M2a) |
+| `serverJobs` | Save to home server jobs: job ID (kept through retries), track, server, state (queued, copying, published, indexing, done, failed + reason, waiting for share) (M2a) |
+
+### Imports and history
+
+| Stream | Contents |
+| --- | --- |
+| `historyImports` | per import: import ID, source (YouTube Music, Spotify, Apple Music, Last.fm), file label, state (reading, matching, review, done, undone, failed + reason), progress, counts (rows, matched, unresolved, duplicates), undoable (M2a: YouTube Music; M3: others) |
+| `importReview(importId)` | unresolved or low-confidence rows: row ID, original title/artist as exported, candidates with confidence, chosen candidate or skipped (M2a) |
+
+### Audio modes
+
+| Stream | Contents |
+| --- | --- |
 | `passages(trackId)` | saved regions: ID, start ms, end ms, kind (pulse region, favourite), favourite tags (melody, voice, rhythm, feeling), version/time base |
-| `pulse` | mode (off, periodic, intelligent), cycle s, depth dB, active cue source (manual region, detected section, steady) |
-| `eq` | enabled, active profile (preset name or custom), 10 band gains, preamp dB, auto headroom, bypass, per-output profile |
-| `sources` | per source: browsing up/down, audio up/down, short status message |
-| `session` | private mode on/off, mix ratio (familiar %), sleep timer remaining |
-| `connectivity` | online, offline, or limited (network up but a source unreachable); last change time |
+| `pulse` | mode (off, periodic, intelligent), cycle s, depth dB, active cue source (manual region, detected section, steady) (M4) |
+| `lift` | enabled, ceiling (your chosen level), baseline reduction dB, ramp s, active region ID, state (steady, rising, holding, releasing) (M4) |
+| `cadence` | mode (off, match), target steps per minute and its source (manual, phone sensor), detected spm, half/double tempo choice, current track BPM and match quality (M4) |
+| `intervals` | schedules (ID, name, steps: kind work/rest, duration s, target spm or energy), running schedule, current step, remaining s (M4) |
+| `eq` | enabled, active profile (preset name, custom or AutoEQ profile), 10 band gains, preamp dB, auto headroom, bypass, per-output profile |
+| `autoEqResults` | AutoEQ search results: profile ID, headphone name, source, licence note (M2b) |
 | `lyrics(trackId)` | none, plain text, or synced lines (start ms, text, optional second line for romanization or translation); source label; offset ms |
+
+### Recommendations
+
+| Stream | Contents |
+| --- | --- |
+| `recommendation` | mix ratio (familiar %, default 69), candidate sources (YouTube Music radio, ListenBrainz, Last.fm, your history, forgotten favourites, sound similarity, passage marks) each on/off, learning paused flag, cooldowns (artist, track), whether the target relaxed because the pool was small (M3; mix ratio works from M1) |
+| `blocks` | blocked artists and tracks: block ID, target, created at; blocks affect automatic suggestions only |
+| `feedbackLog` | recent feedback with undo: feedback ID, kind, target (recording, artist, passage), aspect, at (M3) |
+
+### Devices and sync (M5)
+
+| Stream | Contents |
+| --- | --- |
+| `devices` | this device; paired devices (device ID, name, platform, online, last seen, playing what); cast receivers (receiver ID, name, kind: Google Cast, DLNA/UPnP, AirPlay, supported yes/no + reason) |
+| `pairing` | state (idle, showing code, waiting, paired, failed + reason), code, expires-at |
+| `handoff` | handoff ID, target, state (preparing, ready, committed, failed + reason, rolled back) |
+| `remoteTarget` | which device the playback and queue commands currently control (this device or a paired device ID) |
+| `sync` | last sync, pending operations, conflicts resolved automatically (count + last few), history sync opted in yes/no |
+
+### App, settings and health
+
+| Stream | Contents |
+| --- | --- |
+| `sources` | per source: browsing up/down, audio up/down, short status message |
+| `session` | private mode on/off and which outside requests still happen, mix ratio (familiar %), sleep timer (remaining, mode, fade-out) |
+| `connectivity` | online, offline, or limited (network up but a source unreachable); last change time |
+| `settings` | script display (original, original + romanized, romanized), translation language, crash reports (opt-in, off by default), scrobbling summary, Discord status (desktop, later), startup behaviour, language of the app |
+| `scrobbling` | services (Last.fm, ListenBrainz): connected, on/off (off by default), pending count; nothing queued in private mode (M2b) |
+| `appUpdate` | current version, channel (beta, stable), available version + notes, state (up to date, available, downloading, ready, failed + reason) |
+| `helpers` | desktop only: per helper (yt-dlp, Deno): version, update available, state (ok, updating, failed + reason, rolled back to last working) |
+| `deviceHealth` | Android: battery optimisation on/off for the app (OnePlus kills background playback when on), notification permission, local-files permission; desktop: none |
+| `features` | switches for experimental or risky features: ID, name, on/off, milestone, description |
+| `plugins` | compiled modules: module ID, name, kind (source, recipe, filter), version, declared capabilities, on/off |
+| `backups` | last export (time, label), restore state (idle, reading, needs credentials for servers, done, failed + reason) (M2b) |
+| `diagnostics` | per device and source: status checks with pass/fail and redacted detail (after core passes) |
+| `uiPrefs` | key-value store owned by the UI (skin, layout, bottom-bar order, panel sizes); the engine stores but never reads it |
 
 `TrackView`: track ID, title, romanized title (optional), artists, album, artwork handle, duration ms,
 source label, version label, availability (available, offline only, unavailable + reason), offline state,
-liked (true/false), in Listen Later (from M2).
+liked (true/false), in Listen Later (from M2a).
 
 ## Commands
 
 | Area | Commands |
 | --- | --- |
-| Playback | `play(trackId or entryId)`, `pause`, `resume`, `seek(ms)`, `next`, `previous` |
-| Queue | `playNext(trackId)`, `addToQueue(trackIds)`, `remove(entryId)`, `move(entryId, toIndex)`, `setRepeat`, `setShuffle`, `setEndBehaviour`, `clearAutoplay` |
-| Search | `search(query, kind)`, `loadMore`, `openLink(text)` |
-| Save | `save(trackId)`, `unsave(trackId)`, `cancelSave(trackId)`, `savePlaylist(playlistId)`, `unsavePlaylist(playlistId)` (keeps other pins), `retryMissing(playlistId)`, `setOfflineExtra(kind, on, applyToExisting)` (all on by default; off can delete saved copies, on can fetch for past downloads) |
-| Import | `previewImport(link, kindHint)`, `addImportToLibrary(previewId, localName)` (saves references only, never downloads), `refreshImport(playlistId)` |
+| Playback | `play(trackId or entryId)`, `playCollection(kind, id, startIndex, shuffle)`, `pause`, `resume`, `seek(ms)`, `seekBy(ms)` (±10 s buttons), `next`, `previous`, `setVolume(0–100)`, `selectOutput(outputId)`, `playTemporarily(trackIds)` (restores the previous queue afterwards) |
+| Queue | `playNext(trackId)`, `addToQueue(trackIds)`, `remove(entryId)`, `move(entryId, toIndex)`, `pinEntry(entryId, on)`, `setRepeat(off, one, all, count N)`, `setShuffle(off, tracks, albums)`, `setEndBehaviour(stop, radio, fallback playlistId)`, `clearAutoplay`, `clearQueue` |
+| Linked tracks | `linkTracks(trackA, trackB)`, `unlinkTracks(ruleId)` |
+| Playback modes | `setCrossfade(seconds)` (M4), `setGapless(on)`, `setNormalisation(on)`, `startHoldPreview(trackId)` / `endHoldPreview` (M4) |
+| Search | `search(query, kind)`, `loadMore`, `openLink(text)`, `clearRecentSearches`, `removeRecentSearch(query)` |
+| Browse | `loadHome`, `refreshHome`, `loadExplore(section)`, `openArtist(artistId)`, `openAlbum(albumId)`, `openPlaylist(playlistId)`, `openTrackDetails(trackId)` |
+| Track | `chooseVersion(trackId, versionTrackId)`, `correctIdentity(trackId, recordingId)`, `setTrim(trackId, startMs?, endMs?)` (M2b), `clearTrim(trackId)` (M2b), `shareLink(trackId)` (returns the public provider page link, never a stream link) |
+| Playlists | `createPlaylist(name, folderId?)`, `renamePlaylist(id, name)`, `setPlaylistDescription(id, text)`, `deletePlaylist(id)` (with Undo notice), `addToPlaylist(id, trackIds, expectedRevision)`, `removeFromPlaylist(id, entryIds, expectedRevision)`, `movePlaylistEntry(id, entryId, toIndex, expectedRevision)`, `duplicatePlaylist(id)` |
+| Folders and tags (M2a) | `createFolder(name, parentId?)`, `renameFolder`, `deleteFolder` (playlists move up), `moveToFolder(playlistId or folderId, folderId?)`, `createTag(name)`, `renameTag`, `deleteTag`, `tag(trackIds, tagId)`, `untag(trackIds, tagId)` |
+| Listen Later (M2a) | `addToListenLater(trackIds)`, `removeFromListenLater(trackIds)` |
+| Smart playlists (M2b) | `previewSmartPlaylist(rules)`, `createSmartPlaylist(name, rules, options)`, `updateSmartPlaylist(id, rules, options)`, `refreshSmartPlaylist(id)` |
+| Save | `save(trackId)`, `unsave(trackId)`, `cancelSave(trackId)`, `savePlaylist(playlistId)`, `unsavePlaylist(playlistId)` (keeps other pins), `retryMissing(playlistId)`, `setOfflineExtra(kind, on, applyToExisting)` (all on by default; off can delete saved copies, on can fetch for past downloads), `setDownloadQuality(best, dataSaver)`, `setWifiOnly(on)`, `setStorageLimit(bytes)`, `clearTemporaryCache` |
+| Local files (M1) | `addLocalFolder()` (shell opens the picker), `removeLocalFolder(folderId)`, `rescanLocalFolder(folderId)` |
+| Servers (M2a) | `addServer(kind, address)`, `signInServer(serverId, username, password)` (password passed once, stored in the OS keychain), `testServer(serverId)`, `removeServer(serverId)`, `saveToServer(trackIds, serverId)`, `retryServerJob(jobId)`, `cancelServerJob(jobId)` |
+| Link import | `previewImport(link, kindHint)`, `chooseImportMatch(previewId, rowId, trackId or skip)`, `addImportToLibrary(previewId, localName)` (saves references only, never downloads), `refreshImport(playlistId)` |
+| History import | `startHistoryImport(source)` (shell opens the picker; M2a YouTube Music, M3 others), `chooseHistoryMatch(importId, rowId, trackId or skip)`, `finishHistoryImport(importId)`, `undoHistoryImport(importId)` |
+| History | `loadMoreHistory`, `removeHistoryEvent(eventId)`, `clearHistory(range)`, `setHistorySync(on)` (M5) |
 | Passages | `savePassage(trackId, startMs, endMs, kind, tags)`, `updatePassage(passageId, startMs, endMs)`, `removePassage(passageId)`, `previewPassage(trackId, startMs, endMs)` (restores position and state after) |
-| Pulse | `setPulseMode(off, periodic, intelligent)`, `setPulsePeriodic(cycleS, depthDb)`, `allowFavouritesAsPulseCues(on)` (off by default) |
-| EQ | `setEq(enabled)`, `selectEqPreset(name)`, `setEqBand(index, gainDb)`, `saveCustomEq`, `setPreamp(db)`, `setAutoHeadroom(on)`, `setEqBypass(on)` |
-| Feedback | `like(trackId)`, `unlike(trackId)`, `notNow(trackId)`, `blockArtist(artistId)`, `undoFeedback(feedbackId)` |
+| Pulse (M4) | `setPulseMode(off, periodic, intelligent)`, `setPulsePeriodic(cycleS, depthDb)`, `allowFavouritesAsPulseCues(on)` (off by default) |
+| Lift (M4) | `setLift(on)`, `setLiftLevels(baselineReductionDb, rampS)` (ceiling is your chosen volume; system volume never changes) |
+| Cadence and intervals (M4) | `setCadence(off or match, spm?, source manual or sensor)`, `setTempoMultiplier(half, normal, double)`, `saveIntervalSchedule(schedule)`, `deleteIntervalSchedule(id)`, `startIntervals(scheduleId)`, `stopIntervals`, `planWorkoutQueue(scheduleId)` |
+| EQ | `setEq(enabled)`, `selectEqPreset(name)`, `setEqBand(index, gainDb)`, `saveCustomEq`, `setPreamp(db)`, `setAutoHeadroom(on)`, `setEqBypass(on)`, `assignEqToOutput(outputId, profile)`, `searchAutoEq(query)` (M2b), `applyAutoEq(profileId)` (M2b) |
+| Feedback | `like(trackId)`, `unlike(trackId)`, `likeAspect(trackId or passageId, melody, voice, rhythm, feeling)` (M3), `notNow(trackId)`, `blockArtist(artistId)`, `blockTrack(trackId)`, `unblock(blockId)`, `undoFeedback(feedbackId)` |
+| Recommendations (M3) | `setRecommendationSource(sourceId, on)`, `pauseLearning(on)`, `resetLearning(scope: session, all)` |
 | Lyrics | `setLyricsOffset(trackId, ms)`, `setLyricsSecondLine(none, romanized, translation)` |
-| Session | `setPrivateMode(on)`, `setMixRatio(familiarPercent)`, `setSleepTimer(minutes or end of track)` |
+| Session | `setPrivateMode(on)`, `setMixRatio(familiarPercent)`, `setSleepTimer(off, minutes N, end of track, after N tracks; fadeOut on/off)` |
+| Notices | `undo(noticeId)`, `dismiss(noticeId)` |
+| Scrobbling (M2b) | `connectScrobbler(service)` (shell opens the browser sign-in), `disconnectScrobbler(service)`, `setScrobbling(service, on)` |
+| Devices (M5) | `startPairing`, `confirmPairing(code)`, `revokeDevice(deviceId)`, `controlDevice(deviceId or this)`, `handoff(deviceId)`, `castTo(receiverId)`, `stopCasting` |
+| Settings | `setScriptDisplay(mode)`, `setTranslationLanguage(code)`, `setCrashReports(on)`, `setAppLanguage(code)`, `setFeature(id, on)`, `setPluginEnabled(moduleId, on)`, `setUpdateChannel(beta, stable)`, `checkForUpdate`, `openUpdate`, `updateHelpers` (desktop), `openSystemSetting(batteryOptimisation, notifications, localFiles)` |
+| Backup (M2b) | `exportBackup()` (shell opens the save dialog), `restoreBackup()` (shell opens the picker; server passwords are asked again, never copied) |
+| Diagnostics | `runDiagnostics`, `exportDiagnostics()` (redacted; shell opens the save dialog) |
+| Window (desktop) | `setWindowMode(normal, compact, alwaysOnTop)` |
+| UI prefs | `setUiPref(key, value)`, `removeUiPref(key)` |
+
+## Schemas
+
+**Smart playlist rules.** A rule is a group `{ op: and | or, not: bool, items: [rule | condition] }`.
+A condition is `{ field, comparator, value }` with fields: artist, singer, composer, genre, language,
+year, filmYear, yourPlays, providerPopularity, energy, offlineState, liked, tag, addedAt, lastPlayedAt;
+comparators: is, isNot, contains, lessThan, greaterThan, between, inLast (days), isMissing.
+Options: sort (field + direction or random), limit (count or target duration ms), max per artist or singer,
+refresh (manual, on open, daily), pin offline (on/off).
+Fixture: 45 minutes of pre-1990 Malayalam or Tamil, medium energy, at most two songs per singer.
+
+**Interval schedule.** `{ id, name, steps: [{ kind: work | rest, durationS, targetSpm?, energy?: low | medium | high }], repeat: N }`.
+
+**Sleep timer.** `{ mode: off | minutes | endOfTrack | afterTracks, value?, fadeOut: bool }`. A timer stops autoplay.
 
 ## Error codes
 
 `network`, `offline`, `rate_limited` (with retry-after), `not_found`, `unavailable` (with reason),
 `source_down` (browsing or audio), `extractor_outdated`, `forbidden`, `storage_full`, `cancelled`,
-`unsupported`, `stale_revision`, `invalid`, `internal`. The UI maps each to its own wording.
+`unsupported`, `stale_revision`, `invalid`, `internal`, `needs_sign_in`, `server_unreachable`,
+`permission_needed`, `cycle_rejected`. The UI maps each to its own wording.
 
-## Coming later (leave room in the layout)
+## Feature map
 
-Cadence and intervals, queue chaining (proposal), recommendation reasons
-and controls, Play on another device and casting, smart playlists, stats, EQ. Their streams and commands
-will be added here before their milestone; until then they return `unsupported`.
+Every feature in design v2.1, with where it lives here. "Native" means the platform shows it (media
+notification, lock screen, Android Auto) and the `ui` package draws nothing.
+
+| Feature | Milestone | Streams | Commands |
+| --- | --- | --- | --- |
+| Now Playing, mini player, transport | M1 | `playback` | Playback |
+| ±10 s, jump to current track | M1 | `playback`, `queue` | `seekBy`; jump is UI-only |
+| Volume and output device | M1 | `playback`, `outputs` | `setVolume`, `selectOutput` |
+| Queue with priorities, pins, repeat-N | M1 | `queue` | Queue |
+| Album shuffle | M1 | `queue` | `setShuffle(albums)` |
+| End of queue: stop, radio, fallback playlist | M1 | `queue` | `setEndBehaviour` |
+| Linked tracks | M1 | `linkedTracks`, `queue` | Linked tracks |
+| Gapless same-album, normalisation | M1 | `playbackModes` | `setGapless`, `setNormalisation` |
+| Play temporarily | after core | `queue` | `playTemporarily` |
+| Undo pop-ups | M1 | `notices` | Notices |
+| Home | M1 | `home` | `loadHome`, `refreshHome` |
+| Explore (charts, moods, new releases) | M1 | `explore` | `loadExplore` |
+| Search (YouTube Music, regular YouTube, versions) | M1 | `search` | Search |
+| Recent searches | M1 | `recentSearches` | `clearRecentSearches`, `removeRecentSearch` |
+| Pasted links (songs, playlists, direct audio) | M1 | `importPreview` | `openLink`, Link import |
+| Artist, album, playlist pages | M1 | `artist`, `album`, `playlist` | Browse, `playCollection` |
+| Track details, credits, versions, share | M1 | `trackDetails` | Track |
+| Identity correction | M1 | `trackDetails` | `correctIdentity` |
+| Playlists: create, edit, reorder, delete | M1 | `library`, `playlist` | Playlists |
+| Likes | M1 | `TrackView.liked` | `like`, `unlike` |
+| Save and downloads (playlist tiles, Offline Library) | M1 | `downloads` | Save |
+| Everything about a song saved with it | M1 | `offlineExtras`, `downloadSettings` | `setOfflineExtra` |
+| Download quality, Wi-Fi only, storage limit | M1 | `downloadSettings`, `storage` | Save |
+| Storage view (why each file is kept) | after core | `storage` | `clearTemporaryCache` |
+| Local folders | M1 | `localFolders`, `library` | Local files |
+| Listening log | M1 | `history` | History |
+| Private mode | M1 | `session` | `setPrivateMode` |
+| Mix slider (69% familiar default) | M1 | `session`, `recommendation` | `setMixRatio` |
+| Sleep timer (minutes, end of track, after N, fade) | M1 | `session` | `setSleepTimer` |
+| Lyrics, synced, offset | M1 | `lyrics` | Lyrics |
+| Script display and romanization | M1 | `settings`, `TrackView` | `setScriptDisplay` |
+| EQ (10 band, presets, per output) | M1 | `eq`, `outputs` | EQ |
+| Source status, offline and limited states | M1 | `sources`, `connectivity` | none |
+| App updates, beta and stable channels | M1 | `appUpdate` | `checkForUpdate`, `openUpdate`, `setUpdateChannel` |
+| Desktop helper updates (yt-dlp, Deno) | M1 | `helpers` | `updateHelpers` |
+| Battery optimisation and permissions (Android) | M1 | `deviceHealth` | `openSystemSetting` |
+| Crash reports (opt-in) | M1 | `settings` | `setCrashReports` |
+| Feature switches, plugins on/off | M1 | `features`, `plugins` | `setFeature`, `setPluginEnabled` |
+| Compact and always-on-top player (desktop) | M1 | none | `setWindowMode` |
+| Skins, layout, panel sizes | M1 | `uiPrefs` | UI prefs |
+| Media notification, lock screen, headset buttons | M1 | Native | Native |
+| YouTube Music history import (Takeout) | M2a | `historyImports`, `importReview` | History import |
+| Spotify playlist import | M2a | `importPreview` | Link import |
+| Navidrome server profiles over the tunnel | M2a | `servers`, `library` | Servers |
+| Save to home server | M2a | `serverJobs` | `saveToServer`, `retryServerJob`, `cancelServerJob` |
+| Listen Later, tags, folders, folder view | M2a | `library` | Folders and tags, Listen Later |
+| Android Auto | M2b | Native | Native |
+| Smart playlists | M2b | `smartPlaylist`, `smartPreview` | Smart playlists |
+| Two-line lyrics | M2b | `lyrics` | `setLyricsSecondLine` |
+| Trims | M2b | `trackDetails` | `setTrim`, `clearTrim` |
+| AutoEQ | M2b | `autoEqResults`, `eq` | `searchAutoEq`, `applyAutoEq` |
+| Scrobbling (off by default) | M2b | `scrobbling` | Scrobbling |
+| Stats | M2b | `stats` | none |
+| Backup, export and restore | M2b | `backups` | Backup |
+| Recommender reasons and controls | M3 | `queue` (reasons), `recommendation`, `feedbackLog` | Recommendations, Feedback |
+| Blocks (automatic suggestions only) | M3 | `blocks` | `blockArtist`, `blockTrack`, `unblock` |
+| Passage marks (pulse regions, favourites) | M3 | `passages` | Passages |
+| Other history importers (Spotify, Apple, Last.fm) | M3 | `historyImports` | `startHistoryImport` |
+| Crossfade | M4 | `playbackModes` | `setCrossfade` |
+| Hold-to-preview | M4 | `playbackModes` | `startHoldPreview`, `endHoldPreview` |
+| Manual Lift | M4 (Lift as core: pending your decision) | `lift`, `passages` | Lift |
+| Pulse (periodic, intelligent) | M4 | `pulse` | Pulse |
+| Cadence matching | M4 | `cadence` | Cadence and intervals |
+| Intervals and workout queue | M4 | `intervals` | Cadence and intervals |
+| Remote control of another device | M5 | `devices`, `remoteTarget` | `controlDevice` |
+| Pairing | M5 | `pairing`, `devices` | `startPairing`, `confirmPairing`, `revokeDevice` |
+| Handoff | M5 | `handoff` | `handoff` |
+| Casting to known receivers | M5 | `devices`, `outputs` | `castTo`, `stopCasting` |
+| Sync status and history sync | M5 | `sync` | `setHistorySync` |
+| Diagnostics with redacted export | after core | `diagnostics` | Diagnostics |
+| Discord status (desktop) | later | `settings` | added with its row update |
+| Customizable bottom bar | later | `uiPrefs` | UI prefs (UI-only) |
+| Synchronized rooms, optional hub | later | reserved: `rooms`, `servers` kind hub | added before its milestone |
+| Research: melody similarity, raga hints, journeys | research | none yet | added only after a test shows a benefit |
 
 ## Visual reference
 
@@ -86,6 +301,14 @@ reference. Its demo data, timers and position-based playlist references are not 
 
 ## Delivery order
 
-1. M0/M1 subset first: `playback`, `queue`, `search`, `downloads`, `sources`, `session` and their commands.
-2. `FakeAppApi` lands with the first subset, so UI work can start before the engine is finished.
+1. M1 subset first: `playback`, `queue`, `search`, `home`, `artist`, `album`, `playlist`, `library`, `downloads`,
+   `offlineExtras`, `sources`, `session`, `notices` and their commands.
+2. `FakeAppApi` lands with the first subset, so UI work can start before the engine is finished. It implements
+   every stream above; later-milestone streams emit `unsupported` so the UI can show their "coming later" state.
 3. Everything else returns `Rejected(unsupported)` until its milestone.
+
+## Changing this contract
+
+A new feature, or a change to one, adds or edits its Feature map row and its streams and commands in the same
+pull request, and bumps the version. The UI side lists anything it needs but can't find under "Contract
+proposals" in its pull request description instead of inventing a field.
