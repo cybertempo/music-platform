@@ -24,6 +24,9 @@ part 'blocks/queue_page.dart';
 part 'blocks/end_control.dart';
 part 'layouts/layouts_helpers.dart';
 part 'layouts/luma_shell.dart';
+part 'layouts/desktop.dart';
+part 'layouts/desktop_preview.dart';
+part 'layouts/lyrics_page.dart';
 part 'blocks/blocks_helpers.dart';
 part 'blocks/downloads_page.dart';
 part 'blocks/sheet.dart';
@@ -36,6 +39,9 @@ part 'blocks/review.dart';
 part 'blocks/frequencies.dart';
 part 'blocks/equalizer.dart';
 part 'blocks/future_modes.dart';
+part 'blocks/sources_page.dart';
+part 'blocks/settings_page.dart';
+part 'blocks/extras.dart';
 part 'tokens/skin.dart';
 part 'tokens/luma_tokens.dart';
 part 'components/draft_slider.dart';
@@ -43,6 +49,10 @@ part 'components/draft_slider.dart';
 typedef ArtBuilder = Widget Function(ArtworkHandle? handle);
 
 enum Slot {
+  lyrics,
+  sources,
+  settings,
+  desktop,
   eq,
   workout,
   downloads,
@@ -66,6 +76,10 @@ final class Luma {
     this.parts = const Parts(),
     Map<Slot, Block> overrides = const {},
   }) : blocks = {
+         Slot.lyrics: lyricsPage,
+         Slot.sources: sourcesPage,
+         Slot.settings: settingsPage,
+         Slot.desktop: desktopPreview,
          Slot.eq: equalizer,
          Slot.workout: futureModes,
          Slot.downloads: downloadsPage,

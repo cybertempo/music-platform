@@ -1318,14 +1318,41 @@ class FakeAppApi implements AppApi {
     bypass: false,
     perOutputProfile: 'Flat',
   ));
-  late final _words = _value<Lyrics>((
-    plain: null,
-    lines: [],
-    sourceLabel: '',
-    offsetMs: 0,
-  ));
+  final _words = <String, _Value<Lyrics>>{};
+  _Value<Lyrics> _lines(String trackId) => _words.putIfAbsent(
+    trackId,
+    () => _value<Lyrics>((
+      plain: null,
+      lines: trackId == samples.first.trackId
+          ? [
+              (
+                startMs: 0,
+                text: 'Rain draws a map across the glass',
+                secondLine: null,
+              ),
+              (
+                startMs: 18000,
+                text: 'Streetlights drift along the bay',
+                secondLine: null,
+              ),
+              (
+                startMs: 42000,
+                text: 'We walk the quiet road together',
+                secondLine: null,
+              ),
+              (
+                startMs: 58000,
+                text: 'The morning finds another way',
+                secondLine: null,
+              ),
+            ]
+          : [],
+      sourceLabel: trackId == samples.first.trackId ? 'Luma preview' : '',
+      offsetMs: 0,
+    )),
+  );
   @override
-  Read<Lyrics> lyrics(String trackId) => _words;
+  Read<Lyrics> lyrics(String trackId) => _lines(trackId);
   @override
   late final Commands commands = _Commands(this);
   Timer? _delay, _lookup, _finish;
@@ -2969,7 +2996,15 @@ class _Commands implements Commands {
     required String trackId,
     required int ms,
   }) async {
-    return unsupported;
+    final read = f._lines(trackId);
+    final v = read.current;
+    read.emit((
+      plain: v.plain,
+      lines: v.lines,
+      sourceLabel: v.sourceLabel,
+      offsetMs: ms,
+    ));
+    return ack;
   }
 
   @override

@@ -13,6 +13,8 @@ const destinations = [
   (Slot.queue, 'Queue', Icons.queue_music),
   (Slot.library, 'Library', Icons.library_music_outlined),
   (Slot.downloads, 'Downloads', Icons.download_rounded),
+  (Slot.sources, 'Sources', Icons.cloud_outlined),
+  (Slot.settings, 'Settings', Icons.settings_outlined),
 ];
 
 class _ShellState extends State<LumaShell> {
@@ -21,54 +23,100 @@ class _ShellState extends State<LumaShell> {
   @override
   Widget build(BuildContext context) {
     final l = widget.luma;
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
-            open(Slot.search),
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-            open(Slot.search),
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (node, event) {
+        if (event is! KeyDownEvent ||
+            MediaQuery.sizeOf(context).width < context.tokens.desktop)
+          return KeyEventResult.ignored;
+        final target = FocusManager.instance.primaryFocus?.context;
+        if (target?.findAncestorWidgetOfExactType<EditableText>() != null ||
+            target?.findAncestorWidgetOfExactType<Slider>() != null)
+          return KeyEventResult.ignored;
+        final p = l.api.playback.current;
+        final key = event.logicalKey;
+        if (key == LogicalKeyboardKey.space) {
+          send(
+            context,
+            p.status == Status.playing
+                ? l.cmd.pause(commandId: l.id)
+                : l.cmd.resume(commandId: l.id),
+          );
+        } else if (key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.arrowRight) {
+          send(
+            context,
+            l.cmd.seekBy(
+              commandId: l.id,
+              ms: key == LogicalKeyboardKey.arrowLeft ? -10000 : 10000,
+            ),
+          );
+        } else if (key == LogicalKeyboardKey.arrowDown ||
+            key == LogicalKeyboardKey.arrowUp) {
+          send(
+            context,
+            l.cmd.setVolume(
+              commandId: l.id,
+              volume: (p.volume + (key == LogicalKeyboardKey.arrowUp ? 5 : -5))
+                  .clamp(0, 100),
+            ),
+          );
+        } else {
+          return KeyEventResult.ignored;
+        }
+        return KeyEventResult.handled;
       },
-      child: Scaffold(
-        body: SafeArea(
-          child: LayoutBuilder(
-            builder: (c, d) {
-              return Column(
-                children: [
-                  Expanded(
-                    child: AnimatedSwitcher(
-                      duration: c.motion,
-                      switchInCurve: c.tokens.curve,
-                      child: KeyedSubtree(
-                        key: ValueKey(page),
-                        child: l.block(page),
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
+              open(Slot.search),
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
+              open(Slot.search),
+        },
+        child: Scaffold(
+          body: SafeArea(
+            child: LayoutBuilder(
+              builder: (c, d) {
+                if (d.maxWidth >= c.tokens.desktop)
+                  return _desktop(c, l, page, open);
+                return Column(
+                  children: [
+                    Expanded(
+                      child: AnimatedSwitcher(
+                        duration: c.motion,
+                        switchInCurve: c.tokens.curve,
+                        child: KeyedSubtree(
+                          key: ValueKey(page),
+                          child: l.block(page),
+                        ),
                       ),
                     ),
-                  ),
-                  if (page != Slot.player)
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: c.tokens.spaceM,
+                    if (page != Slot.player)
+                      Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: c.tokens.spaceM,
+                        ),
+                        child: l.block(Slot.mini),
                       ),
-                      child: l.block(Slot.mini),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        for (final s in destinations)
+                          if (s.$1 != Slot.player && s.$1 != Slot.sources)
+                            action(
+                              s.$2,
+                              s.$3,
+                              () => open(s.$1),
+                              color: page == s.$1
+                                  ? context.colors.primary
+                                  : context.colors.onSurfaceVariant,
+                            ),
+                      ],
                     ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      for (final s in destinations)
-                        if (s.$1 != Slot.player)
-                          action(
-                            s.$2,
-                            s.$3,
-                            () => open(s.$1),
-                            color: page == s.$1
-                                ? context.colors.primary
-                                : context.colors.onSurfaceVariant,
-                          ),
-                    ],
-                  ),
-                ],
-              );
-            },
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
