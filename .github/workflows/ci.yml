@@ -1,7 +1,23 @@
 name: ci
+# Build minutes on a private repository are limited (macOS counts 10x, Windows 2x), so:
+# - each change runs once: on its pull request, or on push to main, not both;
+# - pull requests run the Linux Rust and Flutter checks only; the Android, macOS and Windows
+#   checks and app builds run on main, on demand (Actions → ci → Run workflow), or on a
+#   pull request labelled `full-ci`;
+# - changes that only touch docs run nothing;
+# - a newer push to the same pull request cancels the older run.
 on:
   push:
+    branches: [main]
+    paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON((github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')) && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +55,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y libmpv-dev libgtk-3-dev ninja-build clang cmake pkg-config xvfb
-      - run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+      # Building the codegen takes minutes; keep the binary between runs.
+      - id: frb-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/flutter_rust_bridge_codegen
+          key: frb-codegen-2.13.0-${{ runner.os }}
+      - if: steps.frb-cache.outputs.cache-hit != 'true'
+        run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
       - run: flutter pub get
       # Generated bindings must match the Rust API; fail if regeneration changes anything.
       - run: flutter_rust_bridge_codegen generate && git diff --exit-code -- lib/src/rust rust/src/frb_generated.rs
@@ -47,33 +70,90 @@ jobs:
       - run: flutter test
       - run: xvfb-run -a flutter test integration_test -d linux
 
+  # The swappable UI packages (packages/app_api, packages/ui): analysis, unit and golden tests.
+  # Goldens run on macOS, where they are recorded, because font rendering differs per OS.
+  # Cheap Linux check: did this change touch the UI packages? (Always yes on main.)
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      ui: ${{ steps.diff.outputs.ui }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "ui=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -q '^packages/'; then
+            echo "ui=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ui=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  ui-packages:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: present
+        run: |
+          if [ -f packages/app_api/pubspec.yaml ] && [ -f packages/ui/pubspec.yaml ]; then
+            echo "yes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "UI packages not on this branch yet; skipping."
+          fi
+      - if: steps.present.outputs.yes == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: app_api (pure Dart)
+        if: steps.present.outputs.yes == 'true'
+        working-directory: packages/app_api
+        run: |
+          dart pub get
+          dart analyze --fatal-infos
+          dart test
+      - name: ui
+        if: steps.present.outputs.yes == 'true'
+        working-directory: packages/ui
+        run: |
+          flutter pub get
+          flutter analyze --fatal-infos
+          flutter test
+      - name: Nothing outside app/ imports the ui package
+        if: steps.present.outputs.yes == 'true'
+        run: |
+          if grep -rlE "package:ui/" --include=*.dart . | grep -vE "^\./(app|packages/ui)/"; then
+            echo "Only app/ and packages/ui itself may import package:ui"; exit 1
+          fi
+      - if: failure() && steps.present.outputs.yes == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-failures
+          path: packages/ui/test/failures/
+          if-no-files-found: ignore
+
   # Full app builds on every primary platform, so platform breakage shows up immediately.
   build:
     needs: flutter
+    # App builds (Android APK, macOS, Windows) only on main, on demand or with `full-ci`.
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: android
-            os: ubuntu-latest
-            cmd: flutter build apk --debug --target-platform android-arm64
-            out: app/build/app/outputs/flutter-apk/app-debug.apk
-          - name: macos
-            os: macos-latest
-            cmd: flutter build macos --debug && ditto -c -k --keepParent build/macos/Build/Products/Debug/music_app.app build/music_app-macos.zip
-            out: app/build/music_app-macos.zip
-          - name: windows
-            os: windows-latest
-            cmd: flutter build windows --debug
-            out: app/build/windows/x64/runner/Debug/
-    name: build-${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
+        target: [{"name":"android","os":"ubuntu-latest","cmd":"flutter build apk --debug --target-platform android-arm64","out":"app/build/app/outputs/flutter-apk/app-debug.apk"},{"name":"macos","os":"macos-latest","cmd":"flutter build macos --debug && ditto -c -k --keepParent build/macos/Build/Products/Debug/music_app.app build/music_app-macos.zip","out":"app/build/music_app-macos.zip"},{"name":"windows","os":"windows-latest","cmd":"flutter build windows --debug","out":"app/build/windows/x64/runner/Debug/"}]
+    name: build-${{ matrix.target.name }}
+    runs-on: ${{ matrix.target.os }}
     defaults:
       run:
         working-directory: app
     steps:
       - uses: actions/checkout@v4
-      - if: matrix.name == 'android'
+      - if: matrix.target.name == 'android'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -85,16 +165,16 @@ jobs:
           cache: true
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.name == 'android' && 'aarch64-linux-android' || '' }}
+          targets: ${{ matrix.target.name == 'android' && 'aarch64-linux-android' || '' }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.name }}
+          key: ${{ matrix.target.name }}
       - run: flutter pub get
-      - run: ${{ matrix.cmd }}
+      - run: ${{ matrix.target.cmd }}
       # Keep each build downloadable so devices without developer tools can run it.
       - uses: actions/upload-artifact@v4
         with:
-          name: music-app-${{ matrix.name }}-debug
-          path: ${{ matrix.out }}
+          name: music-app-${{ matrix.target.name }}-debug
+          path: ${{ matrix.target.out }}
           if-no-files-found: error
           retention-days: 14
