@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -101,7 +102,7 @@ Future<EngineConfig> engineConfig() async {
       : '${(await getDownloadsDirectory())?.parent.path ?? data.path}/Music/$appName';
   return EngineConfig(
     os: currentOs(),
-    deviceId: 'dev-${Platform.localHostname}', // Phase 2: random id persisted in settings
+    deviceId: installId(data),
     deviceName: Platform.localHostname,
     dataDir: data.path,
     cacheDir: cache.path,
@@ -113,6 +114,26 @@ Future<EngineConfig> engineConfig() async {
       Platform.isAndroid ? musicRoot : Directory(musicRoot).parent.path,
     ],
   );
+}
+
+/// A random ID for this install, made on first start and kept in the app's data
+/// folder. It names this device in history (and later sync) without revealing
+/// anything about the phone or computer.
+String installId(Directory data) {
+  final file = File('${data.path}/install_id');
+  try {
+    final saved = file.readAsStringSync().trim();
+    if (RegExp(r'^[0-9a-f]{32}$').hasMatch(saved)) return saved;
+  } on FileSystemException {
+    // First start.
+  }
+  final rnd = Random.secure();
+  final id = [
+    for (var i = 0; i < 16; i++)
+      rnd.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+  file.writeAsStringSync(id, flush: true);
+  return id;
 }
 
 class MusicApp extends StatelessWidget {
