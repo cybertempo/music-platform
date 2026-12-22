@@ -1,6 +1,12 @@
 part of '../ui.dart';
 
 Widget _playButton(BuildContext c, Luma l, Playback p) {
+  if (p.status == Status.error && p.track != null)
+    return FilledButton.icon(
+      label: const Text('Retry'),
+      onPressed: () => _retry(c, l, p),
+      icon: const Icon(Icons.refresh),
+    );
   final busy = p.status == Status.loading || p.status == Status.buffering;
   final playing = p.status == Status.playing;
   return IconButton.filled(

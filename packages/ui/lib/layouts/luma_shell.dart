@@ -8,6 +8,7 @@ class LumaShell extends StatefulWidget {
 }
 
 const destinations = [
+  (Slot.home, 'Home', Icons.home_outlined),
   (Slot.search, 'Search', Icons.search),
   (Slot.player, 'Now playing', Icons.graphic_eq),
   (Slot.queue, 'Queue', Icons.queue_music),
@@ -18,7 +19,8 @@ const destinations = [
 ];
 
 class _ShellState extends State<LumaShell> {
-  Slot page = Slot.search;
+  Slot page = Slot.home;
+  AppApi? homeLoadedFor;
   void open(Slot s) => setState(() => page = s);
   @override
   Widget build(BuildContext context) {

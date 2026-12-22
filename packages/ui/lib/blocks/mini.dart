@@ -9,6 +9,20 @@ Widget mini(BuildContext c, Luma l) => watch(
       padding: EdgeInsets.symmetric(horizontal: c.tokens.spaceM),
       child: p.track == null
           ? const Text('Nothing playing')
+          : p.status == Status.error
+          ? ListTile(
+              onTap: () => _open(c, Slot.player),
+              contentPadding: EdgeInsets.zero,
+              title: Semantics(
+                liveRegion: true,
+                child: Text(
+                  _failure(p),
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              trailing: action('Retry', Icons.refresh, () => _retry(c, l, p)),
+            )
           : songRow(
               c,
               l,

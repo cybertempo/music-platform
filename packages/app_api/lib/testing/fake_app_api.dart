@@ -120,27 +120,62 @@ class FakeAppApi implements AppApi {
   late final _notices = _value<List<Notice>>(<Notice>[]);
   @override
   Read<List<Notice>> get notices => _notices;
-  late final _home = _value<List<Shelf>>(<Shelf>[
-    (
-      shelfId: 'mix',
-      kind: 'mixes',
-      title: 'Made for you',
-      items: [
-        for (final t in samples)
-          (
-            kind: MediaKind.track,
-            id: t.trackId,
-            title: t.title,
-            romanizedTitle: t.romanizedTitle,
-            subtitle: t.album.title,
-            artwork: t.artwork,
-            track: t,
-          ),
-      ],
-      loading: false,
-      error: null,
-    ),
-  ]);
+  late final _home = _value<List<Shelf>>(_homeRows());
+  List<Shelf> _homeRows() {
+    final tracks = <MediaItem>[
+      for (final t in samples.take(6))
+        (
+          kind: MediaKind.track,
+          id: t.trackId,
+          title: t.title,
+          romanizedTitle: t.romanizedTitle,
+          subtitle: t.artists.first.name,
+          artwork: t.artwork,
+          track: t,
+        ),
+    ];
+    Shelf row(String id, String title, List<MediaItem> items) {
+      final personal = id.startsWith('me:');
+      final error = personal || sources.current.first.browsingUp
+          ? null
+          : _outage.reason;
+      return (
+        shelfId: id,
+        kind: personal ? 'personal' : 'source',
+        title: title,
+        items: error == null ? items : <MediaItem>[],
+        loading: false,
+        error: error,
+      );
+    }
+
+    return [
+      row('me:recent', 'Recently played', tracks),
+      row(
+        'me:liked',
+        'Liked songs',
+        tracks.where((m) => m.track!.liked).toList(),
+      ),
+      row('ytmusic:top-songs', 'Top songs', tracks.reversed.toList()),
+      row('ytmusic:trending', 'Trending', tracks.skip(2).toList()),
+      row(
+        'ytmusic:top-artists',
+        'Top artists',
+        samples.take(6).map(_artistItem).toList(),
+      ),
+      row(
+        'ytmusic:chart-playlists',
+        'Chart playlists',
+        _other('', SearchKind.playlists),
+      ),
+      row(
+        'ytmusic:new-releases',
+        'New releases',
+        samples.take(6).map(_albumItem).toList(),
+      ),
+    ];
+  }
+
   @override
   Read<List<Shelf>> get home => _home;
   late final _explore = _value<List<Shelf>>(home.current);
@@ -1466,12 +1501,13 @@ class FakeAppApi implements AppApi {
           SourceDownReason.offline => 'Offline',
           SourceDownReason.rate_limited => 'Too many requests',
           SourceDownReason.blocked_by_provider =>
-            'Provider requires verification',
+            'YouTube is blocking this network for now.',
           SourceDownReason.extractor_outdated => 'Update required',
           SourceDownReason.server_unreachable => 'Server unreachable',
         },
       ),
     ]);
+    _home.emit(_homeRows());
     _find(search.current.query, search.current.kind);
   }
 
@@ -1594,10 +1630,13 @@ class FakeAppApi implements AppApi {
     _lookup?.cancel();
     _pages = 1;
     _search.emit(_page(q, kind, loading: true));
-    _lookup = Timer(
-      const Duration(milliseconds: 240),
-      () => _search.emit(_page(q, kind)),
-    );
+    _lookup = Timer(const Duration(milliseconds: 240), () {
+      _search.emit(_page(q, kind));
+      if (q.trim().isNotEmpty)
+        _recentSearches.emit(
+          {q.trim(), ..._recentSearches.current}.take(10).toList(),
+        );
+    });
   }
 
   void _edit(
@@ -1643,8 +1682,11 @@ class FakeAppApi implements AppApi {
         .clamp(0, p.durationMs);
   }
 
+  void failPlayback(ErrorCode code) => _state(Status.error, errorCode: code);
+
   void _state(
     Status status, {
+    ErrorCode? errorCode,
     Entry? entry,
     int? ms,
     int? volume,
@@ -1662,7 +1704,7 @@ class FakeAppApi implements AppApi {
       durationMs: t?.durationMs ?? 0,
       volume: volume ?? p.volume,
       outputRouteName: route ?? p.outputRouteName,
-      errorCode: null,
+      errorCode: errorCode,
     ));
     if (status == Status.playing)
       _finish = Timer(
@@ -2138,12 +2180,14 @@ class _Commands implements Commands {
 
   @override
   Future<Reply> loadHome({required String commandId}) async {
-    return unsupported;
+    f._home.emit(f._homeRows());
+    return ack;
   }
 
   @override
   Future<Reply> refreshHome({required String commandId}) async {
-    return unsupported;
+    f._home.emit(f._homeRows());
+    return ack;
   }
 
   @override

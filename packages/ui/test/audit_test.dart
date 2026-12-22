@@ -64,7 +64,7 @@ void main() {
     SearchKind.playlists,
   ]) {
     testWidgets('opens the selected ${kind.name} result', (t) async {
-      await f.commands.search(commandId: 'q', query: '', kind: kind);
+      await f.commands.search(commandId: 'q', query: 'i', kind: kind);
       await t.pump(const Duration(milliseconds: 300));
       await show(t, l.block(Slot.search));
       final item = f.search.current.items.last;
@@ -83,7 +83,7 @@ void main() {
     (t) async {
       await f.commands.search(
         commandId: 'p',
-        query: '',
+        query: 'i',
         kind: SearchKind.playlists,
       );
       await t.pump(const Duration(milliseconds: 300));
