@@ -62,6 +62,25 @@ class EngineCommands extends UnsupportedCommands {
 
   // ---- local folders -------------------------------------------------------------
 
+  /// The phone's own settings page for the app, e.g. to allow music access
+  /// after the listener said "Don't allow".
+  @override
+  Future<Reply> openSystemSetting({
+    required String commandId,
+    required String setting,
+  }) async {
+    final open = api.openSetting;
+    if (open == null) return unsupported;
+    if (!const {
+      'localFiles',
+      'notifications',
+      'batteryOptimisation',
+    }.contains(setting)) {
+      return const Rejected(ErrorCode.invalid);
+    }
+    return await open(setting) ? const Ack() : unsupported;
+  }
+
   /// The shell opens the picker; the chosen path goes straight to the engine.
   @override
   Future<Reply> addLocalFolder({required String commandId}) async {
@@ -70,6 +89,8 @@ class EngineCommands extends UnsupportedCommands {
     final String? path;
     try {
       path = await pick();
+    } on MusicAccessDenied catch (e) {
+      return Rejected(ErrorCode.permission_needed, '$e');
     } on Object catch (e) {
       return Rejected(ErrorCode.internal, '$e');
     }

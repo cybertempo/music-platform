@@ -817,6 +817,49 @@ void main() {
     },
   );
 
+  test('a refused music permission asks for it; settings can open', () async {
+    final denied = EngineAppApi(
+      port,
+      player: backend,
+      pickFolder: () async => throw const MusicAccessDenied(),
+    )..start();
+    final r = await denied.commands.addLocalFolder(commandId: '1');
+    expect((r as Rejected).reason, ErrorCode.permission_needed);
+    expect(port.addedPaths, isEmpty);
+    expect(
+      (await denied.commands.openSystemSetting(
+        commandId: '2',
+        setting: 'localFiles',
+      ) as Rejected).reason,
+      ErrorCode.unsupported,
+    );
+
+    final opened = <String>[];
+    final withSettings = EngineAppApi(
+      port,
+      player: backend,
+      openSetting: (s) async {
+        opened.add(s);
+        return true;
+      },
+    )..start();
+    expect(
+      await withSettings.commands.openSystemSetting(
+        commandId: '3',
+        setting: 'localFiles',
+      ),
+      isA<Ack>(),
+    );
+    expect(opened, ['localFiles']);
+    expect(
+      (await withSettings.commands.openSystemSetting(
+        commandId: '4',
+        setting: 'wifi',
+      ) as Rejected).reason,
+      ErrorCode.invalid,
+    );
+  });
+
   test('features not built yet say so', () async {
     final r = await api.commands.setEq(commandId: '1', enabled: true);
     expect((r as Rejected).reason, ErrorCode.unsupported);
