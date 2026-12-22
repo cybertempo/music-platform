@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:app_api/app_api.dart';
 
+import '../platform/crash_log.dart';
 import '../player/player_backend.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
@@ -21,6 +22,10 @@ class EngineAppApi implements AppApi {
     int Function()? now,
     this.pickFolder,
     this.searchPause = const Duration(milliseconds: 400),
+    this.crashEntries,
+    this.exportText,
+    this.appVersion = '',
+    this.osLabel = '',
   }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
     commands = EngineCommands(this);
   }
@@ -39,6 +44,16 @@ class EngineAppApi implements AppApi {
   /// times, flash results for half-typed words, fill recent searches with them
   /// and make the provider's bot check likelier.
   final Duration searchPause;
+
+  /// What the crash recorder kept (see CrashLog). Null: diagnostics unsupported.
+  final Future<List<CrashEntry>> Function()? crashEntries;
+
+  /// Hands the crash report to the listener: copy on the phone, a save dialog on
+  /// desktop. Returns false if they cancel. The report never leaves the device
+  /// by itself.
+  final Future<bool> Function(String text)? exportText;
+  final String appVersion;
+  final String osLabel;
   @override
   late final Commands commands;
 
@@ -68,6 +83,7 @@ class EngineAppApi implements AppApi {
   void start() {
     _subs.add(port.events().listen(onEngineEvent));
     _subs.add(player.events.listen(onPlayerEvent));
+    unawaited(refreshDiagnostics());
     _subs.add(
       port.localFolderEvents().listen(
         (list) => localFoldersValue.set([for (final f in list) folderView(f)]),
@@ -1098,9 +1114,38 @@ class EngineAppApi implements AppApi {
     >
   >
   backups = later();
+  late final diagnosticsValue =
+      Value<AvailabilityResult<List<({bool pass, String detail})>>>(
+        const Unsupported(),
+      );
   @override
-  late final Read<AvailabilityResult<List<({bool pass, String detail})>>>
-  diagnostics = later();
+  Read<AvailabilityResult<List<({bool pass, String detail})>>>
+  get diagnostics => diagnosticsValue;
+
+  /// One line per recorded crash, newest first; one passing line when none.
+  Future<List<CrashEntry>> refreshDiagnostics() async {
+    final read = crashEntries;
+    if (read == null) return const [];
+    final entries = await read();
+    diagnosticsValue.set(
+      Supported(
+        List.unmodifiable(
+          entries.isEmpty
+              ? [(pass: true, detail: 'No crashes recorded')]
+              : [
+                  for (final e in entries)
+                    (
+                      pass: false,
+                      detail:
+                          '${e.kind} · ${DateTime.fromMillisecondsSinceEpoch(e.timeMs).toLocal().toString().substring(0, 16)}',
+                    ),
+                ],
+        ),
+      ),
+    );
+    return entries;
+  }
+
   @override
   Read<List<Extra>> offlineExtras(String trackId) => fixed(const []);
   @override
