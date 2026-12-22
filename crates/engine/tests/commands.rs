@@ -82,6 +82,20 @@ impl MusicSource for Source {
             }),
         ]))
     }
+    /// `good` has one shelf, `down` is rate limited, `nosearch` has none.
+    async fn home(&self) -> Result<Vec<Shelf>> {
+        match self.id.as_str() {
+            "good" => Ok(vec![Shelf {
+                id: "good:top".into(),
+                title: "Top songs".into(),
+                items: vec![SearchItem::Track(track("good", "hit"))],
+            }]),
+            "down" => Err(Error::RateLimited {
+                retry_after_ms: None,
+            }),
+            _ => Err(Error::unsupported("home")),
+        }
+    }
     /// Album "al" has 3 tracks over two pages.
     async fn album(&self, id: &AlbumId) -> Result<AlbumDetails> {
         Ok(AlbumDetails {
@@ -392,4 +406,47 @@ async fn a_source_that_never_answers_times_out() {
         .await
         .unwrap_err();
     assert!(matches!(err, Error::Network { .. }));
+}
+
+#[tokio::test]
+async fn home_puts_personal_shelves_first_and_isolates_failures() {
+    let (e, _c) = engine();
+    e.library().like(&track("good", "fav")).unwrap();
+    let h = e.home().await;
+    let ids: Vec<_> = h.shelves.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["me:liked", "good:top"],
+        "no history yet, so no recent shelf"
+    );
+    assert_eq!(h.failures.len(), 1);
+    assert_eq!(h.failures[0].0.as_str(), "down");
+    assert!(
+        e.library().track(&id("good:hit")).unwrap().is_some(),
+        "shelf songs can be played by ID"
+    );
+}
+
+#[tokio::test]
+async fn thirty_seconds_of_play_counts_as_a_listen_once() {
+    let (e, mut c) = engine();
+    e.play_tracks(&[id("good:a")], 0).await.unwrap();
+    let PlayerCommand::Load { entry, .. } = next_load(&mut c).await else {
+        panic!()
+    };
+    for ms in [10_000, 31_000, 45_000] {
+        e.on_player_event(PlayerEvent::Position {
+            entry,
+            position_ms: ms,
+            sampled_at_unix_ms: 0,
+        })
+        .await
+        .unwrap();
+    }
+    let h = e.library().history(None, 10).unwrap();
+    assert_eq!(h.len(), 1, "recorded once, at the threshold");
+    assert_eq!(h[0].event.track, id("good:a"));
+    assert!(h[0].event.manual);
+    let home = e.home().await;
+    assert_eq!(home.shelves[0].id, "me:recent");
 }
