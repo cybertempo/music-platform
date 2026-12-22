@@ -12,7 +12,7 @@ static ENGINE: OnceLock<Engine> = OnceLock::new();
 /// hot-restarted isolate simply takes over.
 static PLAYER_SINK: Mutex<Option<StreamSink<PlayerCommandDto>>> = Mutex::new(None);
 
-fn engine() -> Result<&'static Engine, BridgeError> {
+pub(crate) fn engine() -> Result<&'static Engine, BridgeError> {
     ENGINE.get().ok_or_else(|| BridgeError {
         kind: "not_started".into(),
         message: "call startEngine first".into(),

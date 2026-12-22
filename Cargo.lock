@@ -1427,6 +1427,7 @@ dependencies = [
  "flutter_rust_bridge",
  "music-core",
  "music-engine",
+ "music-library",
  "resolver-host",
  "tracing",
 ]

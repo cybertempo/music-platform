@@ -1,0 +1,369 @@
+//! Commands from the UI: search, play, transport, queue edits, likes and blocks.
+//!
+//! Queue edits take the queue revision the UI last saw. If the queue changed since,
+//! the edit is refused with `stale_revision` and the UI refreshes and retries, as
+//! the UI contract describes.
+
+use music_core::{
+    Continuation, QueueEntryId, SearchItem, SearchKind, SearchQuery, SourceId, TrackId,
+};
+use music_engine::{EndBehaviour, Engine, RepeatMode, ShuffleMode, runtime};
+use music_library::{BlockId, BlockTarget};
+
+use super::dto::{BridgeError, TrackDto};
+use super::engine::engine;
+
+fn invalid(message: impl Into<String>) -> BridgeError {
+    BridgeError {
+        kind: "invalid".into(),
+        message: message.into(),
+        retryable: false,
+    }
+}
+
+fn track_id(id: &str) -> Result<TrackId, BridgeError> {
+    id.parse()
+        .map_err(|_| invalid(format!("not a track id: {id}")))
+}
+
+fn track_ids(ids: &[String]) -> Result<Vec<TrackId>, BridgeError> {
+    ids.iter().map(|i| track_id(i)).collect()
+}
+
+/// Runs `f` on the engine's runtime (FRB's async executor is not tokio).
+async fn on_engine<T, F, Fut>(f: F) -> Result<T, BridgeError>
+where
+    T: Send + 'static,
+    F: FnOnce(Engine) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = music_core::Result<T>> + Send + 'static,
+{
+    let e = engine()?.clone();
+    runtime::spawn(async move { f(e).await })
+        .await
+        .map_err(|e| BridgeError {
+            kind: "internal".into(),
+            message: e.to_string(),
+            retryable: false,
+        })?
+        .map_err(Into::into)
+}
+
+// ---- search -------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+pub enum SearchKindDto {
+    Tracks,
+    Albums,
+    Artists,
+    Playlists,
+}
+
+#[derive(Debug, Clone)]
+pub enum SearchItemDto {
+    Track(TrackDto),
+    Album {
+        id: String,
+        title: String,
+        artist: String,
+        year: Option<u16>,
+        artwork_url: Option<String>,
+    },
+    Artist {
+        id: String,
+        name: String,
+        artwork_url: Option<String>,
+    },
+    Playlist {
+        id: String,
+        title: String,
+        owner: Option<String>,
+        artwork_url: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct SourceResultsDto {
+    pub source: String,
+    pub items: Vec<SearchItemDto>,
+    /// Pass back with the same query and source for the next page.
+    pub continuation: Option<String>,
+    /// Set when this source failed; the others' results are still good.
+    pub error: Option<BridgeError>,
+}
+
+/// Searches every source that can. `source` + `continuation` fetch the next page
+/// from one source.
+pub async fn search(
+    text: String,
+    kind: SearchKindDto,
+    source: Option<String>,
+    continuation: Option<String>,
+) -> Result<Vec<SourceResultsDto>, BridgeError> {
+    let text = text.trim().to_owned();
+    if text.is_empty() {
+        return Ok(vec![]);
+    }
+    let only = source
+        .map(|s| SourceId::new(s).map_err(|e| invalid(e.to_string())))
+        .transpose()?;
+    let query = SearchQuery {
+        text,
+        kind: match kind {
+            SearchKindDto::Tracks => SearchKind::Tracks,
+            SearchKindDto::Albums => SearchKind::Albums,
+            SearchKindDto::Artists => SearchKind::Artists,
+            SearchKindDto::Playlists => SearchKind::Playlists,
+        },
+        continuation: continuation.map(Continuation),
+    };
+    let results =
+        on_engine(move |e| async move { Ok(e.search(&query, only.as_ref()).await) }).await?;
+    Ok(results
+        .into_iter()
+        .map(|r| match r.result {
+            Ok(page) => SourceResultsDto {
+                source: r.source.to_string(),
+                items: page.items.iter().map(item_dto).collect(),
+                continuation: page.next.map(|c| c.0),
+                error: None,
+            },
+            Err(e) => SourceResultsDto {
+                source: r.source.to_string(),
+                items: vec![],
+                continuation: None,
+                error: Some(e.into()),
+            },
+        })
+        .collect())
+}
+
+fn item_dto(i: &SearchItem) -> SearchItemDto {
+    let art = |a: &[music_core::Artwork]| {
+        a.iter()
+            .min_by_key(|x| x.width.unwrap_or(0).abs_diff(544))
+            .map(|x| x.url.clone())
+    };
+    match i {
+        SearchItem::Track(t) => SearchItemDto::Track(t.into()),
+        SearchItem::Album(a) => SearchItemDto::Album {
+            id: a.id.to_string(),
+            title: a.title.clone(),
+            artist: a
+                .artists
+                .iter()
+                .map(|x| x.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            year: a.year,
+            artwork_url: art(&a.artwork),
+        },
+        SearchItem::Artist(a) => SearchItemDto::Artist {
+            id: a.id.to_string(),
+            name: a.name.clone(),
+            artwork_url: art(&a.artwork),
+        },
+        SearchItem::Playlist(p) => SearchItemDto::Playlist {
+            id: p.id.to_string(),
+            title: p.title.clone(),
+            owner: p.owner.clone(),
+            artwork_url: art(&p.artwork),
+        },
+    }
+}
+
+/// A track's details, from the library or its source.
+pub async fn track(id: String) -> Result<TrackDto, BridgeError> {
+    let id = track_id(&id)?;
+    on_engine(move |e| async move { e.track(&id).await.map(|t| (&t).into()) }).await
+}
+
+// ---- playback -----------------------------------------------------------------
+
+/// Replaces the queue with `track_ids` and plays the one at `start`.
+pub async fn play_tracks(track_ids: Vec<String>, start: u32) -> Result<(), BridgeError> {
+    let ids = self::track_ids(&track_ids)?;
+    on_engine(move |e| async move { e.play_tracks(&ids, start as usize).await }).await
+}
+
+/// Plays an entry already in the queue.
+pub async fn play_entry(entry_id: u64) -> Result<(), BridgeError> {
+    on_engine(move |e| async move { e.play_entry(QueueEntryId(entry_id), 0).await }).await
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn pause() -> Result<(), BridgeError> {
+    engine()?.pause();
+    Ok(())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn resume() -> Result<(), BridgeError> {
+    engine()?.resume();
+    Ok(())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn seek(position_ms: u64) -> Result<(), BridgeError> {
+    engine()?.seek(position_ms);
+    Ok(())
+}
+
+pub async fn next() -> Result<(), BridgeError> {
+    on_engine(|e| async move { e.next().await }).await
+}
+
+pub async fn previous() -> Result<(), BridgeError> {
+    on_engine(|e| async move { e.previous().await }).await
+}
+
+/// Saves a track for offline play (audio only; extras come with the downloads work).
+pub async fn save_track(id: String) -> Result<(), BridgeError> {
+    let id = track_id(&id)?;
+    on_engine(move |e| async move { e.save(&id).await.map(|_| ()) }).await
+}
+
+// ---- queue --------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy)]
+pub enum RepeatDto {
+    Off,
+    One,
+    All,
+    Count(u32),
+}
+
+#[derive(Debug, Clone)]
+pub enum EndBehaviourDto {
+    Stop,
+    Radio,
+    Fallback(String),
+}
+
+/// "Play next": after the current entry. Returns the new entry's ID.
+pub async fn queue_play_next(track_id: String, expected_revision: u64) -> Result<u64, BridgeError> {
+    let id = self::track_id(&track_id)?;
+    on_engine(move |e| async move {
+        let t = e.track(&id).await?;
+        e.edit_queue(|q| q.play_next(Some(expected_revision), t))
+            .map(|x| x.0)
+    })
+    .await
+}
+
+/// "Add to queue": after other manual entries, ahead of radio. Returns new entry IDs.
+pub async fn queue_add(
+    track_ids: Vec<String>,
+    expected_revision: u64,
+) -> Result<Vec<u64>, BridgeError> {
+    let ids = self::track_ids(&track_ids)?;
+    on_engine(move |e| async move {
+        let mut tracks = Vec::with_capacity(ids.len());
+        for id in &ids {
+            tracks.push(e.track(id).await?);
+        }
+        e.edit_queue(|q| q.add_to_queue(Some(expected_revision), tracks))
+            .map(|v| v.into_iter().map(|x| x.0).collect())
+    })
+    .await
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_remove(entry_id: u64, expected_revision: u64) -> Result<(), BridgeError> {
+    Ok(engine()?.edit_queue(|q| q.remove(Some(expected_revision), QueueEntryId(entry_id)))?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_move(entry_id: u64, to: u32, expected_revision: u64) -> Result<(), BridgeError> {
+    Ok(engine()?.edit_queue(|q| {
+        q.move_entry(Some(expected_revision), QueueEntryId(entry_id), to as usize)
+    })?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_pin(entry_id: u64, pinned: bool, expected_revision: u64) -> Result<(), BridgeError> {
+    Ok(engine()?.edit_queue(|q| q.pin(Some(expected_revision), QueueEntryId(entry_id), pinned))?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_clear(expected_revision: u64) -> Result<(), BridgeError> {
+    Ok(engine()?.edit_queue(|q| q.clear(Some(expected_revision)))?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_set_repeat(mode: RepeatDto, expected_revision: u64) -> Result<(), BridgeError> {
+    let mode = match mode {
+        RepeatDto::Off => RepeatMode::Off,
+        RepeatDto::One => RepeatMode::One,
+        RepeatDto::All => RepeatMode::All,
+        RepeatDto::Count(n) => RepeatMode::Count(n),
+    };
+    Ok(engine()?.edit_queue(|q| q.set_repeat(Some(expected_revision), mode))?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_set_shuffle(on: bool, expected_revision: u64) -> Result<(), BridgeError> {
+    let mode = if on {
+        ShuffleMode::Tracks
+    } else {
+        ShuffleMode::Off
+    };
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    Ok(engine()?.edit_queue(|q| q.set_shuffle(Some(expected_revision), mode, seed))?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_set_end_behaviour(
+    end: EndBehaviourDto,
+    expected_revision: u64,
+) -> Result<(), BridgeError> {
+    let end = match end {
+        EndBehaviourDto::Stop => EndBehaviour::Stop,
+        EndBehaviourDto::Radio => EndBehaviour::Radio,
+        EndBehaviourDto::Fallback(p) => EndBehaviour::Fallback(
+            p.parse()
+                .map_err(|_| invalid(format!("not a playlist id: {p}")))?,
+        ),
+    };
+    Ok(engine()?.edit_queue(|q| q.set_end_behaviour(Some(expected_revision), end))?)
+}
+
+// ---- likes and blocks ---------------------------------------------------------
+
+pub async fn like(track_id: String) -> Result<(), BridgeError> {
+    let id = self::track_id(&track_id)?;
+    on_engine(move |e| async move {
+        let t = e.track(&id).await?;
+        e.library().like(&t)
+    })
+    .await
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn unlike(track_id: String) -> Result<(), BridgeError> {
+    Ok(engine()?.library().unlike(&self::track_id(&track_id)?)?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn liked_track_ids() -> Result<Vec<String>, BridgeError> {
+    Ok(engine()?
+        .library()
+        .liked()?
+        .into_iter()
+        .map(|t| t.to_string())
+        .collect())
+}
+
+/// Stops radio and suggestions from offering this track again. Returns the block ID.
+#[flutter_rust_bridge::frb(sync)]
+pub fn block_track(track_id: String) -> Result<i64, BridgeError> {
+    let id = self::track_id(&track_id)?;
+    Ok(engine()?.library().block(BlockTarget::Track(id))?.0)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn unblock(block_id: i64) -> Result<(), BridgeError> {
+    Ok(engine()?.library().unblock(BlockId(block_id))?)
+}

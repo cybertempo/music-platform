@@ -16,6 +16,7 @@ music-core.workspace = true
 music-engine.workspace = true
 resolver-host.workspace = true
 async-trait.workspace = true
+music-library.workspace = true
 tracing.workspace = true
 
 [lints.rust]
