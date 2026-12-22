@@ -10,20 +10,29 @@ use std::time::Duration;
 use async_trait::async_trait;
 use music_core::*;
 use music_engine::{Engine, PlayerCommands, Registry, RepeatMode};
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
-/// Resolves instantly unless a gate is set for the track; then it waits for it.
-/// Tracks named `bad*` fail with `unavailable`.
+/// Resolves instantly unless a gate is held for the track; then every resolve of it
+/// (playback or a background preload) waits until the gate opens. Tracks named
+/// `bad*` fail with `unavailable`.
 #[derive(Default)]
 struct GatedResolver {
-    gates: Mutex<HashMap<String, Arc<Notify>>>,
+    gates: Mutex<HashMap<String, watch::Receiver<bool>>>,
+}
+
+struct Gate(watch::Sender<bool>);
+
+impl Gate {
+    fn notify_one(&self) {
+        let _ = self.0.send(true);
+    }
 }
 
 impl GatedResolver {
-    fn hold(&self, local: &str) -> Arc<Notify> {
-        let n = Arc::new(Notify::new());
-        self.gates.lock().unwrap().insert(local.into(), n.clone());
-        n
+    fn hold(&self, local: &str) -> Gate {
+        let (tx, rx) = watch::channel(false);
+        self.gates.lock().unwrap().insert(local.into(), rx);
+        Gate(tx)
     }
 }
 
@@ -36,9 +45,9 @@ impl StreamResolver for GatedResolver {
         t.source().as_str() == "fake"
     }
     async fn resolve(&self, t: &TrackId, _: &AudioPreference) -> Result<ResolvedStream> {
-        let gate = self.gates.lock().unwrap().remove(t.local());
-        if let Some(g) = gate {
-            g.notified().await;
+        let gate = self.gates.lock().unwrap().get(t.local()).cloned();
+        if let Some(mut g) = gate {
+            let _ = g.wait_for(|open| *open).await;
         }
         if t.local().starts_with("bad") {
             return Err(Error::Unavailable {
