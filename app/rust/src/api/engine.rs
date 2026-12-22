@@ -22,9 +22,22 @@ fn engine() -> Result<&'static Engine, BridgeError> {
 
 /// Build the plugin registry. Each plugin is one line behind a Cargo feature.
 fn registry() -> Registry {
-    // Phase 2: .with_source(local) .with_resolver(local files) .with_filter(eq) ...
-    // Phase 3: .with_source(ytmusic) .with_resolver(ytdlp | newpipe)
-    Registry::new()
+    // NewPipe runs in the host app (Android). Off Android nothing attaches to it,
+    // so it reports Unsupported and the next resolver is tried.
+    // Next: .with_source(local) .with_resolver(local files) .with_resolver(ytdlp)
+    let base = Registry::new();
+    match base
+        .clone()
+        .with_resolver(std::sync::Arc::new(super::host::newpipe_resolver()))
+    {
+        Ok(r) => r,
+        Err(e) => {
+            // Only a duplicate ID fails, which is a programming error; start
+            // without the plugin rather than not at all.
+            tracing::error!("plugin registration failed: {e}");
+            base
+        }
+    }
 }
 
 #[flutter_rust_bridge::frb(sync)]

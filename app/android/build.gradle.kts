@@ -2,6 +2,16 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // NewPipeExtractor and its nanojson fork are only published on JitPack.
+        // Restrict JitPack to them. Group names are case-sensitive, and the two
+        // use different casing.
+        maven {
+            url = uri("https://jitpack.io")
+            content {
+                includeGroup("com.github.teamnewpipe")
+                includeGroup("com.github.TeamNewPipe")
+            }
+        }
     }
 }
 

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1951664565;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 885707849;
 
 // Section: executor
 
@@ -47,6 +47,37 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__host__clear_host_resolver_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "clear_host_resolver",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::host::clear_host_resolver();
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__engine__engine_events_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -251,6 +282,22 @@ fn wire__crate__api__engine__report_player_event_impl(
         },
     )
 }
+fn wire__crate__api__host__set_host_resolver_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec,_,_>(flutter_rust_bridge::for_generated::TaskInfo{ debug_name: "set_host_resolver", port: Some(port_), mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal }, move || {
+            let message = unsafe { flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(ptr_, rust_vec_len_, data_len_) };
+            let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_version = <String>::sse_decode(&mut deserializer);
+let api_callback = decode_DartFn_Inputs_host_resolve_request_dto_Output_host_resolve_reply_dto_AnyhowException(<flutter_rust_bridge::DartOpaque>::sse_decode(&mut deserializer));deserializer.end(); move |context|  {
+                    transform_result_sse::<_, ()>((move ||  {
+                         let output_ok = Ok::<_, ()>({ crate::api::host::set_host_resolver(api_version, api_callback); })?;   std::result::Result::Ok(output_ok)
+                    })())
+                } })
+}
 fn wire__crate__api__engine__start_engine_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -282,6 +329,48 @@ fn wire__crate__api__engine__start_engine_impl(
     )
 }
 
+// Section: related_funcs
+
+fn decode_DartFn_Inputs_host_resolve_request_dto_Output_host_resolve_reply_dto_AnyhowException(
+    dart_opaque: flutter_rust_bridge::DartOpaque,
+) -> impl Fn(
+    crate::api::host::HostResolveRequestDto,
+) -> flutter_rust_bridge::DartFnFuture<crate::api::host::HostResolveReplyDto> {
+    use flutter_rust_bridge::IntoDart;
+
+    async fn body(
+        dart_opaque: flutter_rust_bridge::DartOpaque,
+        arg0: crate::api::host::HostResolveRequestDto,
+    ) -> crate::api::host::HostResolveReplyDto {
+        let args = vec![arg0.into_into_dart().into_dart()];
+        let message = FLUTTER_RUST_BRIDGE_HANDLER
+            .dart_fn_invoke(dart_opaque, args)
+            .await;
+
+        let mut deserializer = flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+        let action = deserializer.cursor.read_u8().unwrap();
+        let ans = match action {
+            0 => std::result::Result::Ok(<crate::api::host::HostResolveReplyDto>::sse_decode(
+                &mut deserializer,
+            )),
+            1 => std::result::Result::Err(
+                <flutter_rust_bridge::for_generated::anyhow::Error>::sse_decode(&mut deserializer),
+            ),
+            _ => unreachable!(),
+        };
+        deserializer.end();
+        let ans = ans.expect("Dart throws exception but Rust side assume it is not failable");
+        ans
+    }
+
+    move |arg0: crate::api::host::HostResolveRequestDto| {
+        flutter_rust_bridge::for_generated::convert_into_dart_fn_future(body(
+            dart_opaque.clone(),
+            arg0,
+        ))
+    }
+}
+
 // Section: dart2rust
 
 impl SseDecode for flutter_rust_bridge::for_generated::anyhow::Error {
@@ -289,6 +378,14 @@ impl SseDecode for flutter_rust_bridge::for_generated::anyhow::Error {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut inner = <String>::sse_decode(deserializer);
         return flutter_rust_bridge::for_generated::anyhow::anyhow!("{}", inner);
+    }
+}
+
+impl SseDecode for flutter_rust_bridge::DartOpaque {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <usize>::sse_decode(deserializer);
+        return unsafe { flutter_rust_bridge::for_generated::sse_decode_dart_opaque(inner) };
     }
 }
 
@@ -422,10 +519,139 @@ impl SseDecode for f32 {
     }
 }
 
+impl SseDecode for crate::api::host::HostCodecDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::host::HostCodecDto::Opus,
+            1 => crate::api::host::HostCodecDto::Aac,
+            2 => crate::api::host::HostCodecDto::Mp3,
+            3 => crate::api::host::HostCodecDto::Flac,
+            4 => crate::api::host::HostCodecDto::Vorbis,
+            5 => crate::api::host::HostCodecDto::Other,
+            _ => unreachable!("Invalid variant for HostCodecDto: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::host::HostContainerDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::host::HostContainerDto::Webm,
+            1 => crate::api::host::HostContainerDto::M4a,
+            2 => crate::api::host::HostContainerDto::Ogg,
+            3 => crate::api::host::HostContainerDto::Mp3,
+            4 => crate::api::host::HostContainerDto::Other,
+            _ => unreachable!("Invalid variant for HostContainerDto: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::host::HostFailureDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::host::HostFailureDto::Network,
+            1 => crate::api::host::HostFailureDto::Offline,
+            2 => crate::api::host::HostFailureDto::RateLimited,
+            3 => crate::api::host::HostFailureDto::BlockedByProvider,
+            4 => crate::api::host::HostFailureDto::NotFound,
+            5 => crate::api::host::HostFailureDto::AgeRestricted,
+            6 => crate::api::host::HostFailureDto::RegionBlocked,
+            7 => crate::api::host::HostFailureDto::PrivateOrRemoved,
+            8 => crate::api::host::HostFailureDto::PremiumOnly,
+            9 => crate::api::host::HostFailureDto::ExtractorOutdated,
+            10 => crate::api::host::HostFailureDto::NoAudio,
+            11 => crate::api::host::HostFailureDto::Other,
+            _ => unreachable!("Invalid variant for HostFailureDto: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::host::HostResolveReplyDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_field0 = <crate::api::host::HostStreamDto>::sse_decode(deserializer);
+                return crate::api::host::HostResolveReplyDto::Ok(var_field0);
+            }
+            1 => {
+                let mut var_failure = <crate::api::host::HostFailureDto>::sse_decode(deserializer);
+                let mut var_message = <String>::sse_decode(deserializer);
+                let mut var_retryAfterMs = <Option<u64>>::sse_decode(deserializer);
+                return crate::api::host::HostResolveReplyDto::Failed {
+                    failure: var_failure,
+                    message: var_message,
+                    retry_after_ms: var_retryAfterMs,
+                };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseDecode for crate::api::host::HostResolveRequestDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_source = <String>::sse_decode(deserializer);
+        let mut var_localId = <String>::sse_decode(deserializer);
+        let mut var_preferredCodecs =
+            <Vec<crate::api::host::HostCodecDto>>::sse_decode(deserializer);
+        let mut var_maxBitrateKbps = <Option<u32>>::sse_decode(deserializer);
+        return crate::api::host::HostResolveRequestDto {
+            source: var_source,
+            local_id: var_localId,
+            preferred_codecs: var_preferredCodecs,
+            max_bitrate_kbps: var_maxBitrateKbps,
+        };
+    }
+}
+
+impl SseDecode for crate::api::host::HostStreamDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_url = <String>::sse_decode(deserializer);
+        let mut var_headers = <Vec<(String, String)>>::sse_decode(deserializer);
+        let mut var_codec = <crate::api::host::HostCodecDto>::sse_decode(deserializer);
+        let mut var_container = <crate::api::host::HostContainerDto>::sse_decode(deserializer);
+        let mut var_bitrateKbps = <Option<u32>>::sse_decode(deserializer);
+        let mut var_contentLength = <Option<u64>>::sse_decode(deserializer);
+        let mut var_expiresAtUnixMs = <Option<u64>>::sse_decode(deserializer);
+        let mut var_chunkBytes = <Option<u64>>::sse_decode(deserializer);
+        let mut var_resolvedBy = <String>::sse_decode(deserializer);
+        return crate::api::host::HostStreamDto {
+            url: var_url,
+            headers: var_headers,
+            codec: var_codec,
+            container: var_container,
+            bitrate_kbps: var_bitrateKbps,
+            content_length: var_contentLength,
+            expires_at_unix_ms: var_expiresAtUnixMs,
+            chunk_bytes: var_chunkBytes,
+            resolved_by: var_resolvedBy,
+        };
+    }
+}
+
 impl SseDecode for i32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         deserializer.cursor.read_i32::<NativeEndian>().unwrap()
+    }
+}
+
+impl SseDecode for isize {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_i64::<NativeEndian>().unwrap() as _
     }
 }
 
@@ -436,6 +662,18 @@ impl SseDecode for Vec<String> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<String>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::host::HostCodecDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::host::HostCodecDto>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -494,6 +732,17 @@ impl SseDecode for Option<String> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<String>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<u32>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -741,6 +990,13 @@ impl SseDecode for crate::api::dto::TrackDto {
     }
 }
 
+impl SseDecode for u32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_u32::<NativeEndian>().unwrap()
+    }
+}
+
 impl SseDecode for u64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -760,6 +1016,13 @@ impl SseDecode for () {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {}
 }
 
+impl SseDecode for usize {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_u64::<NativeEndian>().unwrap() as _
+    }
+}
+
 fn pde_ffi_dispatcher_primary_impl(
     func_id: i32,
     port: flutter_rust_bridge::for_generated::MessagePort,
@@ -769,10 +1032,11 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => wire__crate__api__engine__engine_events_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__engine__init_app_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__engine__player_commands_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__engine__report_player_event_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__engine__engine_events_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__engine__init_app_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__engine__player_commands_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__engine__report_player_event_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__host__set_host_resolver_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -785,9 +1049,10 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        2 => wire__crate__api__engine__engine_version_impl(ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__engine__queue_snapshot_impl(ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__engine__start_engine_impl(ptr, rust_vec_len, data_len),
+        1 => wire__crate__api__host__clear_host_resolver_impl(ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__engine__engine_version_impl(ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__engine__queue_snapshot_impl(ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__engine__start_engine_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -884,6 +1149,172 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::dto::EngineEventDto>
     for crate::api::dto::EngineEventDto
 {
     fn into_into_dart(self) -> crate::api::dto::EngineEventDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::host::HostCodecDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Opus => 0.into_dart(),
+            Self::Aac => 1.into_dart(),
+            Self::Mp3 => 2.into_dart(),
+            Self::Flac => 3.into_dart(),
+            Self::Vorbis => 4.into_dart(),
+            Self::Other => 5.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::host::HostCodecDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::host::HostCodecDto>
+    for crate::api::host::HostCodecDto
+{
+    fn into_into_dart(self) -> crate::api::host::HostCodecDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::host::HostContainerDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Webm => 0.into_dart(),
+            Self::M4a => 1.into_dart(),
+            Self::Ogg => 2.into_dart(),
+            Self::Mp3 => 3.into_dart(),
+            Self::Other => 4.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::host::HostContainerDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::host::HostContainerDto>
+    for crate::api::host::HostContainerDto
+{
+    fn into_into_dart(self) -> crate::api::host::HostContainerDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::host::HostFailureDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Network => 0.into_dart(),
+            Self::Offline => 1.into_dart(),
+            Self::RateLimited => 2.into_dart(),
+            Self::BlockedByProvider => 3.into_dart(),
+            Self::NotFound => 4.into_dart(),
+            Self::AgeRestricted => 5.into_dart(),
+            Self::RegionBlocked => 6.into_dart(),
+            Self::PrivateOrRemoved => 7.into_dart(),
+            Self::PremiumOnly => 8.into_dart(),
+            Self::ExtractorOutdated => 9.into_dart(),
+            Self::NoAudio => 10.into_dart(),
+            Self::Other => 11.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::host::HostFailureDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::host::HostFailureDto>
+    for crate::api::host::HostFailureDto
+{
+    fn into_into_dart(self) -> crate::api::host::HostFailureDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::host::HostResolveReplyDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::host::HostResolveReplyDto::Ok(field0) => {
+                [0.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::host::HostResolveReplyDto::Failed {
+                failure,
+                message,
+                retry_after_ms,
+            } => [
+                1.into_dart(),
+                failure.into_into_dart().into_dart(),
+                message.into_into_dart().into_dart(),
+                retry_after_ms.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::host::HostResolveReplyDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::host::HostResolveReplyDto>
+    for crate::api::host::HostResolveReplyDto
+{
+    fn into_into_dart(self) -> crate::api::host::HostResolveReplyDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::host::HostResolveRequestDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.source.into_into_dart().into_dart(),
+            self.local_id.into_into_dart().into_dart(),
+            self.preferred_codecs.into_into_dart().into_dart(),
+            self.max_bitrate_kbps.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::host::HostResolveRequestDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::host::HostResolveRequestDto>
+    for crate::api::host::HostResolveRequestDto
+{
+    fn into_into_dart(self) -> crate::api::host::HostResolveRequestDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::host::HostStreamDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.url.into_into_dart().into_dart(),
+            self.headers.into_into_dart().into_dart(),
+            self.codec.into_into_dart().into_dart(),
+            self.container.into_into_dart().into_dart(),
+            self.bitrate_kbps.into_into_dart().into_dart(),
+            self.content_length.into_into_dart().into_dart(),
+            self.expires_at_unix_ms.into_into_dart().into_dart(),
+            self.chunk_bytes.into_into_dart().into_dart(),
+            self.resolved_by.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::host::HostStreamDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::host::HostStreamDto>
+    for crate::api::host::HostStreamDto
+{
+    fn into_into_dart(self) -> crate::api::host::HostStreamDto {
         self
     }
 }
@@ -1170,6 +1601,13 @@ impl SseEncode for flutter_rust_bridge::for_generated::anyhow::Error {
     }
 }
 
+impl SseEncode for flutter_rust_bridge::DartOpaque {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <usize>::sse_encode(self.encode(), serializer);
+    }
+}
+
 impl SseEncode
     for StreamSink<crate::api::dto::EngineEventDto, flutter_rust_bridge::for_generated::SseCodec>
 {
@@ -1270,10 +1708,135 @@ impl SseEncode for f32 {
     }
 }
 
+impl SseEncode for crate::api::host::HostCodecDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::host::HostCodecDto::Opus => 0,
+                crate::api::host::HostCodecDto::Aac => 1,
+                crate::api::host::HostCodecDto::Mp3 => 2,
+                crate::api::host::HostCodecDto::Flac => 3,
+                crate::api::host::HostCodecDto::Vorbis => 4,
+                crate::api::host::HostCodecDto::Other => 5,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::host::HostContainerDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::host::HostContainerDto::Webm => 0,
+                crate::api::host::HostContainerDto::M4a => 1,
+                crate::api::host::HostContainerDto::Ogg => 2,
+                crate::api::host::HostContainerDto::Mp3 => 3,
+                crate::api::host::HostContainerDto::Other => 4,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::host::HostFailureDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::host::HostFailureDto::Network => 0,
+                crate::api::host::HostFailureDto::Offline => 1,
+                crate::api::host::HostFailureDto::RateLimited => 2,
+                crate::api::host::HostFailureDto::BlockedByProvider => 3,
+                crate::api::host::HostFailureDto::NotFound => 4,
+                crate::api::host::HostFailureDto::AgeRestricted => 5,
+                crate::api::host::HostFailureDto::RegionBlocked => 6,
+                crate::api::host::HostFailureDto::PrivateOrRemoved => 7,
+                crate::api::host::HostFailureDto::PremiumOnly => 8,
+                crate::api::host::HostFailureDto::ExtractorOutdated => 9,
+                crate::api::host::HostFailureDto::NoAudio => 10,
+                crate::api::host::HostFailureDto::Other => 11,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::host::HostResolveReplyDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::host::HostResolveReplyDto::Ok(field0) => {
+                <i32>::sse_encode(0, serializer);
+                <crate::api::host::HostStreamDto>::sse_encode(field0, serializer);
+            }
+            crate::api::host::HostResolveReplyDto::Failed {
+                failure,
+                message,
+                retry_after_ms,
+            } => {
+                <i32>::sse_encode(1, serializer);
+                <crate::api::host::HostFailureDto>::sse_encode(failure, serializer);
+                <String>::sse_encode(message, serializer);
+                <Option<u64>>::sse_encode(retry_after_ms, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseEncode for crate::api::host::HostResolveRequestDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.source, serializer);
+        <String>::sse_encode(self.local_id, serializer);
+        <Vec<crate::api::host::HostCodecDto>>::sse_encode(self.preferred_codecs, serializer);
+        <Option<u32>>::sse_encode(self.max_bitrate_kbps, serializer);
+    }
+}
+
+impl SseEncode for crate::api::host::HostStreamDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.url, serializer);
+        <Vec<(String, String)>>::sse_encode(self.headers, serializer);
+        <crate::api::host::HostCodecDto>::sse_encode(self.codec, serializer);
+        <crate::api::host::HostContainerDto>::sse_encode(self.container, serializer);
+        <Option<u32>>::sse_encode(self.bitrate_kbps, serializer);
+        <Option<u64>>::sse_encode(self.content_length, serializer);
+        <Option<u64>>::sse_encode(self.expires_at_unix_ms, serializer);
+        <Option<u64>>::sse_encode(self.chunk_bytes, serializer);
+        <String>::sse_encode(self.resolved_by, serializer);
+    }
+}
+
 impl SseEncode for i32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_i32::<NativeEndian>(self).unwrap();
+    }
+}
+
+impl SseEncode for isize {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer
+            .cursor
+            .write_i64::<NativeEndian>(self as _)
+            .unwrap();
     }
 }
 
@@ -1283,6 +1846,16 @@ impl SseEncode for Vec<String> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <String>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::host::HostCodecDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::host::HostCodecDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -1331,6 +1904,16 @@ impl SseEncode for Option<String> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <String>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <u32>::sse_encode(value, serializer);
         }
     }
 }
@@ -1554,6 +2137,13 @@ impl SseEncode for crate::api::dto::TrackDto {
     }
 }
 
+impl SseEncode for u32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_u32::<NativeEndian>(self).unwrap();
+    }
+}
+
 impl SseEncode for u64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -1571,6 +2161,16 @@ impl SseEncode for u8 {
 impl SseEncode for () {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {}
+}
+
+impl SseEncode for usize {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer
+            .cursor
+            .write_u64::<NativeEndian>(self as _)
+            .unwrap();
+    }
 }
 
 #[cfg(not(target_family = "wasm"))]

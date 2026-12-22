@@ -8,6 +8,7 @@
 
 import 'api/dto.dart';
 import 'api/engine.dart';
+import 'api/host.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -26,6 +27,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
+  FutureOr<HostResolveReplyDto> Function(HostResolveRequestDto)
+  dco_decode_DartFn_Inputs_host_resolve_request_dto_Output_host_resolve_reply_dto_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
+  Object dco_decode_DartOpaque(dynamic raw);
 
   @protected
   RustStreamSink<EngineEventDto> dco_decode_StreamSink_engine_event_dto_Sse(
@@ -47,10 +57,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EngineConfig dco_decode_box_autoadd_engine_config(dynamic raw);
 
   @protected
+  HostStreamDto dco_decode_box_autoadd_host_stream_dto(dynamic raw);
+
+  @protected
   MediaSourceDto dco_decode_box_autoadd_media_source_dto(dynamic raw);
 
   @protected
   PlayerEventDto dco_decode_box_autoadd_player_event_dto(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
   BigInt dco_decode_box_autoadd_u_64(dynamic raw);
@@ -68,10 +84,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_32(dynamic raw);
 
   @protected
+  HostCodecDto dco_decode_host_codec_dto(dynamic raw);
+
+  @protected
+  HostContainerDto dco_decode_host_container_dto(dynamic raw);
+
+  @protected
+  HostFailureDto dco_decode_host_failure_dto(dynamic raw);
+
+  @protected
+  HostResolveReplyDto dco_decode_host_resolve_reply_dto(dynamic raw);
+
+  @protected
+  HostResolveRequestDto dco_decode_host_resolve_request_dto(dynamic raw);
+
+  @protected
+  HostStreamDto dco_decode_host_stream_dto(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_isize(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<HostCodecDto> dco_decode_list_host_codec_dto(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -87,6 +127,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
@@ -119,6 +162,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TrackDto dco_decode_track_dto(dynamic raw);
 
   @protected
+  int dco_decode_u_32(dynamic raw);
+
+  @protected
   BigInt dco_decode_u_64(dynamic raw);
 
   @protected
@@ -128,7 +174,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  BigInt dco_decode_usize(dynamic raw);
+
+  @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
+  Object sse_decode_DartOpaque(SseDeserializer deserializer);
 
   @protected
   RustStreamSink<EngineEventDto> sse_decode_StreamSink_engine_event_dto_Sse(
@@ -152,6 +204,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  HostStreamDto sse_decode_box_autoadd_host_stream_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MediaSourceDto sse_decode_box_autoadd_media_source_dto(
     SseDeserializer deserializer,
   );
@@ -160,6 +217,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlayerEventDto sse_decode_box_autoadd_player_event_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_box_autoadd_u_64(SseDeserializer deserializer);
@@ -177,10 +237,40 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
+  HostCodecDto sse_decode_host_codec_dto(SseDeserializer deserializer);
+
+  @protected
+  HostContainerDto sse_decode_host_container_dto(SseDeserializer deserializer);
+
+  @protected
+  HostFailureDto sse_decode_host_failure_dto(SseDeserializer deserializer);
+
+  @protected
+  HostResolveReplyDto sse_decode_host_resolve_reply_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  HostResolveRequestDto sse_decode_host_resolve_request_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  HostStreamDto sse_decode_host_stream_dto(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64 sse_decode_isize(SseDeserializer deserializer);
+
+  @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<HostCodecDto> sse_decode_list_host_codec_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -200,6 +290,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
@@ -236,6 +329,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TrackDto sse_decode_track_dto(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_u_32(SseDeserializer deserializer);
+
+  @protected
   BigInt sse_decode_u_64(SseDeserializer deserializer);
 
   @protected
@@ -245,10 +341,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
     SseSerializer serializer,
   );
+
+  @protected
+  void
+  sse_encode_DartFn_Inputs_host_resolve_request_dto_Output_host_resolve_reply_dto_AnyhowException(
+    FutureOr<HostResolveReplyDto> Function(HostResolveRequestDto) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_DartOpaque(Object self, SseSerializer serializer);
 
   @protected
   void sse_encode_StreamSink_engine_event_dto_Sse(
@@ -275,6 +384,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_host_stream_dto(
+    HostStreamDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_media_source_dto(
     MediaSourceDto self,
     SseSerializer serializer,
@@ -285,6 +400,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PlayerEventDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_u_64(BigInt self, SseSerializer serializer);
@@ -305,10 +423,49 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_host_codec_dto(HostCodecDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_host_container_dto(
+    HostContainerDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_host_failure_dto(
+    HostFailureDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_host_resolve_reply_dto(
+    HostResolveReplyDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_host_resolve_request_dto(
+    HostResolveRequestDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_host_stream_dto(HostStreamDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_isize(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_host_codec_dto(
+    List<HostCodecDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -336,6 +493,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
@@ -383,6 +543,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_track_dto(TrackDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_u_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_u_64(BigInt self, SseSerializer serializer);
 
   @protected
@@ -390,6 +553,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_usize(BigInt self, SseSerializer serializer);
 }
 
 // Section: wire_class

@@ -42,6 +42,10 @@ pub enum Error {
     /// The edit would create a loop (for example linked tracks A→B→A).
     #[error("cycle rejected")]
     CycleRejected,
+    /// The provider wants this network to prove it isn't a bot ("Sign in to confirm
+    /// you're not a bot"). Saved, local and server music still play.
+    #[error("the provider is blocking this network (bot check)")]
+    BlockedByProvider { retry_after_ms: Option<u64> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,7 +91,10 @@ impl Error {
     pub fn should_fall_back(&self) -> bool {
         matches!(
             self,
-            Self::ExtractorOutdated { .. } | Self::Unsupported { .. } | Self::RateLimited { .. }
+            Self::ExtractorOutdated { .. }
+                | Self::Unsupported { .. }
+                | Self::RateLimited { .. }
+                | Self::BlockedByProvider { .. }
         )
     }
 }
