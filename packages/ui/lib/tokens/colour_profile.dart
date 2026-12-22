@@ -3,7 +3,15 @@ part of '../ui.dart';
 const colourProfileKey = 'appearance.colourProfile';
 
 enum ColourProfile {
-  lime('Lime', Color(0xffd3f785)),
+  lime(
+    'Lime',
+    Color(0xffd3f785),
+    lightPrimary: Color(0xff3e6105),
+    darkOnPrimary: Color(0xff18220f),
+    downloadStart: Color(0xffe3ff93),
+    downloadEnd: Color(0xff247663),
+    downloadInk: Color(0xff102e1a),
+  ),
   mint('Mint', Color(0xff8ef5c4)),
   seafoam('Seafoam', Color(0xff6ee7d8)),
   aqua('Aqua', Color(0xff67e8f9)),
@@ -24,7 +32,20 @@ enum ColourProfile {
   silver('Silver', Color(0xffcfd6de)),
   ice('Ice', Color(0xffc7ecff));
 
-  const ColourProfile(this.label, this.accent);
+  const ColourProfile(
+    this.label,
+    this.accent, {
+    this.lightPrimary,
+    this.darkOnPrimary,
+    this.downloadStart,
+    this.downloadEnd,
+    this.downloadInk,
+  });
+  final Color? lightPrimary,
+      darkOnPrimary,
+      downloadStart,
+      downloadEnd,
+      downloadInk;
   final String label;
   final Color accent;
   static ColourProfile fromPrefs(Map<String, Object> prefs) {

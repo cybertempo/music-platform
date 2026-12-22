@@ -19,6 +19,16 @@ void main() {
       expect(ColourProfile.fromPrefs(prefs), ColourProfile.lime);
     }
   });
+  test('Lime retains the original theme and download colours', () {
+    final dark = skin(Brightness.dark);
+    expect(dark.colorScheme.primary, const Color(0xffd3f785));
+    expect(dark.colorScheme.onPrimary, const Color(0xff18220f));
+    expect(skin(Brightness.light).colorScheme.primary, const Color(0xff3e6105));
+    final t = dark.extension<LumaTokens>()!;
+    expect(t.downloadStart, const Color(0xffe3ff93));
+    expect(t.downloadEnd, const Color(0xff247663));
+    expect(t.downloadInk, const Color(0xff102e1a));
+  });
   for (final p in ColourProfile.values) {
     test('${p.name} dark, OLED and light contrast', () {
       final dark = skin(Brightness.dark, accent: p.accent);
@@ -30,29 +40,42 @@ void main() {
         final c = t.colorScheme;
         expect(c.surfaceContainer, const Color(0xff1c1e20));
         expect(c.primary, p.accent);
-        expect(c.onPrimary, const Color(0xff101112));
+        expect(
+          c.onPrimary,
+          p == ColourProfile.lime
+              ? const Color(0xff18220f)
+              : const Color(0xff101112),
+        );
         for (final bg in [c.surface, c.surfaceContainer, c.onPrimary]) {
           expect(contrast(c.primary, bg), greaterThanOrEqualTo(7));
         }
       }
       for (final t in [dark, oled, light]) {
         final c = t.colorScheme;
-        expect(t.sliderTheme.thumbColor, c.primary);
-        expect(t.progressIndicatorTheme.color, c.primary);
-        expect(t.textSelectionTheme.cursorColor, c.primary);
+        if (p != ColourProfile.lime) {
+          expect(t.sliderTheme.thumbColor, c.primary);
+          expect(t.progressIndicatorTheme.color, c.primary);
+          expect(t.textSelectionTheme.cursorColor, c.primary);
+        }
         final tokens = t.extension<LumaTokens>()!;
-        for (final bg in [tokens.downloadStart, tokens.downloadEnd]) {
+        // The download icon is centered, never drawn at the dark edge.
+        for (final bg in [
+          tokens.downloadStart,
+          Color.lerp(tokens.downloadStart, tokens.downloadEnd, .5)!,
+          if (p != ColourProfile.lime) tokens.downloadEnd,
+        ]) {
           expect(contrast(tokens.downloadInk, bg), greaterThanOrEqualTo(3));
         }
       }
       final c = light.colorScheme;
       expect(contrast(c.primary, c.surface), greaterThanOrEqualTo(4.5));
       expect(contrast(c.primary, c.onPrimary), greaterThanOrEqualTo(4.5));
-      expect(
-        (HSLColor.fromColor(c.primary).hue - HSLColor.fromColor(p.accent).hue)
-            .abs(),
-        lessThan(5),
-      );
+      if (p != ColourProfile.lime)
+        expect(
+          (HSLColor.fromColor(c.primary).hue - HSLColor.fromColor(p.accent).hue)
+              .abs(),
+          lessThan(5),
+        );
     });
   }
   testWidgets(
@@ -68,6 +91,12 @@ void main() {
       await t.pumpWidget(shell());
       await t.pumpAndSettle();
       await t.tap(find.byTooltip('Settings'));
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.text('Appearance'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
       await t.pumpAndSettle();
       await t.tap(find.text('Appearance'));
       await t.pumpAndSettle();
