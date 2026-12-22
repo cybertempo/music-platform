@@ -1,0 +1,158 @@
+name: release
+# Publishes a release that installed apps offer as an update.
+#
+# Run it by hand: Actions → release → Run workflow, with a version such as 1.0.0
+# (stable) or 1.1.0-beta.1 (beta channel only). It builds the Android app signed
+# with the owner's release key, plus macOS and Windows, then creates the GitHub
+# Release `v<version>` with each file and its SHA-256.
+#
+# Needs these repository secrets (Settings → Secrets and variables → Actions):
+#   ANDROID_KEYSTORE_BASE64   the release keystore (.jks), base64-encoded
+#   ANDROID_KEYSTORE_PASSWORD
+#   ANDROID_KEY_ALIAS
+#   ANDROID_KEY_PASSWORD
+# Secrets are never available to pull requests from forks, and this workflow
+# can't be started by one.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, e.g. 1.0.0 or 1.1.0-beta.1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  FLUTTER_VERSION: "3.50.3"
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      number: ${{ steps.v.outputs.number }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - id: v
+        env:
+          VERSION: ${{ inputs.version }}
+          HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Version must look like 1.0.0 or 1.1.0-beta.1, got '$VERSION'"; exit 1
+          fi
+          if [ "$HAS_KEY" != "true" ]; then
+            echo "::error::The release signing key isn't set up yet (secret ANDROID_KEYSTORE_BASE64)."; exit 1
+          fi
+          # Platform build numbers take only x.y.z; the full version goes in APP_VERSION.
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "number=${VERSION%%-*}" >> "$GITHUB_OUTPUT"
+          [[ "$VERSION" == *-* ]] && echo "prerelease=true" >> "$GITHUB_OUTPUT" || echo "prerelease=false" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: true
+      matrix:
+        target: [android, macos, windows]
+    name: build-${{ matrix.target }}
+    runs-on: ${{ matrix.target == 'android' && 'ubuntu-latest' || format('{0}-latest', matrix.target) }}
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      # Android versionCode must always grow; this workflow's run number does.
+      BUILD_ARGS: >-
+        --release
+        --build-name=${{ needs.prepare.outputs.number }}
+        --build-number=${{ github.run_number }}
+        --dart-define=APP_VERSION=${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.target == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target == 'android' && 'aarch64-linux-android' || '' }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+      - run: flutter pub get
+      - name: Android (signed with the release key)
+        if: matrix.target == 'android'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          flutter build apk $BUILD_ARGS --target-platform android-arm64
+          rm -f "$ANDROID_KEYSTORE_PATH"
+          mkdir -p ../dist
+          cp build/app/outputs/flutter-apk/app-release.apk "../dist/luma-v$VERSION-android.apk"
+          # Refuse to publish an APK that isn't signed with the release key.
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          "$apksigner" verify --print-certs "../dist/luma-v$VERSION-android.apk" | tee ../dist/signer.txt
+          if grep -q "CN=Android Debug" ../dist/signer.txt; then
+            echo "::error::APK is signed with a debug key"; exit 1
+          fi
+          rm ../dist/signer.txt
+      - name: macOS
+        if: matrix.target == 'macos'
+        run: |
+          flutter build macos $BUILD_ARGS
+          mkdir -p ../dist
+          ditto -c -k --keepParent build/macos/Build/Products/Release/music_app.app "../dist/luma-v$VERSION-macos.zip"
+      - name: Windows
+        if: matrix.target == 'windows'
+        run: |
+          flutter build windows $BUILD_ARGS
+          mkdir -p ../dist
+          (cd build/windows/x64/runner/Release && 7z a -tzip "$GITHUB_WORKSPACE/dist/luma-v$VERSION-windows.zip" . >/dev/null)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: for f in luma-*; do sha256sum "$f" > "$f.sha256"; done && ls -l
+      - name: Create the release
+        run: |
+          flags=(--repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes)
+          [ "${{ needs.prepare.outputs.prerelease }}" = "true" ] && flags+=(--prerelease)
+          gh release create "v$VERSION" dist/luma-* "${flags[@]}"
