@@ -1,0 +1,613 @@
+//! [`MusicSource`] for the listener's own music folders.
+//!
+//! * Read-only: it never writes, moves or deletes the listener's files.
+//! * Track ids do not depend on the file's path: the local id is a fingerprint of the
+//!   file's size, first 64 KiB and last 64 KiB, so moving or renaming a file keeps its
+//!   id (and so its likes, marks and playlist entries). Editing the tags changes the
+//!   fingerprint; the library layer reconciles that by path on rescan.
+//! * Scans skip hidden files and folders and do not follow symbolic links (no loops).
+//! * Embedded artwork is copied to the engine's cache folder and referenced as `file://`;
+//!   the UI only ever receives opaque handles for it.
+
+#![cfg_attr(test, allow(clippy::unwrap_used))]
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+
+use async_trait::async_trait;
+use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::tag::{Accessor, ItemKey, Tag};
+use music_core::{
+    AlbumRef, ArtistRef, Artwork, Availability, Error, Lyrics, LyricsBody, MusicSource, Page,
+    Result, SearchItem, SearchKind, SearchQuery, SourceCapabilities, SourceId, Track, TrackId,
+};
+use sha2::{Digest, Sha256};
+
+/// File extensions read as audio: the formats both the tag reader and the player handle.
+pub const AUDIO_EXTENSIONS: [&str; 9] = [
+    "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "aiff", "aif",
+];
+
+const EDGE_BYTES: u64 = 64 * 1024;
+
+#[derive(Debug, Clone)]
+struct Entry {
+    path: PathBuf,
+    track: Track,
+    lyrics: Option<String>,
+    /// Lower-cased title, artists, album, file name: what search matches against.
+    haystack: String,
+}
+
+#[derive(Debug, Default)]
+struct Index {
+    entries: HashMap<TrackId, Entry>,
+    /// In scan order, for stable search results.
+    order: Vec<TrackId>,
+}
+
+/// What a scan found.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScanReport {
+    pub tracks: usize,
+    /// Audio files that could not be read (corrupt, unsupported, permission denied).
+    pub unreadable: usize,
+    /// Roots that were missing or not folders.
+    pub missing_roots: usize,
+}
+
+pub struct LocalSource {
+    id: SourceId,
+    roots: Vec<PathBuf>,
+    art_dir: PathBuf,
+    index: Arc<RwLock<Index>>,
+    missing: Arc<RwLock<usize>>,
+}
+
+impl LocalSource {
+    /// `art_dir` is the engine's cache folder for extracted artwork.
+    pub fn new(roots: Vec<PathBuf>, art_dir: PathBuf) -> Result<Self> {
+        Ok(Self {
+            id: SourceId::new("local")?,
+            roots,
+            art_dir,
+            index: Arc::default(),
+            missing: Arc::default(),
+        })
+    }
+
+    /// Rescans every root on a blocking thread and replaces the index.
+    pub async fn rescan(&self) -> Result<ScanReport> {
+        let roots = self.roots.clone();
+        let art_dir = self.art_dir.clone();
+        let source = self.id.clone();
+        let (index, report) = tokio::task::spawn_blocking(move || scan(&source, &roots, &art_dir))
+            .await
+            .map_err(|e| Error::Internal {
+                message: format!("scan task failed: {e}"),
+            })?;
+        *self.index.write().map_err(|_| poisoned())? = index;
+        *self.missing.write().map_err(|_| poisoned())? = report.missing_roots;
+        Ok(report)
+    }
+
+    /// The file behind a track, for the engine to open as a [`music_core::StreamLocation::File`].
+    /// Never passed to the UI.
+    pub fn path_of(&self, id: &TrackId) -> Option<PathBuf> {
+        let index = self.index.read().ok()?;
+        index.entries.get(id).map(|e| e.path.clone())
+    }
+
+    pub fn track_count(&self) -> usize {
+        self.index.read().map(|i| i.order.len()).unwrap_or(0)
+    }
+}
+
+fn poisoned() -> Error {
+    Error::Internal {
+        message: "local index lock poisoned".into(),
+    }
+}
+
+fn is_hidden(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|n| n.starts_with('.'))
+}
+
+fn is_audio(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Fingerprint of size + first and last 64 KiB, as 32 hex characters.
+pub fn fingerprint(path: &Path) -> std::io::Result<String> {
+    let mut f = File::open(path)?;
+    let len = f.metadata()?.len();
+    let mut h = Sha256::new();
+    h.update(len.to_le_bytes());
+    let mut buf = vec![0u8; EDGE_BYTES.min(len) as usize];
+    f.read_exact(&mut buf)?;
+    h.update(&buf);
+    if len > EDGE_BYTES {
+        let tail = EDGE_BYTES.min(len - EDGE_BYTES);
+        f.seek(SeekFrom::Start(len - tail))?;
+        let mut buf = vec![0u8; tail as usize];
+        f.read_exact(&mut buf)?;
+        h.update(&buf);
+    }
+    let d = h.finalize();
+    Ok(d.iter().take(16).map(|b| format!("{b:02x}")).collect())
+}
+
+fn text(tag: Option<&Tag>, key: ItemKey) -> Option<String> {
+    tag.and_then(|t| t.get_string(key))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Splits "A; B", "A / B" and NUL-separated artist fields.
+fn split_artists(raw: &str) -> Vec<String> {
+    raw.split(['\0', ';', '/'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn read_track(
+    source: &SourceId,
+    path: &Path,
+    art_dir: &Path,
+) -> std::result::Result<(Track, Option<String>), String> {
+    let local = fingerprint(path).map_err(|e| e.to_string())?;
+    let id = TrackId::new(source.clone(), local.clone()).map_err(|e| e.to_string())?;
+    let tagged = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Unknown")
+        .to_string();
+    let title = tag
+        .and_then(|t| t.title())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or(stem);
+    let artists = tag
+        .and_then(|t| t.artist())
+        .map(|a| split_artists(&a))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|name| ArtistRef { id: None, name })
+        .collect();
+    let album = tag
+        .and_then(|t| t.album())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|title| AlbumRef { id: None, title });
+    // Recording date first (ID3 TDRC/TYER, Vorbis DATE, MP4 ©day), then a bare year.
+    let year = tag.and_then(|t| t.date()).map(|d| d.year).or_else(|| {
+        text(tag, ItemKey::Year).and_then(|y| y.get(..4).and_then(|y| y.parse::<u16>().ok()))
+    });
+    let duration = tagged.properties().duration().as_millis() as u64;
+    let artwork = tag
+        .and_then(|t| t.pictures().first())
+        .and_then(|pic| {
+            let ext = match pic.mime_type().map(|m| m.as_str()) {
+                Some("image/png") => "png",
+                _ => "jpg",
+            };
+            let file = art_dir.join(format!("local-{local}.{ext}"));
+            if !file.exists() {
+                std::fs::create_dir_all(art_dir).ok()?;
+                std::fs::write(&file, pic.data()).ok()?;
+            }
+            Some(Artwork {
+                url: format!("file://{}", file.display()),
+                width: None,
+                height: None,
+            })
+        })
+        .into_iter()
+        .collect();
+    let track = Track {
+        id,
+        title,
+        artists,
+        album,
+        duration_ms: (duration > 0).then_some(duration),
+        track_number: tag.and_then(|t| t.track()),
+        disc_number: tag.and_then(|t| t.disk()),
+        year,
+        isrc: text(tag, ItemKey::Isrc),
+        artwork,
+        bpm: text(tag, ItemKey::IntegerBpm)
+            .or_else(|| text(tag, ItemKey::Bpm))
+            .and_then(|b| b.parse::<f32>().ok()),
+        loudness_db: None,
+        explicit: false,
+    };
+    // ID3 keeps lyrics in USLT (UnsyncLyrics); Vorbis, APE and MP4 may use either key.
+    let lyrics = text(tag, ItemKey::UnsyncLyrics).or_else(|| text(tag, ItemKey::Lyrics));
+    Ok((track, lyrics))
+}
+
+fn scan(source: &SourceId, roots: &[PathBuf], art_dir: &Path) -> (Index, ScanReport) {
+    let mut index = Index::default();
+    let mut report = ScanReport::default();
+    for root in roots {
+        if !root.is_dir() {
+            report.missing_roots += 1;
+            continue;
+        }
+        let walk = walkdir::WalkDir::new(root)
+            .follow_links(false)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|e| e.depth() == 0 || !is_hidden(e.file_name()));
+        for entry in walk.filter_map(std::result::Result::ok) {
+            let path = entry.path();
+            if !entry.file_type().is_file() || !is_audio(path) {
+                continue;
+            }
+            match read_track(source, path, art_dir) {
+                Ok((track, lyrics)) => {
+                    let id = track.id.clone();
+                    if index.entries.contains_key(&id) {
+                        continue; // the same file in two places: keep the first
+                    }
+                    let haystack = [
+                        track.title.as_str(),
+                        &track.artist_line(),
+                        track.album.as_ref().map_or("", |a| a.title.as_str()),
+                        path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+                    ]
+                    .join(" ")
+                    .to_lowercase();
+                    index.order.push(id.clone());
+                    index.entries.insert(
+                        id,
+                        Entry {
+                            path: path.to_path_buf(),
+                            track,
+                            lyrics,
+                            haystack,
+                        },
+                    );
+                }
+                Err(e) => {
+                    report.unreadable += 1;
+                    tracing::debug!(error = %e, "unreadable local file");
+                }
+            }
+        }
+    }
+    report.tracks = index.order.len();
+    (index, report)
+}
+
+#[async_trait]
+impl MusicSource for LocalSource {
+    fn id(&self) -> &SourceId {
+        &self.id
+    }
+
+    fn display_name(&self) -> &str {
+        "On this device"
+    }
+
+    fn capabilities(&self) -> SourceCapabilities {
+        SourceCapabilities {
+            search: true,
+            lyrics: true,
+            downloadable: false,
+            requires_network: false,
+            ..SourceCapabilities::default()
+        }
+    }
+
+    fn availability(&self) -> Availability {
+        let missing = self.missing.read().map(|m| *m).unwrap_or(0);
+        if !self.roots.is_empty() && missing == self.roots.len() {
+            Availability::Degraded {
+                reason: "music folders not found".into(),
+            }
+        } else {
+            Availability::Available
+        }
+    }
+
+    async fn track(&self, id: &TrackId) -> Result<Track> {
+        let index = self.index.read().map_err(|_| poisoned())?;
+        index
+            .entries
+            .get(id)
+            .map(|e| e.track.clone())
+            .ok_or_else(|| Error::not_found(id.to_string()))
+    }
+
+    /// Every word of the query must appear in the title, artists, album or file name.
+    async fn search(&self, query: &SearchQuery) -> Result<Page<SearchItem>> {
+        if query.kind != SearchKind::Tracks {
+            return Ok(Page::empty());
+        }
+        let words: Vec<String> = query
+            .text
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        if words.is_empty() {
+            return Ok(Page::empty());
+        }
+        let index = self.index.read().map_err(|_| poisoned())?;
+        let items = index
+            .order
+            .iter()
+            .filter_map(|id| index.entries.get(id))
+            .filter(|e| words.iter().all(|w| e.haystack.contains(w.as_str())))
+            .map(|e| SearchItem::Track(e.track.clone()))
+            .collect();
+        Ok(Page::last(items))
+    }
+
+    async fn lyrics(&self, id: &TrackId) -> Result<Option<Lyrics>> {
+        let index = self.index.read().map_err(|_| poisoned())?;
+        let entry = index
+            .entries
+            .get(id)
+            .ok_or_else(|| Error::not_found(id.to_string()))?;
+        Ok(entry.lyrics.clone().map(|body| Lyrics {
+            body: LyricsBody::Plain(body),
+            attribution: None,
+            provider: self.id.clone(),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lofty::config::WriteOptions;
+    use lofty::picture::{MimeType, Picture, PictureType};
+    use lofty::tag::{TagExt, TagType};
+
+    /// A valid one-second 8 kHz mono 16-bit WAV of a given tone.
+    fn wav(path: &Path, tone: u16) {
+        let samples: Vec<u8> = (0..8000u32)
+            .flat_map(|i| (((i * u32::from(tone)) % 200) as i16 * 50).to_le_bytes())
+            .collect();
+        let mut out = Vec::new();
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + samples.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        out.extend_from_slice(&1u16.to_le_bytes()); // mono
+        out.extend_from_slice(&8000u32.to_le_bytes());
+        out.extend_from_slice(&16000u32.to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&(samples.len() as u32).to_le_bytes());
+        out.extend_from_slice(&samples);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, out).unwrap();
+    }
+
+    fn tag(path: &Path, title: &str, artist: &str, album: &str, lyrics: Option<&str>) {
+        let mut t = Tag::new(TagType::Id3v2);
+        t.set_title(title.into());
+        t.set_artist(artist.into());
+        t.set_album(album.into());
+        t.insert_text(ItemKey::RecordingDate, "1978".into());
+        if let Some(l) = lyrics {
+            t.insert_text(ItemKey::UnsyncLyrics, l.into());
+        }
+        t.push_picture(
+            Picture::unchecked(vec![0x89, b'P', b'N', b'G', 1, 2, 3])
+                .pic_type(PictureType::CoverFront)
+                .mime_type(MimeType::Png)
+                .build(),
+        );
+        t.save_to_path(path, WriteOptions::default()).unwrap();
+    }
+
+    fn query(text: &str) -> SearchQuery {
+        SearchQuery {
+            text: text.into(),
+            kind: SearchKind::Tracks,
+            continuation: None,
+        }
+    }
+
+    async fn titles(src: &LocalSource, q: &str) -> Vec<String> {
+        src.search(&query(q))
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|i| match i {
+                SearchItem::Track(t) => t.title,
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        music: PathBuf,
+        art: PathBuf,
+    }
+
+    fn fixture() -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("Music");
+        let a = music.join("Film songs/1978/mazha.wav");
+        wav(&a, 3);
+        tag(
+            &a,
+            "മഴ",
+            "Ira Vell; Nila Rue",
+            "Monsoon Tapes",
+            Some("first line"),
+        );
+        let b = music.join("pachai.wav");
+        wav(&b, 5);
+        tag(&b, "பச்சை", "Aadhi Venn", "Green", None);
+        let c = music.join("untagged song.wav");
+        wav(&c, 7);
+        wav(&music.join(".hidden/secret.wav"), 9);
+        std::fs::write(music.join("notes.txt"), "not audio").unwrap();
+        std::fs::write(music.join("broken.mp3"), b"not really an mp3").unwrap();
+        let art = dir.path().join("art");
+        Fixture {
+            _dir: dir,
+            music,
+            art,
+        }
+    }
+
+    #[tokio::test]
+    async fn scans_reads_tags_and_skips_junk() {
+        let f = fixture();
+        let src = LocalSource::new(vec![f.music.clone()], f.art.clone()).unwrap();
+        let report = src.rescan().await.unwrap();
+        assert_eq!(
+            report,
+            ScanReport {
+                tracks: 3,
+                unreadable: 1,
+                missing_roots: 0
+            }
+        );
+        let mut all = titles(&src, "wav").await;
+        all.sort();
+        assert_eq!(all, vec!["untagged song", "பச்சை", "മഴ"]);
+
+        let SearchItem::Track(t) = src.search(&query("മഴ")).await.unwrap().items.remove(0)
+        else {
+            unreachable!()
+        };
+        assert_eq!(t.artist_line(), "Ira Vell, Nila Rue");
+        assert_eq!(t.album.as_ref().unwrap().title, "Monsoon Tapes");
+        assert_eq!(t.year, Some(1978));
+        assert_eq!(t.duration_ms, Some(1000));
+        assert_eq!(t.id.source().as_str(), "local");
+        assert!(t.artwork[0].url.starts_with("file://"));
+        assert!(f.art.read_dir().unwrap().count() >= 1);
+        let lyr = src.lyrics(&t.id).await.unwrap().unwrap();
+        assert_eq!(lyr.body, LyricsBody::Plain("first line".into()));
+        assert!(src.path_of(&t.id).unwrap().ends_with("mazha.wav"));
+        assert_eq!(src.track(&t.id).await.unwrap().title, "മഴ");
+    }
+
+    #[tokio::test]
+    async fn search_matches_every_word_case_insensitively() {
+        let f = fixture();
+        let src = LocalSource::new(vec![f.music.clone()], f.art.clone()).unwrap();
+        src.rescan().await.unwrap();
+        assert_eq!(titles(&src, "ira MONSOON").await, vec!["മഴ"]);
+        assert_eq!(titles(&src, "aadhi").await, vec!["பச்சை"]);
+        assert_eq!(titles(&src, "untagged").await, vec!["untagged song"]);
+        assert!(titles(&src, "ira aadhi").await.is_empty());
+        assert!(titles(&src, "   ").await.is_empty());
+        let albums = src
+            .search(&SearchQuery {
+                kind: SearchKind::Albums,
+                ..query("green")
+            })
+            .await
+            .unwrap();
+        assert!(albums.items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ids_survive_moving_and_renaming() {
+        let f = fixture();
+        let src = LocalSource::new(vec![f.music.clone()], f.art.clone()).unwrap();
+        src.rescan().await.unwrap();
+        let id = |src: &LocalSource| {
+            let idx = src.index.read().unwrap();
+            idx.entries
+                .values()
+                .find(|e| e.track.title == "பச்சை")
+                .unwrap()
+                .track
+                .id
+                .clone()
+        };
+        let before = id(&src);
+        std::fs::create_dir_all(f.music.join("moved")).unwrap();
+        std::fs::rename(
+            f.music.join("pachai.wav"),
+            f.music.join("moved/renamed.wav"),
+        )
+        .unwrap();
+        src.rescan().await.unwrap();
+        assert_eq!(id(&src), before);
+        assert!(src.path_of(&before).unwrap().ends_with("moved/renamed.wav"));
+    }
+
+    #[tokio::test]
+    async fn never_modifies_files() {
+        let f = fixture();
+        let path = f.music.join("pachai.wav");
+        let before = std::fs::read(&path).unwrap();
+        let src = LocalSource::new(vec![f.music.clone()], f.art.clone()).unwrap();
+        src.rescan().await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn duplicate_files_appear_once() {
+        let f = fixture();
+        std::fs::copy(f.music.join("pachai.wav"), f.music.join("copy.wav")).unwrap();
+        let src = LocalSource::new(vec![f.music.clone()], f.art.clone()).unwrap();
+        assert_eq!(src.rescan().await.unwrap().tracks, 3);
+    }
+
+    #[tokio::test]
+    async fn missing_folders_degrade_instead_of_failing() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = LocalSource::new(vec![dir.path().join("nope")], dir.path().join("art")).unwrap();
+        let r = src.rescan().await.unwrap();
+        assert_eq!(r.missing_roots, 1);
+        assert!(matches!(src.availability(), Availability::Degraded { .. }));
+        assert!(titles(&src, "x").await.is_empty());
+        let unknown = TrackId::new(SourceId::new("local").unwrap(), "abc").unwrap();
+        assert!(matches!(
+            src.track(&unknown).await,
+            Err(Error::NotFound { .. })
+        ));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn symlink_loops_are_not_followed() {
+        let f = fixture();
+        std::os::unix::fs::symlink(&f.music, f.music.join("loop")).unwrap();
+        let src = LocalSource::new(vec![f.music.clone()], f.art.clone()).unwrap();
+        assert_eq!(src.rescan().await.unwrap().tracks, 3);
+    }
+
+    #[test]
+    fn fingerprint_depends_on_content_not_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b, c) = (
+            dir.path().join("a.wav"),
+            dir.path().join("b.wav"),
+            dir.path().join("c.wav"),
+        );
+        wav(&a, 3);
+        wav(&c, 4);
+        std::fs::copy(&a, &b).unwrap();
+        assert_eq!(fingerprint(&a).unwrap(), fingerprint(&b).unwrap());
+        assert_ne!(fingerprint(&a).unwrap(), fingerprint(&c).unwrap());
+        assert_eq!(fingerprint(&a).unwrap().len(), 32);
+    }
+}
