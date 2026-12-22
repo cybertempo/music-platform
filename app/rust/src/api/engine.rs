@@ -1,4 +1,4 @@
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use music_core::{DeviceId, HostEnv, Os};
 use music_engine::bus::Received;
@@ -20,22 +20,32 @@ pub(crate) fn engine() -> Result<&'static Engine, BridgeError> {
     })
 }
 
-/// Build the plugin registry. Each plugin is one line behind a Cargo feature.
-fn registry() -> Registry {
+/// Build the plugin registry. A plugin that fails to start is left out with a
+/// warning; the app still starts and plays what it can.
+fn registry(env: &HostEnv) -> Registry {
+    let mut reg = Registry::new();
     // NewPipe runs in the host app (Android). Off Android nothing attaches to it,
     // so it reports Unsupported and the next resolver is tried.
-    // Next: .with_source(local) .with_resolver(local files) .with_resolver(ytdlp)
-    let base = Registry::new();
-    match base
-        .clone()
-        .with_resolver(std::sync::Arc::new(super::host::newpipe_resolver()))
-    {
+    reg = add(reg, |r| {
+        r.with_resolver(Arc::new(super::host::newpipe_resolver()))
+    });
+    // YouTube Music catalogue (search, albums, artists, radio, lyrics). Audio for
+    // its tracks comes from the newpipe or ytdlp resolvers.
+    match source_ytmusic::YtMusicSource::new(env.cache_dir.join("rustypipe")) {
+        Ok(s) => reg = add(reg, |r| r.with_source(Arc::new(s))),
+        Err(e) => tracing::warn!("YouTube Music unavailable: {e}"),
+    }
+    reg
+}
+
+/// Applies one registration; on failure keeps the registry as it was.
+fn add(reg: Registry, f: impl FnOnce(Registry) -> music_core::Result<Registry>) -> Registry {
+    match f(reg.clone()) {
         Ok(r) => r,
         Err(e) => {
-            // Only a duplicate ID fails, which is a programming error; start
-            // without the plugin rather than not at all.
+            // Only a duplicate ID fails, which is a programming error.
             tracing::error!("plugin registration failed: {e}");
-            base
+            reg
         }
     }
 }
@@ -67,7 +77,8 @@ pub fn start_engine(config: EngineConfig) -> Result<(), BridgeError> {
     };
     // The engine spawns onto its own runtime, so enter it while constructing.
     let _guard = runtime::handle().enter();
-    let (engine, cmds) = Engine::new(env, registry());
+    let reg = registry(&env);
+    let (engine, cmds) = Engine::new(env, reg);
     if ENGINE.set(engine).is_ok() {
         forward_player_commands(cmds);
     }
