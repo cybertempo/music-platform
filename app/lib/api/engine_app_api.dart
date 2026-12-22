@@ -20,6 +20,7 @@ class EngineAppApi implements AppApi {
     required this.player,
     int Function()? now,
     this.pickFolder,
+    this.searchPause = const Duration(milliseconds: 400),
   }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
     commands = EngineCommands(this);
   }
@@ -32,6 +33,12 @@ class EngineAppApi implements AppApi {
   /// listener cancels. Null where there is no picker yet (Android), so
   /// `addLocalFolder` answers `unsupported`. The path goes to the engine only.
   final Future<String?> Function()? pickFolder;
+
+  /// How long typing must pause before a search goes out. The UI sends a search
+  /// on every keystroke; without this pause, "gods plan" would ask YouTube nine
+  /// times, flash results for half-typed words, fill recent searches with them
+  /// and make the provider's bot check likelier.
+  final Duration searchPause;
   @override
   late final Commands commands;
 
