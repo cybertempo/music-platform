@@ -2,7 +2,7 @@
 //!
 //! A [`StreamResolver`] whose work is done by the host app, outside Rust. On Android
 //! that is NewPipeExtractor (Java), reached through the Flutter bridge: the phone
-//! test on a OnePlus 15R found a song in about 2 s and fetched 1 MiB Range chunks
+//! test on an Android phone found a song in about 2 s and fetched 1 MiB Range chunks
 //! unthrottled.
 //!
 //! The registry is built once at engine start, before the host may have attached

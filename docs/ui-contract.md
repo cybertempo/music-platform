@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.7, 2026-12-21. Changes to this file go through a pull request and bump the version.
+Status: draft v0.7.1, 2026-12-22. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -113,8 +113,8 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `offlineExtras(trackId)` | per extra saved with the song: artwork, lyrics, metadata and credits, analysis and waveform overview, offline radio features, artist and album info; each ready, missing (with reason) or turned off; storage used per extra. Audio readiness never waits on extras |
 | `downloadSettings` | quality (best available, data saver), Wi-Fi only on/off, storage limit, per-extra switches (all on by default) |
 | `storage` | totals by kind (downloads, temporary cache, extras, local index), and per file why it is kept (pins, cache, in queue) |
-| `servers` | server profiles: server ID, kind (Navidrome, hub later), display name, address label, signed in (yes/no), reachability (reachable, unreachable via tunnel, unknown) + last check, writable share for Save to home server yes/no (M2a) |
-| `serverJobs` | Save to home server jobs: job ID (kept through retries), track, server, state (queued, copying, published, indexing, done, failed + reason, waiting for share) (M2a) |
+| `servers` | server profiles: server ID, kind (Navidrome, hub later), display name, address label, signed in (yes/no), reachability (reachable, unreachable, unknown) + last check, writable share for Save to server yes/no (M2a) |
+| `serverJobs` | Save to server jobs: job ID (kept through retries), track, server, state (queued, copying, published, indexing, done, failed + reason, waiting for share) (M2a) |
 
 ### Imports and history
 
@@ -167,7 +167,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `scrobbling` | services (Last.fm, ListenBrainz): connected, on/off (off by default), pending count; nothing queued in private mode (M2b) |
 | `appUpdate` | current version, channel (beta, stable), available version + notes, state (up to date, available, downloading, ready, failed + reason) |
 | `helpers` | desktop only: per helper (yt-dlp, Deno): version, update available, state (ok, updating, failed + reason, rolled back to last working) |
-| `deviceHealth` | Android: battery optimisation on/off for the app (OnePlus kills background playback when on), notification permission, local-files permission; desktop: none |
+| `deviceHealth` | Android: battery optimisation on/off for the app (some phones stop background playback when on), notification permission, local-files permission; desktop: none |
 | `features` | switches for experimental or risky features: ID, name, on/off, milestone, description |
 | `plugins` | compiled modules: module ID, name, kind (source, recipe, filter), version, declared capabilities, on/off |
 | `backups` | last export (time, label), restore state (idle, reading, needs credentials for servers, done, failed + reason) (M2b) |
@@ -289,8 +289,8 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Media notification, lock screen, headset buttons | M1 | Native | Native |
 | YouTube Music history import (Takeout) | M2a | `historyImports`, `importReview` | History import |
 | Spotify playlist import | M2a | `importPreview` | Link import |
-| Navidrome server profiles over the tunnel | M2a | `servers`, `library` | Servers |
-| Save to home server | M2a | `serverJobs` | `saveToServer`, `retryServerJob`, `cancelServerJob` |
+| Navidrome server profiles | M2a | `servers`, `library` | Servers |
+| Save to server | M2a | `serverJobs` | `saveToServer`, `retryServerJob`, `cancelServerJob` |
 | Listen Later, tags, folders, folder view | M2a | `library` | Folders and tags, Listen Later |
 | Android Auto | M2b | Native | Native |
 | Smart playlists | M2b | `smartPlaylist`, `smartPreview` | Smart playlists |
