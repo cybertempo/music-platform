@@ -30,7 +30,7 @@ class _ShellState extends State<LumaShell> {
         data: skin(
           host.brightness,
           oled: host.colorScheme.surface == const Color(0xff000000),
-          accent: profile.accent,
+          profile: profile,
           tokens: context.tokens,
         ),
         child: Builder(builder: _layout),
