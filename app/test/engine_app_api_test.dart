@@ -33,6 +33,14 @@ class FakePort implements EnginePort {
     return 'f1';
   }
 
+  LyricsDto? lyricsReply;
+  @override
+  Future<LyricsDto> lyrics(String trackId) async {
+    check('lyrics $trackId');
+    return lyricsReply ??
+        const LyricsDto(lines: [], sourceLabel: '', instrumental: false);
+  }
+
   @override
   Future<void> removeLocalFolder(String folderId) async =>
       check('removeLocalFolder $folderId');
@@ -698,6 +706,42 @@ void main() {
     );
     expect((r as Rejected).reason, ErrorCode.blocked_by_provider);
     expect(api.album('ytmusic:x').current, isNull);
+  });
+
+  test('lyrics are fetched once and fill in when found', () async {
+    port.lyricsReply = const LyricsDto(
+      plain: 'one\ntwo',
+      lines: [
+        LyricLineDto(startMs: 1000, text: 'one'),
+        LyricLineDto(startMs: 2000, text: 'two'),
+      ],
+      sourceLabel: 'LRCLIB',
+      instrumental: false,
+    );
+    final read = api.lyrics('ytmusic:a');
+    expect(read.current.lines, isEmpty);
+    await settle();
+    expect(read.current.lines.map((l) => l.startMs), [1000, 2000]);
+    expect(read.current.sourceLabel, 'LRCLIB');
+    expect(api.lyrics('ytmusic:a'), same(read));
+    expect(port.calls.where((c) => c == 'lyrics ytmusic:a'), hasLength(1));
+  });
+
+  test('a failed lyrics lookup is tried again on the next read', () async {
+    port.fail = blocked;
+    final read = api.lyrics('ytmusic:b');
+    await settle();
+    expect(read.current.lines, isEmpty);
+    port.fail = null;
+    port.lyricsReply = const LyricsDto(
+      plain: 'words',
+      lines: [],
+      sourceLabel: 'LRCLIB',
+      instrumental: false,
+    );
+    api.lyrics('ytmusic:b');
+    await settle();
+    expect(read.current.plain, 'words');
   });
 
   test('home shows personal and source rows, and says which failed', () async {

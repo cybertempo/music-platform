@@ -323,3 +323,30 @@ fn settings_round_trip() {
     l.set_setting("mix.familiar", &70u32).unwrap();
     assert_eq!(l.setting::<u32>("mix.familiar").unwrap(), Some(70));
 }
+
+#[test]
+fn background_info_remembers_hits_and_misses() {
+    let l = lib();
+    assert_eq!(l.enrichment::<String>("lyrics", "ytmusic:a").unwrap(), None);
+    l.set_enrichment("lyrics", "ytmusic:a", Some(&"words".to_string()))
+        .unwrap();
+    let (v, at) = l
+        .enrichment::<String>("lyrics", "ytmusic:a")
+        .unwrap()
+        .unwrap();
+    assert_eq!(v.as_deref(), Some("words"));
+    assert!(at > 0);
+    // A miss replaces the hit, and is remembered as a miss.
+    l.set_enrichment::<String>("lyrics", "ytmusic:a", None)
+        .unwrap();
+    let (v, _) = l
+        .enrichment::<String>("lyrics", "ytmusic:a")
+        .unwrap()
+        .unwrap();
+    assert_eq!(v, None);
+    // Kinds are separate.
+    assert_eq!(
+        l.enrichment::<String>("credits", "ytmusic:a").unwrap(),
+        None
+    );
+}
