@@ -25,6 +25,59 @@ void main() {
       'MaterialIcons',
     )..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'))).load();
   });
+  for (final profile in [
+    ColourProfile.lime,
+    ColourProfile.sky,
+    ColourProfile.rose,
+  ]) {
+    for (final oled in [false, true]) {
+      for (final player in [true, false]) {
+        final name =
+            '${profile.name}-${oled ? 'oled' : 'dark'}-${player ? 'player' : 'row'}';
+        testWidgets('colour profile $name', (t) async {
+          final api = FakeAppApi();
+          addTearDown(api.dispose);
+          final l = Luma(
+            api,
+            (h) => Image.asset(
+              'assets/cover${(h as SampleArt).index}.jpg',
+              fit: BoxFit.cover,
+            ),
+          );
+          t.view.devicePixelRatio = 1;
+          t.view.physicalSize = Size(390, player ? 844 : 156);
+          addTearDown(t.view.reset);
+          await t.pumpWidget(
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: skin(Brightness.dark, oled: oled, accent: profile.accent),
+              home: Scaffold(
+                body: player
+                    ? l.block(Slot.player)
+                    : Builder(
+                        builder: (c) => Padding(
+                          padding: EdgeInsets.all(c.tokens.spaceL),
+                          child: l.parts.queueRow(c, l, api.queue.current, 0),
+                        ),
+                      ),
+              ),
+            ),
+          );
+          await t.runAsync(
+            () => precacheImage(
+              const AssetImage('assets/cover2.jpg'),
+              t.element(find.byType(Scaffold)),
+            ),
+          );
+          await t.pumpAndSettle();
+          await expectLater(
+            find.byType(Scaffold),
+            matchesGoldenFile('goldens/profiles/$name.png'),
+          );
+        }, tags: ['golden']);
+      }
+    }
+  }
   test('UI boundary', () {
     for (final f
         in Directory('lib')

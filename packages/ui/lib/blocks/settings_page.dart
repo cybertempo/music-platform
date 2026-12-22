@@ -94,6 +94,21 @@ Widget settingsPage(BuildContext c, Luma l) => ListView(
             send(c, l.cmd.setCrashReports(commandId: l.id, on: v)),
       ),
     ),
+    watch(l.api.uiPrefs, (prefs) {
+      final profile = ColourProfile.fromPrefs(prefs);
+      return ListTile(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(c.tokens.radiusM),
+        ),
+        tileColor: c.colors.surfaceContainer,
+        leading: Icon(Icons.palette_outlined, color: c.colors.primary),
+        title: const Text('Appearance'),
+        subtitle: Text(profile.label),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _open(c, Slot.appearance),
+      );
+    }),
+    c.gap,
     for (final dest in [
       (Slot.eq, 'Equalizer'),
       (Slot.sources, 'Source status'),

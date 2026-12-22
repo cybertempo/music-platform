@@ -23,6 +23,23 @@ class _ShellState extends State<LumaShell> {
   @override
   Widget build(BuildContext context) {
     final l = widget.luma;
+    final host = Theme.of(context);
+    return watch(l.api.uiPrefs, (prefs) {
+      final profile = ColourProfile.fromPrefs(prefs);
+      return Theme(
+        data: skin(
+          host.brightness,
+          oled: host.colorScheme.surface == const Color(0xff000000),
+          accent: profile.accent,
+          tokens: context.tokens,
+        ),
+        child: Builder(builder: _layout),
+      );
+    });
+  }
+
+  Widget _layout(BuildContext context) {
+    final l = widget.luma;
     return Focus(
       autofocus: true,
       onKeyEvent: (node, event) {
@@ -107,7 +124,11 @@ class _ShellState extends State<LumaShell> {
                               s.$2,
                               s.$3,
                               () => open(s.$1),
-                              color: page == s.$1
+                              color:
+                                  (page == Slot.appearance
+                                          ? Slot.settings
+                                          : page) ==
+                                      s.$1
                                   ? context.colors.primary
                                   : context.colors.onSurfaceVariant,
                             ),

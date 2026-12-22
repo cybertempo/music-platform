@@ -44,6 +44,9 @@ part 'blocks/sources_page.dart';
 part 'blocks/settings_page.dart';
 part 'blocks/extras.dart';
 part 'tokens/skin.dart';
+part 'tokens/colour_profile.dart';
+part 'blocks/appearance_page.dart';
+part 'components/swatch.dart';
 part 'tokens/luma_tokens.dart';
 part 'components/draft_slider.dart';
 
@@ -53,6 +56,7 @@ enum Slot {
   lyrics,
   sources,
   settings,
+  appearance,
   desktop,
   eq,
   workout,
@@ -80,6 +84,7 @@ final class Luma {
          Slot.lyrics: lyricsPage,
          Slot.sources: sourcesPage,
          Slot.settings: settingsPage,
+         Slot.appearance: appearancePage,
          Slot.desktop: desktopPreview,
          Slot.eq: equalizer,
          Slot.workout: futureModes,
