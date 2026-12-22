@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use music_core::{
     Album, AlbumDetails, AlbumId, AlbumRef, Artist, ArtistDetails, ArtistId, ArtistRef, Artwork,
     Continuation, Error, Lyrics, LyricsBody, MusicSource, Page, Playlist, PlaylistId, Result,
-    SearchItem, SearchKind, SearchQuery, SourceCapabilities, SourceId, Track, TrackId,
+    SearchItem, SearchKind, SearchQuery, Shelf, SourceCapabilities, SourceId, Track, TrackId,
     UnavailableReason,
 };
 use rustypipe::client::{RustyPipe, RustyPipeQuery};
@@ -83,6 +83,59 @@ impl MusicSource for YtMusicSource {
         let (q, v) = (self.q(), video(id)?.to_owned());
         let d = guard(async move { q.music_details(v).await }).await?;
         Ok(track(&d.track))
+    }
+
+    /// Charts (top and trending songs, top artists) and new releases. Either
+    /// half can fail on its own; only both failing is an error.
+    async fn home(&self) -> Result<Vec<Shelf>> {
+        let (q1, q2) = (self.q(), self.q());
+        let (charts, new) = tokio::join!(
+            guard(async move { q1.music_charts(None).await }),
+            guard(async move { q2.music_new_albums().await }),
+        );
+        let mut shelves = Vec::new();
+        let mut first_err = None;
+        match charts {
+            Ok(c) => {
+                let tracks = |v: &[TrackItem]| -> Vec<SearchItem> {
+                    v.iter().map(|t| SearchItem::Track(track(t))).collect()
+                };
+                shelves.push(shelf("top-songs", "Top songs", tracks(&c.top_tracks)));
+                shelves.push(shelf("trending", "Trending", tracks(&c.trending_tracks)));
+                shelves.push(shelf(
+                    "top-artists",
+                    "Top artists",
+                    c.artists
+                        .iter()
+                        .map(|a| SearchItem::Artist(artist(a)))
+                        .collect(),
+                ));
+                shelves.push(shelf(
+                    "chart-playlists",
+                    "Charts",
+                    c.playlists
+                        .iter()
+                        .map(|p| SearchItem::Playlist(playlist(p)))
+                        .collect(),
+                ));
+            }
+            Err(e) => first_err = Some(e),
+        }
+        match new {
+            Ok(albums) => shelves.push(shelf(
+                "new-releases",
+                "New releases",
+                albums.iter().map(|a| SearchItem::Album(album(a))).collect(),
+            )),
+            Err(e) => {
+                first_err.get_or_insert(e);
+            }
+        }
+        shelves.retain(|s| !s.items.is_empty());
+        match (shelves.is_empty(), first_err) {
+            (true, Some(e)) => Err(e),
+            _ => Ok(shelves),
+        }
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<Page<SearchItem>> {
@@ -236,6 +289,14 @@ impl MusicSource for YtMusicSource {
 /// Runs a rustypipe call on its own task. rustypipe 0.11.4 panics instead of
 /// failing when it can't fetch visitor data (offline, blocked network), so a
 /// panic becomes a network error here rather than taking down the caller.
+fn shelf(id: &str, title: &str, items: Vec<SearchItem>) -> Shelf {
+    Shelf {
+        id: format!("{SOURCE_ID}:{id}"),
+        title: title.into(),
+        items,
+    }
+}
+
 async fn guard<T, F>(fut: F) -> Result<T>
 where
     T: Send + 'static,

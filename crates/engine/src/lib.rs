@@ -28,8 +28,8 @@ use tokio::sync::mpsc;
 
 pub use bus::{EventBus, Subscription};
 pub use commands::{
-    BROWSE_TIMEOUT, MAX_COLLECTION_TRACKS, PlaylistView, RESTART_THRESHOLD_MS, SEARCH_TIMEOUT,
-    SourceResults,
+    BROWSE_TIMEOUT, HomeView, MAX_COLLECTION_TRACKS, PERSONAL_SHELF_LEN, PlaylistView,
+    RESTART_THRESHOLD_MS, SEARCH_TIMEOUT, SourceResults,
 };
 pub use media::HandleRole;
 pub use music_library::Library;
@@ -52,6 +52,8 @@ struct PlayState {
     position_ms: u64,
     /// Re-resolves attempted for the current entry after a Forbidden error.
     retries: u8,
+    /// The current play has been written to the listening history.
+    listened: bool,
     /// Playback intent. Every selection, skip, stop and removal bumps it; slow work
     /// for an older intent is dropped at the commit point instead of reaching the
     /// player or replacing the live proxy handle.
@@ -166,6 +168,7 @@ impl Engine {
                     state: PlaybackState::Idle,
                     position_ms: 0,
                     retries: 0,
+                    listened: false,
                     generation: 0,
                 }),
                 pref: Mutex::new(AudioPreference::default()),
@@ -293,6 +296,7 @@ impl Engine {
             p.state = PlaybackState::Loading;
             p.position_ms = start_ms;
             p.retries = 0;
+            p.listened = false;
             p.generation
         };
         self.emit(EngineEvent::TrackChanged {
@@ -709,7 +713,16 @@ impl Engine {
             PlayerEvent::Position {
                 entry, position_ms, ..
             } if Some(entry) == current => {
-                lock(&self.inner.play).position_ms = position_ms;
+                let first_listen = {
+                    let mut p = lock(&self.inner.play);
+                    p.position_ms = position_ms;
+                    let crossed = !p.listened && position_ms >= LISTEN_THRESHOLD_MS;
+                    p.listened |= crossed;
+                    crossed
+                };
+                if first_listen {
+                    self.record_listen(position_ms);
+                }
             }
             PlayerEvent::AdvancedTo { entry } => {
                 let track = {
@@ -732,6 +745,7 @@ impl Engine {
                     let mut p = lock(&self.inner.play);
                     p.position_ms = 0;
                     p.retries = 0;
+                    p.listened = false;
                 }
                 self.emit(EngineEvent::TrackChanged { track });
                 self.after_queue_change();
@@ -777,5 +791,26 @@ impl Engine {
             _ => {}
         }
         Ok(())
+    }
+}
+
+/// A song counts as listened to (history, "Recently played") after this much play.
+pub const LISTEN_THRESHOLD_MS: u64 = 30_000;
+
+impl Engine {
+    fn record_listen(&self, played_ms: u64) {
+        let Some(entry) = lock(&self.inner.queue).current().cloned() else {
+            return;
+        };
+        let event = music_library::ListenEvent {
+            track: entry.track.id.clone(),
+            played_at: now_unix_ms() as i64,
+            played_ms,
+            manual: entry.origin == EntryOrigin::Manual,
+            device: self.inner.env.device_id.0.clone(),
+        };
+        if let Err(e) = self.inner.library.record_listen(&event) {
+            tracing::warn!(error = %e, "couldn't record the listen");
+        }
     }
 }
