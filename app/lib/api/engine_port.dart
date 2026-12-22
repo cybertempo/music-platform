@@ -1,9 +1,13 @@
+import '../src/rust/api/browse.dart' as rust_browse;
+import '../src/rust/api/browse.dart' show AlbumDto, ArtistDto, PlaylistDto;
 import '../src/rust/api/commands.dart' as rust;
 import '../src/rust/api/commands.dart'
     show EndBehaviourDto, RepeatDto, SearchKindDto, SourceResultsDto;
 import '../src/rust/api/dto.dart';
 import '../src/rust/api/engine.dart' as rust_engine;
 
+export '../src/rust/api/browse.dart'
+    show AlbumDto, AlbumSummaryDto, ArtistDto, PlaylistDto;
 export '../src/rust/api/commands.dart'
     show
         EndBehaviourDto,
@@ -40,6 +44,9 @@ abstract interface class EnginePort {
     String? continuation,
   });
   Future<TrackDto> track(String id);
+  Future<AlbumDto> album(String id);
+  Future<ArtistDto> artist(String id);
+  Future<PlaylistDto> playlist(String id);
 
   Future<void> playTracks(List<String> ids, int start);
   Future<void> playEntry(BigInt entryId);
@@ -94,6 +101,12 @@ class FrbEnginePort implements EnginePort {
   );
   @override
   Future<TrackDto> track(String id) => rust.track(id: id);
+  @override
+  Future<AlbumDto> album(String id) => rust_browse.album(id: id);
+  @override
+  Future<ArtistDto> artist(String id) => rust_browse.artist(id: id);
+  @override
+  Future<PlaylistDto> playlist(String id) => rust_browse.playlist(id: id);
 
   @override
   Future<void> playTracks(List<String> ids, int start) =>

@@ -82,6 +82,74 @@ impl MusicSource for Source {
             }),
         ]))
     }
+    /// Album "al" has 3 tracks over two pages.
+    async fn album(&self, id: &AlbumId) -> Result<AlbumDetails> {
+        Ok(AlbumDetails {
+            album: album(id.clone()),
+            tracks: Page {
+                items: vec![
+                    track(self.id.as_str(), "al-1"),
+                    track(self.id.as_str(), "al-2"),
+                ],
+                next: Some(Continuation("p2".into())),
+            },
+        })
+    }
+    async fn album_tracks(&self, _: &AlbumId, next: &Continuation) -> Result<Page<Track>> {
+        assert_eq!(next.0, "p2");
+        Ok(Page::last(vec![track(self.id.as_str(), "al-3")]))
+    }
+    async fn artist(&self, id: &ArtistId) -> Result<ArtistDetails> {
+        Ok(ArtistDetails {
+            artist: Artist {
+                id: id.clone(),
+                name: "Someone".into(),
+                artwork: vec![],
+            },
+            top_tracks: vec![track(self.id.as_str(), "top-1")],
+            albums: Page::last(vec![album(AlbumId::new(self.id.clone(), "al").unwrap())]),
+        })
+    }
+    async fn playlist(&self, id: &PlaylistId) -> Result<Playlist> {
+        if id.local() == "slow" {
+            std::future::pending::<()>().await;
+        }
+        Ok(Playlist {
+            id: id.clone(),
+            title: "Mix".into(),
+            owner: None,
+            description: None,
+            track_count: None,
+            artwork: vec![],
+            revision: None,
+        })
+    }
+    /// An endless playlist: every page has 400 tracks and a next page.
+    async fn playlist_tracks(
+        &self,
+        _: &PlaylistId,
+        next: Option<&Continuation>,
+    ) -> Result<Page<Track>> {
+        let page: usize = next.map_or(0, |c| c.0.parse().unwrap());
+        let items = (0..400)
+            .map(|i| track(self.id.as_str(), &format!("pl-{page}-{i}")))
+            .collect();
+        Ok(Page {
+            items,
+            next: Some(Continuation((page + 1).to_string())),
+        })
+    }
+}
+
+fn album(id: AlbumId) -> Album {
+    Album {
+        id,
+        title: "Album".into(),
+        artists: vec![],
+        year: None,
+        artwork: vec![],
+        track_count: None,
+    }
 }
 
 fn track(source: &str, n: &str) -> Track {
@@ -267,4 +335,61 @@ async fn previous_goes_back_early_and_restarts_later() {
         next_load(&mut c).await,
         PlayerCommand::Seek { position_ms: 0 }
     ));
+}
+
+#[tokio::test]
+async fn album_reads_every_page_and_remembers_tracks() {
+    let (e, _c) = engine();
+    let d = e
+        .album(&AlbumId::new(SourceId::new("good").unwrap(), "al").unwrap())
+        .await
+        .unwrap();
+    let titles: Vec<_> = d.tracks.items.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles, ["al-1", "al-2", "al-3"]);
+    assert!(d.tracks.next.is_none());
+    assert!(e.library().track(&id("good:al-3")).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn artist_remembers_top_tracks() {
+    let (e, _c) = engine();
+    let d = e
+        .artist(&ArtistId::new(SourceId::new("good").unwrap(), "ar").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(d.artist.name, "Someone");
+    assert_eq!(d.albums.items.len(), 1);
+    assert!(e.library().track(&id("good:top-1")).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn playlist_stops_at_the_track_cap() {
+    let (e, _c) = engine();
+    let v = e
+        .playlist(&PlaylistId::new(SourceId::new("good").unwrap(), "big").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(v.tracks.len(), music_engine::MAX_COLLECTION_TRACKS);
+    assert!(v.truncated);
+    assert_eq!(v.playlist.title, "Mix");
+}
+
+#[tokio::test]
+async fn browsing_an_unknown_source_fails_cleanly() {
+    let (e, _c) = engine();
+    let err = e
+        .album(&AlbumId::new(SourceId::new("nowhere").unwrap(), "x").unwrap())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::NotFound { .. }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_source_that_never_answers_times_out() {
+    let (e, _c) = engine();
+    let err = e
+        .playlist(&PlaylistId::new(SourceId::new("good").unwrap(), "slow").unwrap())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Network { .. }));
 }

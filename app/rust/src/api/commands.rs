@@ -13,7 +13,7 @@ use music_library::{BlockId, BlockTarget};
 use super::dto::{BridgeError, TrackDto};
 use super::engine::engine;
 
-fn invalid(message: impl Into<String>) -> BridgeError {
+pub(crate) fn invalid(message: impl Into<String>) -> BridgeError {
     BridgeError {
         kind: "invalid".into(),
         message: message.into(),
@@ -31,7 +31,7 @@ fn track_ids(ids: &[String]) -> Result<Vec<TrackId>, BridgeError> {
 }
 
 /// Runs `f` on the engine's runtime (FRB's async executor is not tokio).
-async fn on_engine<T, F, Fut>(f: F) -> Result<T, BridgeError>
+pub(crate) async fn on_engine<T, F, Fut>(f: F) -> Result<T, BridgeError>
 where
     T: Send + 'static,
     F: FnOnce(Engine) -> Fut + Send + 'static,
@@ -137,12 +137,14 @@ pub async fn search(
         .collect())
 }
 
+/// The artwork closest to 544 px wide (the UI's largest tile).
+pub(crate) fn art(a: &[music_core::Artwork]) -> Option<String> {
+    a.iter()
+        .min_by_key(|x| x.width.unwrap_or(0).abs_diff(544))
+        .map(|x| x.url.clone())
+}
+
 fn item_dto(i: &SearchItem) -> SearchItemDto {
-    let art = |a: &[music_core::Artwork]| {
-        a.iter()
-            .min_by_key(|x| x.width.unwrap_or(0).abs_diff(544))
-            .map(|x| x.url.clone())
-    };
     match i {
         SearchItem::Track(t) => SearchItemDto::Track(t.into()),
         SearchItem::Album(a) => SearchItemDto::Album {
