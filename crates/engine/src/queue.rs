@@ -343,10 +343,10 @@ impl Queue {
         for (k, e) in new.into_iter().enumerate() {
             self.entries.insert(at + k, e);
         }
-        if self.current.is_none() {
-            if let Some(first) = ids.first() {
-                self.make_current(*first);
-            }
+        if self.current.is_none()
+            && let Some(first) = ids.first()
+        {
+            self.make_current(*first);
         }
         ids
     }
@@ -453,8 +453,15 @@ impl Queue {
             o.retain(|x| *x != id);
         }
         if self.current == Some(id) {
+            // The entry after it takes over. Removing the last entry doesn't jump back
+            // to the previous one: the queue has run out (repeat-all wraps to the start).
             self.current = None;
-            if let Some(e) = self.entries.get(i).or(self.entries.last()).map(|e| e.id) {
+            let next = match self.entries.get(i) {
+                Some(e) => Some(e.id),
+                None if self.repeat == RepeatMode::All => self.entries.first().map(|e| e.id),
+                None => None,
+            };
+            if let Some(e) = next {
                 self.make_current(e);
             }
         }
@@ -689,12 +696,12 @@ impl Queue {
             self.bump();
             return Advance::Play(next);
         }
-        if self.repeat == RepeatMode::All {
-            if let Some(first) = self.entries.first().map(|e| e.id) {
-                self.make_current(first);
-                self.bump();
-                return Advance::Play(first);
-            }
+        if self.repeat == RepeatMode::All
+            && let Some(first) = self.entries.first().map(|e| e.id)
+        {
+            self.make_current(first);
+            self.bump();
+            return Advance::Play(first);
         }
         if self.saved.is_some() {
             return self.restore_previous();

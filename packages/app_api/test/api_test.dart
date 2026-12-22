@@ -27,6 +27,7 @@ void main() {
     },
   );
   test('offline failure does not replace the current recording', () async {
+    await f.commands.unsavePlaylist(commandId: 'unpin', playlistId: 'drive');
     f.setOffline(true);
     final before = f.playback.current;
     expect(
@@ -127,4 +128,133 @@ void main() {
     ) as Ack;
     expect(b.createdId, isNotNull);
   });
+
+  test('Offline Library is first, computed, and rejects mutations', () async {
+    final tile = f.downloads.current.tiles.first;
+    expect(tile.playlistId, 'offline:library');
+    expect(tile.ready, 38);
+    for (final r in [
+      await f.commands.renamePlaylist(
+        commandId: 'r',
+        id: offlineLibraryId,
+        name: 'oops',
+        expectedRevision: 0,
+      ),
+      await f.commands.deletePlaylist(
+        commandId: 'd',
+        id: offlineLibraryId,
+        expectedRevision: 0,
+      ),
+      await f.commands.movePlaylistEntry(
+        commandId: 'm',
+        id: offlineLibraryId,
+        entryId: 'a',
+        toIndex: 1,
+        expectedRevision: 0,
+      ),
+      await f.commands.unsavePlaylist(
+        commandId: 'u',
+        playlistId: offlineLibraryId,
+      ),
+    ]) {
+      expect((r as Rejected).reason, ErrorCode.invalid);
+    }
+    expect(f.downloads.current.tiles.first, tile);
+  });
+  test('outage allows pins, local files and Navidrome without retrying the provider', () async {
+    await f.commands.unsavePlaylist(commandId: 'u', playlistId: 'drive');
+    await f.commands.save(commandId: 'pin', trackId: 't0');
+    f.setProviderOutage(
+      SourceDownReason.blocked_by_provider,
+      retryAfter: 123456,
+    );
+    for (final id in ['t0', 't2', 't38']) {
+      expect(await f.commands.play(commandId: id, trackId: id), isA<Ack>());
+    }
+    final reply =
+        await f.commands.play(commandId: 'down', trackId: 't1') as Rejected;
+    expect(reply.reason, ErrorCode.blocked_by_provider);
+    expect(reply.retryAfter, 123456);
+    expect(f.playback.current.track!.trackId, 't38');
+  });
+  test('M3 waveform reads and command remain unsupported', () async {
+    expect(f.waveform('t0').current, isA<Unsupported<Waveform>>());
+    expect(f.waveformDetail.current, isA<Unsupported<WaveformDetail>>());
+    expect(
+      (await f.commands.loadWaveformDetail(
+        commandId: 'w',
+        trackId: 't0',
+        startMs: 0,
+        endMs: 1000,
+        points: 100,
+      ) as Rejected).reason,
+      ErrorCode.unsupported,
+    );
+  });
+  test(
+    'search pages keep filters and unique recording and media identities',
+    () async {
+      for (final kind in [
+        SearchKind.all,
+        SearchKind.songs,
+        SearchKind.artists,
+        SearchKind.albums,
+        SearchKind.playlists,
+      ]) {
+        await f.commands.search(commandId: kind.name, query: '', kind: kind);
+        await f.search.changes.firstWhere((s) => !s.loading);
+        expect(f.search.current.hasMore, true);
+        for (int i = 0; i < 6 && f.search.current.hasMore; i++) {
+          await f.commands.loadMore(
+            commandId: '$kind-$i',
+            target: LoadTarget.search,
+          );
+        }
+        final s = f.search.current;
+        expect(s.kind, kind);
+        expect(s.hasMore, false);
+        expect(
+          s.groups.map((g) => g.recordingId).toSet().length,
+          s.groups.length,
+        );
+        expect(
+          s.items.map((v) => (v.kind, v.id)).toSet().length,
+          s.items.length,
+        );
+        await f.commands.loadMore(
+          commandId: 'end-$kind',
+          target: LoadTarget.search,
+        );
+        expect(f.search.current, s);
+      }
+    },
+  );
+  test(
+    'volume is an integer percentage and EQ accepts half steps only',
+    () async {
+      for (final n in [0, 1, 50, 100]) {
+        expect(
+          await f.commands.setVolume(commandId: 'v$n', volume: n),
+          isA<Ack>(),
+        );
+        expect(f.playback.current.volume, n);
+      }
+      expect(
+        await f.commands.setVolume(commandId: 'high', volume: 101),
+        isA<Rejected>(),
+      );
+      expect(
+        await f.commands.setEqBand(commandId: 'half', index: 0, gainDb: -1.5),
+        isA<Ack>(),
+      );
+      expect(
+        await f.commands.setEqBand(
+          commandId: 'quarter',
+          index: 0,
+          gainDb: 0.25,
+        ),
+        isA<Rejected>(),
+      );
+    },
+  );
 }

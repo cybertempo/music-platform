@@ -2,13 +2,17 @@ part of '../ui.dart';
 
 Widget queuePage(BuildContext c, Luma l) => watch(l.api.queue, (q) {
   final current = q.currentIndex;
-  return ListView(
+  final first = (current + 1).clamp(0, q.entries.length);
+  return _lazyRows(
     padding: EdgeInsets.all(c.tokens.spaceL),
-    children: [
+    header: [
       top(c, 'Queue'),
       c.gap,
       if (current >= 0 && current < q.entries.length)
-        l.parts.queueRow(c, l, q, current),
+        KeyedSubtree(
+          key: ValueKey(q.entries[current].entryId),
+          child: l.parts.queueRow(c, l, q, current),
+        ),
       Wrap(
         children: [
           action(
@@ -59,8 +63,16 @@ Widget queuePage(BuildContext c, Luma l) => watch(l.api.queue, (q) {
       const Divider(),
       Text('Up next', style: c.headline),
       if (current + 1 >= q.entries.length) const Text('Nothing queued'),
-      for (int i = current + 1; i < q.entries.length; i++)
-        l.parts.queueRow(c, l, q, i),
+    ],
+    count: q.entries.length - first,
+    row: (c, index) {
+      final i = index + first;
+      return KeyedSubtree(
+        key: ValueKey(q.entries[i].entryId),
+        child: l.parts.queueRow(c, l, q, i),
+      );
+    },
+    footer: [
       const Divider(),
       l.parts.endControl(c, l, q),
       Text('Recommendation controls · Coming later', style: c.detail),

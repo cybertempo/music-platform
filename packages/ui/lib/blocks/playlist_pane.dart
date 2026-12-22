@@ -5,12 +5,15 @@ Widget playlistPane(Luma l, String id) => Builder(
     l.api.playlist(id),
     (p) => p == null
         ? const Text('Unavailable')
-        : ListView(
+        : _lazyRows(
             padding: EdgeInsets.all(c.tokens.spaceL),
-            children: [
-              top(c, p.title),
-              for (final (i, e) in p.entries.indexed)
-                songRow(
+            header: [top(c, p.title)],
+            count: p.entries.length,
+            row: (c, i) {
+              final e = p.entries[i];
+              return KeyedSubtree(
+                key: ValueKey(e.entryId),
+                child: songRow(
                   c,
                   l,
                   e.track,
@@ -25,7 +28,8 @@ Widget playlistPane(Luma l, String id) => Builder(
                     ),
                   ),
                 ),
-            ],
+              );
+            },
           ),
   ),
 );
