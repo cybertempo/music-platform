@@ -65,6 +65,7 @@ pub fn start_engine(config: EngineConfig) -> Result<(), BridgeError> {
     if ENGINE.get().is_some() {
         return Ok(());
     }
+    crate::crash::record_panics(std::path::PathBuf::from(&config.data_dir));
     let env = HostEnv {
         os: match config.os {
             OsDto::Android => Os::Android,
