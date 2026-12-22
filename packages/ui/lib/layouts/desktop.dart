@@ -37,7 +37,9 @@ Widget _desktop(
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(c.tokens.railRadius),
                     ),
-                    selected: page == s.$1,
+                    selected:
+                        (page == Slot.appearance ? Slot.settings : page) ==
+                        s.$1,
                     selectedTileColor: c.colors.surfaceContainer,
                     leading: Icon(s.$3),
                     title: Text(s.$2),

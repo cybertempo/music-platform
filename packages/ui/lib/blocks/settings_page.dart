@@ -5,6 +5,21 @@ Widget settingsPage(BuildContext c, Luma l) => ListView(
   children: [
     top(c, 'Settings'),
     c.gap,
+    watch(l.api.uiPrefs, (prefs) {
+      final profile = ColourProfile.fromPrefs(prefs);
+      return ListTile(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(c.tokens.radiusM),
+        ),
+        tileColor: c.colors.surfaceContainer,
+        leading: Icon(Icons.palette_outlined, color: c.colors.primary),
+        title: const Text('Appearance'),
+        subtitle: Text(profile.label),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => _open(c, Slot.appearance),
+      );
+    }),
+    c.gap,
     Text('What to save with downloads', style: c.headline),
     Text(
       'Audio can play offline even if an extra is missing.',

@@ -3401,7 +3401,8 @@ class _Commands implements Commands {
     required String key,
     required Object value,
   }) async {
-    return unsupported;
+    f._uiPrefs.emit(Map.unmodifiable({...f.uiPrefs.current, key: value}));
+    return ack;
   }
 
   @override
@@ -3409,6 +3410,7 @@ class _Commands implements Commands {
     required String commandId,
     required String key,
   }) async {
-    return unsupported;
+    f._uiPrefs.emit(Map.unmodifiable({...f.uiPrefs.current}..remove(key)));
+    return ack;
   }
 }

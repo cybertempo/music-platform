@@ -3,17 +3,22 @@ part of '../ui.dart';
 ThemeData skin(
   Brightness brightness, {
   bool oled = false,
+  Color accent = const Color(0xffd3f785),
   LumaTokens tokens = const LumaTokens(),
 }) {
   if (oled) brightness = Brightness.dark;
   final dark = brightness == Brightness.dark;
+  final hue = HSLColor.fromColor(accent);
+  // Linear black mixing preserves hue and keeps every light primary readable.
+  final primary = dark
+      ? accent
+      : Color.lerp(const Color(0xff000000), accent, .43)!;
+  final ink = dark ? const Color(0xff101112) : const Color(0xffffffff);
   final palette =
-      ColorScheme.fromSeed(
-        seedColor: const Color(0xffd3f785),
-        brightness: brightness,
-      ).copyWith(
-        primary: Color(dark ? 0xffd3f785 : 0xff3e6105),
-        onPrimary: Color(dark ? 0xff18220f : 0xffffffff),
+      ColorScheme.fromSeed(seedColor: accent, brightness: brightness).copyWith(
+        primary: primary,
+        surfaceTint: primary,
+        onPrimary: ink,
         surface: oled
             ? const Color(0xff000000)
             : Color(dark ? 0xff101112 : 0xfff8f9f5),
@@ -22,7 +27,36 @@ ThemeData skin(
         surfaceContainer: Color(dark ? 0xff1c1e20 : 0xffe9ede5),
       );
   return ThemeData(
-    extensions: [tokens],
+    extensions: [
+      tokens.copyWith(
+        downloadStart: Color.lerp(accent, const Color(0xffffffff), .2),
+        downloadEnd: Color.lerp(const Color(0xff000000), accent, .8),
+        downloadInk: hue.withLightness(.08).toColor(),
+      ),
+    ],
+    cardTheme: CardThemeData(
+      color: palette.surfaceContainer,
+      surfaceTintColor: primary,
+      elevation: 1,
+    ),
+    focusColor: primary.withValues(alpha: .24),
+    inputDecorationTheme: InputDecorationThemeData(
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(tokens.searchRadius),
+        borderSide: BorderSide(color: primary, width: tokens.spinnerStroke),
+      ),
+    ),
+    sliderTheme: SliderThemeData(
+      activeTrackColor: primary,
+      thumbColor: primary,
+      overlayColor: primary.withValues(alpha: .14),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: primary),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: primary,
+      selectionColor: primary.withValues(alpha: .28),
+      selectionHandleColor: primary,
+    ),
     colorScheme: palette,
     scaffoldBackgroundColor: palette.surface,
     fontFamily: tokens.family,
