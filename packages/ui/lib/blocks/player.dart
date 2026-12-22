@@ -47,7 +47,11 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
               l.parts.meta(c, l, t, true),
               Text('${t.album.title} · ${t.sourceLabel}', style: c.detail),
               c.gap,
-              if (p.errorCode != null)
+              if (p.errorCode == ErrorCode.not_found &&
+                  (t.sourceLabel == 'On this device' ||
+                      t.sourceLabel == 'Local'))
+                _localFileError(c, l)
+              else if (p.errorCode != null)
                 Text(
                   p.errorCode == ErrorCode.unavailable && t.reason != null
                       ? t.reason!

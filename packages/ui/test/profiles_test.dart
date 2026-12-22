@@ -31,9 +31,9 @@ void main() {
   });
   for (final p in ColourProfile.values) {
     test('${p.name} dark, OLED and light contrast', () {
-      final dark = skin(Brightness.dark, accent: p.accent);
-      final oled = skin(Brightness.dark, accent: p.accent, oled: true);
-      final light = skin(Brightness.light, accent: p.accent);
+      final dark = skin(Brightness.dark, profile: p);
+      final oled = skin(Brightness.dark, profile: p, oled: true);
+      final light = skin(Brightness.light, profile: p);
       expect(dark.colorScheme.surface, const Color(0xff101112));
       expect(oled.colorScheme.surface, const Color(0xff000000));
       for (final t in [dark, oled]) {
@@ -52,7 +52,7 @@ void main() {
       }
       for (final t in [dark, oled, light]) {
         final c = t.colorScheme;
-        if (p != ColourProfile.lime) {
+        {
           expect(t.sliderTheme.thumbColor, c.primary);
           expect(t.progressIndicatorTheme.color, c.primary);
           expect(t.textSelectionTheme.cursorColor, c.primary);

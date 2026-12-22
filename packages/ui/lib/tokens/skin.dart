@@ -3,24 +3,21 @@ part of '../ui.dart';
 ThemeData skin(
   Brightness brightness, {
   bool oled = false,
-  Color accent = const Color(0xffd3f785),
+  ColourProfile profile = ColourProfile.lime,
   LumaTokens tokens = const LumaTokens(),
 }) {
   if (oled) brightness = Brightness.dark;
   final dark = brightness == Brightness.dark;
+  final accent = profile.accent;
   final hue = HSLColor.fromColor(accent);
-  final profile = ColourProfile.values
-      .where((p) => p.accent == accent)
-      .firstOrNull;
-  final classic = profile == ColourProfile.lime;
-  final primary = dark ? accent : profile?.lightPrimary ?? _lightPrimary(hue);
+  final primary = dark ? accent : profile.lightPrimary ?? _lightPrimary(hue);
   final ink = dark
-      ? (profile?.darkOnPrimary ?? const Color(0xff101112))
+      ? (profile.darkOnPrimary ?? const Color(0xff101112))
       : const Color(0xffffffff);
   final palette =
       ColorScheme.fromSeed(seedColor: accent, brightness: brightness).copyWith(
         primary: primary,
-        surfaceTint: classic ? null : primary,
+        surfaceTint: profile.tintCards ? primary : null,
         onPrimary: ink,
         surface: oled
             ? const Color(0xff000000)
@@ -33,51 +30,41 @@ ThemeData skin(
     extensions: [
       tokens.copyWith(
         downloadStart:
-            profile?.downloadStart ??
+            profile.downloadStart ??
             Color.lerp(accent, const Color(0xffffffff), .2),
         downloadEnd:
-            profile?.downloadEnd ??
+            profile.downloadEnd ??
             Color.lerp(const Color(0xff000000), accent, .8),
-        downloadInk: profile?.downloadInk ?? hue.withLightness(.08).toColor(),
+        downloadInk: profile.downloadInk ?? hue.withLightness(.08).toColor(),
       ),
     ],
     // Preserve the original Material defaults for the existing Lime skin.
-    cardTheme: classic
+    cardTheme: !profile.tintCards
         ? null
         : CardThemeData(
             color: palette.surfaceContainer,
             surfaceTintColor: primary,
             elevation: 1,
           ),
-    focusColor: classic ? null : primary.withValues(alpha: .24),
-    inputDecorationTheme: classic
-        ? null
-        : InputDecorationThemeData(
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(tokens.searchRadius),
-              borderSide: BorderSide(
-                color: primary,
-                width: tokens.spinnerStroke,
-              ),
-            ),
-          ),
-    sliderTheme: classic
-        ? null
-        : SliderThemeData(
-            activeTrackColor: primary,
-            thumbColor: primary,
-            overlayColor: primary.withValues(alpha: .14),
-          ),
-    progressIndicatorTheme: classic
-        ? null
-        : ProgressIndicatorThemeData(color: primary),
-    textSelectionTheme: classic
-        ? null
-        : TextSelectionThemeData(
-            cursorColor: primary,
-            selectionColor: primary.withValues(alpha: .28),
-            selectionHandleColor: primary,
-          ),
+    focusColor:
+        (dark ? profile.darkFocus : profile.lightFocus) ??
+        primary.withValues(alpha: .24),
+    inputDecorationTheme: InputDecorationThemeData(
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(tokens.searchRadius),
+        borderSide: BorderSide(color: primary, width: tokens.spinnerStroke),
+      ),
+    ),
+    sliderTheme: SliderThemeData(
+      activeTrackColor: primary,
+      thumbColor: primary,
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: primary),
+    textSelectionTheme: TextSelectionThemeData(
+      cursorColor: primary,
+      selectionColor: primary.withValues(alpha: profile.selectionOpacity),
+      selectionHandleColor: primary,
+    ),
     colorScheme: palette,
     scaffoldBackgroundColor: palette.surface,
     fontFamily: tokens.family,
