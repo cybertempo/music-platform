@@ -1682,8 +1682,11 @@ class FakeAppApi implements AppApi {
         .clamp(0, p.durationMs);
   }
 
+  void failPlayback(ErrorCode code) => _state(Status.error, errorCode: code);
+
   void _state(
     Status status, {
+    ErrorCode? errorCode,
     Entry? entry,
     int? ms,
     int? volume,
@@ -1701,7 +1704,7 @@ class FakeAppApi implements AppApi {
       durationMs: t?.durationMs ?? 0,
       volume: volume ?? p.volume,
       outputRouteName: route ?? p.outputRouteName,
-      errorCode: null,
+      errorCode: errorCode,
     ));
     if (status == Status.playing)
       _finish = Timer(

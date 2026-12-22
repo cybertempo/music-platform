@@ -43,6 +43,8 @@ class _SearchState extends State<_Search> {
                 ),
               ),
             ),
+            textInputAction: TextInputAction.search,
+            onFieldSubmitted: search,
             onChanged: search,
           ),
           c.gap,

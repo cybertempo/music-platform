@@ -137,5 +137,9 @@ String _failure(Playback p) {
   return explain(p.errorCode ?? ErrorCode.internal);
 }
 
-void _retry(BuildContext c, Luma l, Playback p) =>
-    send(c, l.cmd.play(commandId: l.id, trackId: p.track!.trackId));
+void _retry(BuildContext c, Luma l, Playback p) => send(
+  c,
+  p.entryId != null
+      ? l.cmd.play(commandId: l.id, entryId: p.entryId)
+      : l.cmd.play(commandId: l.id, trackId: p.track!.trackId),
+);

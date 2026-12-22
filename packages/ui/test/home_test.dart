@@ -40,6 +40,7 @@ class _Commands implements Commands {
     String? trackId,
     String? entryId,
   }) async {
+    expect(entryId, isNull);
     played = trackId;
     return const Ack();
   }
@@ -164,6 +165,61 @@ void main() {
       'Mazha',
     );
   });
+  for (final slot in [Slot.player, Slot.mini]) {
+    testWidgets(
+      'Retry in $slot preserves all three entries and the second position',
+      (t) async {
+        final f = FakeAppApi();
+        addTearDown(f.dispose);
+        // The same recording occurs twice. Retrying by track ID would jump to the first entry.
+        final list = f.makeList('Repeats', [
+          samples[0],
+          samples[0],
+          samples[2],
+        ]);
+        f.insert(list);
+        await f.commands.playCollection(
+          commandId: 'start',
+          kind: 'playlist',
+          id: list.playlistId,
+          startIndex: 1,
+          shuffle: false,
+        );
+        final ids = f.queue.current.entries.map((e) => e.entryId).toList();
+        expect(ids, hasLength(3));
+        expect(f.playback.current.entryId, ids[1]);
+        f.failPlayback(ErrorCode.network);
+        await mount(t, Luma(f, (_) => const SizedBox()).block(slot));
+        final retry = slot == Slot.mini
+            ? find.byTooltip('Retry')
+            : find.text('Retry');
+        await t.ensureVisible(retry);
+        await t.pumpAndSettle();
+        await t.tap(retry);
+        await t.pump(const Duration(milliseconds: 600));
+        expect(
+          f.queue.current.entries.map((e) => e.entryId),
+          orderedEquals(ids),
+        );
+        expect(f.queue.current.currentIndex, 1);
+        expect(f.playback.current.entryId, ids[1]);
+        expect(f.playback.current.status, Status.playing);
+        await f.commands.pause(commandId: 'stop');
+      },
+    );
+  }
+  testWidgets('keyboard search submits the current text', (t) async {
+    final f = FakeAppApi();
+    addTearDown(f.dispose);
+    await mount(t, Luma(f, (_) => const SizedBox()).block(Slot.search));
+    await t.showKeyboard(find.byType(TextFormField));
+    final input = t.widget<EditableText>(find.byType(EditableText));
+    expect(input.textInputAction, TextInputAction.search);
+    input.controller.text = 'Mazha';
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pump(const Duration(milliseconds: 300));
+    expect(f.search.current.query, 'Mazha');
+  });
   for (final code in [
     ErrorCode.network,
     ErrorCode.offline,
@@ -178,7 +234,7 @@ void main() {
       api.playback.emit((
         status: Status.error,
         track: samples[1],
-        entryId: 'entry',
+        entryId: null,
         positionMs: 0,
         sampledAt: 0,
         durationMs: 150000,
