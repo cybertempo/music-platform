@@ -55,7 +55,10 @@ Future<EngineConfig> engineConfig() async {
     dataDir: data.path,
     cacheDir: cache.path,
     musicRoot: musicRoot,
-    libraryDirs: [musicRoot],
+    // Desktop: the listener's Music folder (the app's own downloads inside it are
+    // skipped by the engine). Android needs a media permission first, so for now it
+    // lists only the downloads folder, which means no local scan there yet.
+    libraryDirs: [Platform.isAndroid ? musicRoot : Directory(musicRoot).parent.path],
   );
 }
 
