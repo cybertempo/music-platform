@@ -238,8 +238,18 @@ class EngineAppApi implements AppApi {
       romanizedName: null,
       artwork: a.artworkUrl == null ? null : UrlArt(a.artworkUrl!),
       topTracks: [for (final t in a.topTracks) view(t)],
-      // Album IDs until the contract carries openable items here.
-      albums: [for (final x in a.albums) x.id],
+      albums: [
+        for (final x in a.albums)
+          (
+            kind: MediaKind.album,
+            id: x.id,
+            title: x.title,
+            romanizedTitle: null,
+            subtitle: x.year?.toString() ?? '',
+            artwork: x.artworkUrl == null ? null : UrlArt(x.artworkUrl!),
+            track: null,
+          ),
+      ],
       singles: const [],
       appearsOn: const [],
       relatedArtists: const [],

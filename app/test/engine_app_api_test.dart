@@ -527,12 +527,16 @@ void main() {
     expect(p.owner, 'YouTube Music');
   });
 
-  test('an artist page shows top songs and album IDs', () async {
+  test('an artist page shows top songs and openable albums', () async {
     await api.commands.openArtist(commandId: '1', artistId: 'ytmusic:UCa');
     final a = api.artist('ytmusic:UCa').current!;
     expect(a.name, 'Rajesh Murugesan');
     expect(a.topTracks.single.trackId, 'ytmusic:top');
-    expect(a.albums, ['ytmusic:MPREb_x']);
+    final album = a.albums.single;
+    expect(album.kind, MediaKind.album);
+    expect(album.id, 'ytmusic:MPREb_x');
+    expect(album.title, 'Premam');
+    expect(album.subtitle, '2015');
   });
 
   test('a failed open is rejected and leaves the page empty', () async {
