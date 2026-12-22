@@ -203,6 +203,83 @@ class EngineAppApi implements AppApi {
     inListenLater: false,
   );
 
+  // ---- albums, artists, playlists -------------------------------------------------
+
+  final _albums = <String, Value<Album?>>{};
+  final _artists = <String, Value<Artist?>>{};
+  final _playlists = <String, Value<Playlist?>>{};
+  final _collectionTrackIds = <String, List<String>>{};
+
+  /// The track IDs of an album or playlist that was opened, in order, for
+  /// "play from here". Null when it hasn't been opened.
+  List<String>? collectionTrackIds(String kind, String id) =>
+      _collectionTrackIds['$kind:$id'];
+
+  void applyAlbum(String requestedId, AlbumDto a) {
+    final rows = [for (final t in a.tracks) view(t)];
+    _collectionTrackIds['album:$requestedId'] = [
+      for (final t in a.tracks) t.id,
+    ];
+    (album(requestedId) as Value<Album?>).set((
+      title: a.title,
+      artists: [for (final x in a.artists) x.name],
+      year: a.year ?? 0,
+      filmYear: null,
+      artwork: a.artworkUrl == null ? null : UrlArt(a.artworkUrl!),
+      tracks: rows,
+      totalDuration: a.totalDurationMs.toInt(),
+      offlineState: null,
+    ));
+  }
+
+  void applyArtist(String requestedId, ArtistDto a) {
+    (artist(requestedId) as Value<Artist?>).set((
+      name: a.name,
+      romanizedName: null,
+      artwork: a.artworkUrl == null ? null : UrlArt(a.artworkUrl!),
+      topTracks: [for (final t in a.topTracks) view(t)],
+      albums: [
+        for (final x in a.albums)
+          (
+            kind: MediaKind.album,
+            id: x.id,
+            title: x.title,
+            romanizedTitle: null,
+            subtitle: x.year?.toString() ?? '',
+            artwork: x.artworkUrl == null ? null : UrlArt(x.artworkUrl!),
+            track: null,
+          ),
+      ],
+      singles: const [],
+      appearsOn: const [],
+      relatedArtists: const [],
+      blocked: false,
+    ));
+  }
+
+  void applyPlaylist(String requestedId, PlaylistDto p) {
+    _collectionTrackIds['playlist:$requestedId'] = [
+      for (final t in p.tracks) t.id,
+    ];
+    (playlist(requestedId) as Value<Playlist?>).set((
+      playlistId: requestedId,
+      revision: 0,
+      title: p.title,
+      description: p.description ?? '',
+      artwork: p.artworkUrl == null ? null : UrlArt(p.artworkUrl!),
+      owner: p.owner ?? '',
+      // Position-based IDs: a source playlist can hold the same song twice.
+      entries: [
+        for (final (i, t) in p.tracks.indexed)
+          (entryId: '$i:${t.id}', track: view(t)),
+      ],
+      totalDuration: p.totalDurationMs.toInt(),
+      offlineState: null,
+      smart: false,
+      folderId: null,
+    ));
+  }
+
   // ---- playback and queue ------------------------------------------------------
 
   late final playbackValue = Value<Playback>(_idlePlayback);
@@ -632,11 +709,14 @@ class EngineAppApi implements AppApi {
   @override
   late final Read<List<Shelf>> explore = fixed(const []);
   @override
-  Read<Artist?> artist(String artistId) => fixed(null);
+  Read<Artist?> artist(String artistId) =>
+      _artists.putIfAbsent(artistId, () => Value<Artist?>(null));
   @override
-  Read<Album?> album(String albumId) => fixed(null);
+  Read<Album?> album(String albumId) =>
+      _albums.putIfAbsent(albumId, () => Value<Album?>(null));
   @override
-  Read<Playlist?> playlist(String playlistId) => fixed(null);
+  Read<Playlist?> playlist(String playlistId) =>
+      _playlists.putIfAbsent(playlistId, () => Value<Playlist?>(null));
   @override
   Read<Details?> trackDetails(String trackId) => fixed(null);
   @override
