@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'commands.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `invalid`, `item_dto`, `on_engine`, `track_id`, `track_ids`
+// These functions are ignored because they are not marked as `pub`: `art`, `invalid`, `item_dto`, `on_engine`, `track_id`, `track_ids`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// Searches every source that can. `source` + `continuation` fetch the next page

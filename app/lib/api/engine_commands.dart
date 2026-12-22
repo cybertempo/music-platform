@@ -77,6 +77,35 @@ class EngineCommands extends UnsupportedCommands {
     return i >= 0 ? _e.playTracks(results, i) : _e.playTracks([trackId], 0);
   });
 
+  // ---- albums, artists, playlists -------------------------------------------------
+
+  Future<List<String>> _load(String kind, String id) async {
+    if (kind == 'album') {
+      api.applyAlbum(id, await _e.album(id));
+    } else {
+      api.applyPlaylist(id, await _e.playlist(id));
+    }
+    return api.collectionTrackIds(kind, id) ?? const [];
+  }
+
+  @override
+  Future<Reply> openAlbum({
+    required String commandId,
+    required String albumId,
+  }) => _run(() => _load('album', albumId));
+
+  @override
+  Future<Reply> openPlaylist({
+    required String commandId,
+    required String playlistId,
+  }) => _run(() => _load('playlist', playlistId));
+
+  @override
+  Future<Reply> openArtist({
+    required String commandId,
+    required String artistId,
+  }) => _run(() async => api.applyArtist(artistId, await _e.artist(artistId)));
+
   @override
   Future<Reply> playCollection({
     required String commandId,
@@ -85,14 +114,19 @@ class EngineCommands extends UnsupportedCommands {
     required int startIndex,
     required bool shuffle,
   }) async {
-    final ids = switch (kind) {
+    final known = switch (kind) {
       'search' => api.searchTrackIds,
       'liked' => api.liked.toList(),
       'playlist' when id == offlineLibraryId => api.saved.toList(),
+      'playlist' || 'album' => api.collectionTrackIds(kind, id),
       _ => null,
     };
-    if (ids == null) return unsupported;
+    if (known == null && kind != 'playlist' && kind != 'album') {
+      return unsupported;
+    }
     return _run(() async {
+      // Play an album or playlist that hasn't been opened yet: open it first.
+      final ids = known ?? await _load(kind, id);
       await _e.playTracks(ids, startIndex);
       if (shuffle) _e.queueSetShuffle(true, api.revision);
     });

@@ -78,6 +78,49 @@ class FakePort implements EnginePort {
   @override
   Future<TrackDto> track(String id) async => t(id.split(':').last);
   @override
+  Future<AlbumDto> album(String id) async {
+    check('album $id');
+    return AlbumDto(
+      id: id,
+      title: 'Premam',
+      artists: const [
+        ArtistRefDto(id: 'ytmusic:UCa', name: 'Rajesh Murugesan'),
+      ],
+      year: 2015,
+      artworkUrl: 'https://example.invalid/al.jpg',
+      tracks: [t('a1'), t('a2'), t('a3')],
+      totalDurationMs: BigInt.from(600000),
+      truncated: false,
+    );
+  }
+
+  @override
+  Future<ArtistDto> artist(String id) async {
+    check('artist $id');
+    return ArtistDto(
+      id: id,
+      name: 'Rajesh Murugesan',
+      topTracks: [t('top')],
+      albums: const [
+        AlbumSummaryDto(id: 'ytmusic:MPREb_x', title: 'Premam', year: 2015),
+      ],
+    );
+  }
+
+  @override
+  Future<PlaylistDto> playlist(String id) async {
+    check('playlist $id');
+    return PlaylistDto(
+      id: id,
+      title: 'Mix',
+      owner: 'YouTube Music',
+      tracks: [t('p1'), t('p2'), t('p1')],
+      totalDurationMs: BigInt.from(600000),
+      truncated: false,
+    );
+  }
+
+  @override
   Future<void> playTracks(List<String> ids, int start) async =>
       check('playTracks ${ids.join(',')} $start');
   @override
@@ -524,6 +567,74 @@ void main() {
     final cancelled = await withPicker.commands.addLocalFolder(commandId: '3');
     expect((cancelled as Rejected).reason, ErrorCode.cancelled);
     expect(port.addedPaths, hasLength(1));
+  });
+
+  test('opening an album fills it in and plays from the tapped row', () async {
+    expect(api.album('ytmusic:MPREb_x').current, isNull);
+    expect(
+      await api.commands.openAlbum(commandId: '1', albumId: 'ytmusic:MPREb_x'),
+      isA<Ack>(),
+    );
+    final a = api.album('ytmusic:MPREb_x').current!;
+    expect(a.title, 'Premam');
+    expect(a.year, 2015);
+    expect(a.artists, ['Rajesh Murugesan']);
+    expect(a.tracks.map((x) => x.trackId), [
+      'ytmusic:a1',
+      'ytmusic:a2',
+      'ytmusic:a3',
+    ]);
+    expect(a.totalDuration, 600000);
+
+    await api.commands.playCollection(
+      commandId: '2',
+      kind: 'album',
+      id: 'ytmusic:MPREb_x',
+      startIndex: 1,
+      shuffle: false,
+    );
+    expect(port.calls.last, 'playTracks ytmusic:a1,ytmusic:a2,ytmusic:a3 1');
+  });
+
+  test('playing a playlist that was never opened loads it first', () async {
+    await api.commands.playCollection(
+      commandId: '1',
+      kind: 'playlist',
+      id: 'ytmusic:PLx',
+      startIndex: 0,
+      shuffle: true,
+    );
+    expect(port.calls, [
+      'playlist ytmusic:PLx',
+      'playTracks ytmusic:p1,ytmusic:p2,ytmusic:p1 0',
+      'shuffle true',
+    ]);
+    final p = api.playlist('ytmusic:PLx').current!;
+    // The same song twice still gets two distinct rows.
+    expect(p.entries.map((e) => e.entryId).toSet().length, 3);
+    expect(p.owner, 'YouTube Music');
+  });
+
+  test('an artist page shows top songs and openable albums', () async {
+    await api.commands.openArtist(commandId: '1', artistId: 'ytmusic:UCa');
+    final a = api.artist('ytmusic:UCa').current!;
+    expect(a.name, 'Rajesh Murugesan');
+    expect(a.topTracks.single.trackId, 'ytmusic:top');
+    final album = a.albums.single;
+    expect(album.kind, MediaKind.album);
+    expect(album.id, 'ytmusic:MPREb_x');
+    expect(album.title, 'Premam');
+    expect(album.subtitle, '2015');
+  });
+
+  test('a failed open is rejected and leaves the page empty', () async {
+    port.fail = blocked;
+    final r = await api.commands.openAlbum(
+      commandId: '1',
+      albumId: 'ytmusic:x',
+    );
+    expect((r as Rejected).reason, ErrorCode.blocked_by_provider);
+    expect(api.album('ytmusic:x').current, isNull);
   });
 
   test('features not built yet say so', () async {

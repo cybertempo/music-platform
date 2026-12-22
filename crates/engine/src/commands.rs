@@ -6,8 +6,11 @@
 
 use std::time::Duration;
 
+use std::sync::Arc;
+
 use music_core::{
-    Error, Page, PlaybackState, Result, SearchItem, SearchQuery, SourceId, Track, TrackId,
+    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Continuation, Error, MusicSource, Page,
+    PlaybackState, Playlist, PlaylistId, Result, SearchItem, SearchQuery, SourceId, Track, TrackId,
 };
 
 use crate::{Engine, lock};
@@ -17,6 +20,22 @@ pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// "Previous" restarts the song instead when it has played longer than this.
 pub const RESTART_THRESHOLD_MS: u64 = 3_000;
+
+/// How long one album, artist or playlist page may take before we give up.
+pub const BROWSE_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Most tracks read for one album or playlist. Bounds memory and time for huge
+/// playlists; the rest can be loaded on demand later.
+pub const MAX_COLLECTION_TRACKS: usize = 1_000;
+
+/// A playlist with its tracks (up to [`MAX_COLLECTION_TRACKS`]).
+#[derive(Debug, Clone)]
+pub struct PlaylistView {
+    pub playlist: Playlist,
+    pub tracks: Vec<Track>,
+    /// More tracks exist than were read.
+    pub truncated: bool,
+}
 
 /// One source's answer to a search.
 #[derive(Debug, Clone)]
@@ -159,4 +178,80 @@ impl Engine {
             }
         }
     }
+}
+
+impl Engine {
+    fn source_for(&self, id: &SourceId) -> Result<Arc<dyn MusicSource>> {
+        self.inner
+            .registry
+            .source(id)
+            .cloned()
+            .ok_or_else(|| Error::NotFound {
+                what: format!("source {id}"),
+            })
+    }
+
+    /// An album and all its tracks. The tracks are remembered, so they can be
+    /// played by ID.
+    pub async fn album(&self, id: &AlbumId) -> Result<AlbumDetails> {
+        let src = self.source_for(id.source())?;
+        let mut details = timed(src.album(id)).await?;
+        let mut next = details.tracks.next.take();
+        while let Some(token) = next {
+            if details.tracks.items.len() >= MAX_COLLECTION_TRACKS {
+                details.tracks.next = Some(token);
+                break;
+            }
+            let page = timed(src.album_tracks(id, &token)).await?;
+            details.tracks.items.extend(page.items);
+            next = page.next;
+        }
+        details.tracks.items.truncate(MAX_COLLECTION_TRACKS);
+        self.remember(&details.tracks.items);
+        Ok(details)
+    }
+
+    /// An artist's page: top tracks (remembered) and the first page of albums.
+    pub async fn artist(&self, id: &ArtistId) -> Result<ArtistDetails> {
+        let src = self.source_for(id.source())?;
+        let details = timed(src.artist(id)).await?;
+        self.remember(&details.top_tracks);
+        Ok(details)
+    }
+
+    /// A playlist and its tracks, up to [`MAX_COLLECTION_TRACKS`].
+    pub async fn playlist(&self, id: &PlaylistId) -> Result<PlaylistView> {
+        let src = self.source_for(id.source())?;
+        let playlist = timed(src.playlist(id)).await?;
+        let mut tracks = Vec::new();
+        let mut next: Option<Continuation> = None;
+        let truncated = loop {
+            let page = timed(src.playlist_tracks(id, next.as_ref())).await?;
+            tracks.extend(page.items);
+            match page.next {
+                Some(_) if tracks.len() >= MAX_COLLECTION_TRACKS => break true,
+                Some(token) => next = Some(token),
+                None => break false,
+            }
+        };
+        let truncated = truncated || tracks.len() > MAX_COLLECTION_TRACKS;
+        tracks.truncate(MAX_COLLECTION_TRACKS);
+        self.remember(&tracks);
+        Ok(PlaylistView {
+            playlist,
+            tracks,
+            truncated,
+        })
+    }
+}
+
+/// Runs one source call with [`BROWSE_TIMEOUT`].
+async fn timed<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::time::timeout(BROWSE_TIMEOUT, f)
+        .await
+        .unwrap_or_else(|_| {
+            Err(Error::Network {
+                message: "the source took too long to answer".into(),
+            })
+        })
 }
