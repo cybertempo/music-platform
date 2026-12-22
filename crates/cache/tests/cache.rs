@@ -120,6 +120,7 @@ fn cfg(dir: &std::path::Path) -> AssetConfig {
         id: "track-1".into(),
         extension: "wav".into(),
         chunk_bytes: CHUNK,
+        head_bytes: 0,
         mime: "audio/wav".into(),
     }
 }
@@ -581,4 +582,152 @@ async fn an_intact_saved_file_reopens_without_refetching() {
     assert!(asset.progress().await.published);
     assert_eq!(&asset.read(0, 64).await.unwrap()[..], &data[..64]);
     assert_eq!(origin.requests(), before);
+}
+
+/// Origin whose fetch time grows with the size asked for (1 ms per 8 bytes), like a
+/// throttled stream, and which can serve a different first piece to simulate a source
+/// that changed between the head request and chunk 0.
+struct SlowOrigin {
+    data: Vec<u8>,
+    requests: AtomicUsize,
+    corrupt_head: bool,
+}
+
+struct SlowSource(Arc<SlowOrigin>);
+
+#[async_trait]
+impl Source for SlowSource {
+    async fn open(&self) -> Result<(AssetIdentity, Arc<dyn ChunkFetcher>), FetchError> {
+        let id = AssetIdentity {
+            source_key: "test:slow".into(),
+            content_length: self.0.data.len() as u64,
+        };
+        Ok((id, Arc::new(SlowFetcher(self.0.clone()))))
+    }
+}
+
+struct SlowFetcher(Arc<SlowOrigin>);
+
+#[async_trait]
+impl ChunkFetcher for SlowFetcher {
+    async fn fetch(&self, start: u64, end: u64) -> Result<Bytes, FetchError> {
+        self.0.requests.fetch_add(1, Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis((end - start + 1) / 8)).await;
+        let mut b = self.0.data[start as usize..=end as usize].to_vec();
+        if self.0.corrupt_head && start == 0 && (end + 1) < CHUNK {
+            b[0] ^= 0xff;
+        }
+        Ok(Bytes::from(b))
+    }
+}
+
+async fn open_slow(dir: &std::path::Path, origin: &Arc<SlowOrigin>) -> Arc<Asset> {
+    let cfg = AssetConfig {
+        head_bytes: HEAD,
+        ..cfg(dir)
+    };
+    Asset::open(cfg, Arc::new(SlowSource(origin.clone())))
+        .await
+        .unwrap()
+}
+
+const HEAD: u64 = 256;
+
+fn slow(corrupt_head: bool) -> Arc<SlowOrigin> {
+    Arc::new(SlowOrigin {
+        data: wav(),
+        requests: AtomicUsize::new(0),
+        corrupt_head,
+    })
+}
+
+#[tokio::test]
+async fn head_arrives_before_chunk_zero_and_matches_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = slow(false);
+    let asset = open_slow(dir.path(), &origin).await;
+    assert_eq!(asset.head_len().await, HEAD);
+
+    let t = std::time::Instant::now();
+    let early = asset.read_head(0, HEAD).await.unwrap();
+    let head_time = t.elapsed();
+    assert_eq!(&early[..], &origin.data[..HEAD as usize]);
+    // A 1024-byte chunk takes 128 ms here; the 256-byte head about 32 ms.
+    assert!(
+        head_time < Duration::from_millis(100),
+        "head took {head_time:?}"
+    );
+
+    // The rest of chunk 0 was already being fetched in the background.
+    let rest = asset.read(HEAD, CHUNK - HEAD).await.unwrap();
+    assert_eq!(&rest[..], &origin.data[HEAD as usize..CHUNK as usize]);
+    assert_eq!(origin.requests.load(Ordering::SeqCst), 2, "head + chunk 0");
+
+    // Once chunk 0 is cached, reads of the head come from disk.
+    asset.read_head(0, 10).await.unwrap();
+    assert_eq!(origin.requests.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn head_is_off_when_disabled_or_not_smaller_than_a_chunk() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = Origin::new(wav());
+    let asset = open(dir.path(), &origin).await; // head_bytes: 0
+    assert_eq!(asset.head_len().await, 0);
+    asset.read_head(0, 100).await.unwrap();
+    assert_eq!(origin.requests(), 1, "plain chunk 0 only");
+
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = AssetConfig {
+        head_bytes: CHUNK,
+        ..cfg(dir.path())
+    };
+    let asset = Asset::open(cfg, Arc::new(MemSource(Origin::new(wav()))))
+        .await
+        .unwrap();
+    assert_eq!(asset.head_len().await, 0);
+}
+
+#[tokio::test]
+async fn chunk_zero_that_differs_from_the_head_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = slow(true);
+    let asset = open_slow(dir.path(), &origin).await;
+    let proxy = Proxy::start(4).await.unwrap();
+    let h = proxy.register(asset.clone()).unwrap();
+
+    // The stream sent the (wrong) head, then must stop rather than continue with the
+    // real file: the body ends in an error, never as a complete spliced file.
+    let r = get(&h.url, None).await;
+    assert_eq!(r.status(), 200);
+    assert!(r.bytes().await.is_err(), "a spliced body must not complete");
+    assert_eq!(asset.head_epoch(), 1);
+
+    // The next attempt (the engine's retry) starts clean and gets the real file.
+    let again = asset.read(0, CHUNK).await.unwrap();
+    assert_eq!(&again[..], &origin.data[..CHUNK as usize]);
+    let r = get(&h.url, None).await;
+    assert_eq!(&r.bytes().await.unwrap()[..], &origin.data[..]);
+}
+
+#[tokio::test]
+async fn proxy_serves_the_head_first_and_the_whole_file_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let origin = slow(false);
+    let asset = open_slow(dir.path(), &origin).await;
+    let proxy = Proxy::start(4).await.unwrap();
+    let h = proxy.register(asset).unwrap();
+
+    let r = get(&h.url, None).await;
+    assert_eq!(r.status(), 200);
+    assert_eq!(&r.bytes().await.unwrap()[..], &origin.data[..]);
+    assert_eq!(
+        origin.requests.load(Ordering::SeqCst),
+        chunks(origin.data.len()) + 1,
+        "one extra request: the head"
+    );
+
+    // A seek past the head is unchanged.
+    let r = get(&h.url, Some("bytes=5000-5099")).await;
+    assert_eq!(&r.bytes().await.unwrap()[..], &origin.data[5000..5100]);
 }
