@@ -273,7 +273,12 @@ void main() {
   setUp(() {
     port = FakePort();
     backend = FakeBackend();
-    api = EngineAppApi(port, player: backend, now: () => 1000)..start();
+    api = EngineAppApi(
+      port,
+      player: backend,
+      now: () => 1000,
+      searchPause: Duration.zero,
+    )..start();
   });
 
   Future<void> settle() => Future<void>.delayed(Duration.zero);
@@ -369,6 +374,37 @@ void main() {
       'On this device',
     );
   });
+
+  test(
+    'typing fast searches only the finished words, and remembers only them',
+    () async {
+      final typing = EngineAppApi(
+        port,
+        player: backend,
+        searchPause: const Duration(milliseconds: 30),
+      )..start();
+      port.results = {
+        SearchKindDto.tracks: [
+          page('ytmusic', [SearchItemDto.track(t('gp'))]),
+        ],
+      };
+      final replies = [
+        for (final q in ['g', 'go', 'god', 'gods', 'gods plan'])
+          typing.commands.search(
+            commandId: q,
+            query: q,
+            kind: SearchKind.songs,
+          ),
+      ];
+      for (final r in await Future.wait(replies)) {
+        expect(r, isA<Ack>());
+      }
+      expect(port.calls.where((c) => c.startsWith('search ')).toList(), [
+        'search gods plan tracks null null',
+      ]);
+      expect(typing.recentSearches.current, ['gods plan']);
+    },
+  );
 
   test('an older search finishing late is dropped', () async {
     port.searchGate = Completer();

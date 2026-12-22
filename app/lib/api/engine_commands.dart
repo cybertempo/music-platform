@@ -289,6 +289,13 @@ class EngineCommands extends UnsupportedCommands {
     }
     final seq = ++_searchSeq;
     api.setSearchLoading(q, kind);
+    // Wait for typing to pause. A newer keystroke supersedes this search before
+    // it reaches the provider, so only the finished query is searched and
+    // remembered.
+    if (api.searchPause > Duration.zero) {
+      await Future<void>.delayed(api.searchPause);
+      if (seq != _searchSeq) return const Ack();
+    }
     return _run(() async {
       final pages = await Future.wait([for (final k in kinds) _e.search(q, k)]);
       // A newer search started while this one ran: drop these results.
