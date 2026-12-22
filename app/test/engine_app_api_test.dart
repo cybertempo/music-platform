@@ -5,6 +5,7 @@ import 'package:app_api/app_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_app/api/engine_app_api.dart';
 import 'package:music_app/api/engine_port.dart';
+import 'package:music_app/platform/crash_log.dart';
 import 'package:music_app/player/player_backend.dart';
 
 TrackDto t(String id, {String source = 'ytmusic'}) => TrackDto(
@@ -762,6 +763,59 @@ void main() {
     expect(h[2].error, ErrorCode.blocked_by_provider);
     expect(h[2].items, isEmpty);
   });
+
+  test(
+    'crash reports: listed in diagnostics, exported redacted, cancel',
+    () async {
+      expect(api.diagnostics.current, isA<Unsupported<Object>>());
+      expect(
+        (await api.commands.exportDiagnostics(
+          commandId: '0',
+        ) as Rejected).reason,
+        ErrorCode.unsupported,
+      );
+
+      String? exported;
+      var accept = true;
+      final withLog = EngineAppApi(
+        port,
+        player: backend,
+        appVersion: '0.1.0',
+        osLabel: 'android 16',
+        crashEntries: () async => const [
+          CrashEntry(
+            kind: 'Closed unexpectedly (native crash)',
+            timeMs: 1000,
+            text: 'signal 11 near https://rr1.googlevideo.com/v?sig=SECRET',
+          ),
+        ],
+        exportText: (t) async {
+          exported = t;
+          return accept;
+        },
+      )..start();
+      await settle();
+      final d =
+          (withLog.diagnostics.current as Supported).value
+              as List<({bool pass, String detail})>;
+      expect(d.single.pass, isFalse);
+      expect(
+        d.single.detail,
+        startsWith('Closed unexpectedly (native crash) · '),
+      );
+
+      expect(
+        await withLog.commands.exportDiagnostics(commandId: '1'),
+        isA<Ack>(),
+      );
+      expect(exported, contains('signal 11'));
+      expect(exported, isNot(contains('SECRET')));
+
+      accept = false;
+      final r = await withLog.commands.exportDiagnostics(commandId: '2');
+      expect((r as Rejected).reason, ErrorCode.cancelled);
+    },
+  );
 
   test('features not built yet say so', () async {
     final r = await api.commands.setEq(commandId: '1', enabled: true);
