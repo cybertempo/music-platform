@@ -1042,6 +1042,54 @@ impl Library {
         Ok(())
     }
 
+    // ---- background song info ----------------------------------------------------
+
+    /// A stored lookup: `Some(value)` if found, `None` for a remembered miss, plus
+    /// when it was fetched (Unix ms). Nothing stored returns `Ok(None)`.
+    pub fn enrichment<T: DeserializeOwned>(
+        &self,
+        kind: &str,
+        key: &str,
+    ) -> Result<Option<(Option<T>, i64)>> {
+        let row: Option<(bool, Option<String>, i64)> = self
+            .conn()
+            .query_row(
+                "SELECT found, json, fetched_at FROM enrichment WHERE kind = ?1 AND key = ?2",
+                params![kind, key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(db)?;
+        let Some((found, value, at)) = row else {
+            return Ok(None);
+        };
+        let value = match (found, value.as_deref()) {
+            (true, Some(v)) => Some(parse(v)?),
+            _ => None,
+        };
+        Ok(Some((value, at)))
+    }
+
+    /// Stores a lookup's result; `None` remembers a miss.
+    pub fn set_enrichment<T: Serialize>(
+        &self,
+        kind: &str,
+        key: &str,
+        value: Option<&T>,
+    ) -> Result<()> {
+        let v = value.map(json).transpose()?;
+        self.conn()
+            .execute(
+                "INSERT INTO enrichment (kind, key, found, json, fetched_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(kind, key) DO UPDATE
+                 SET found = ?3, json = ?4, fetched_at = ?5",
+                params![kind, key, v.is_some(), v, now_ms()],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
     fn ids(&self, sql: &str) -> Result<Vec<TrackId>> {
         let conn = self.conn();
         let mut st = conn.prepare(sql).map_err(db)?;

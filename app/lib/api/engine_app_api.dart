@@ -221,6 +221,8 @@ class EngineAppApi implements AppApi {
   // ---- albums, artists, playlists -------------------------------------------------
 
   final _albums = <String, Value<Album?>>{};
+  final _lyrics = <String, Value<Lyrics>>{};
+  final _lyricsAsked = <String>{};
   final _artists = <String, Value<Artist?>>{};
   final _playlists = <String, Value<Playlist?>>{};
   final _collectionTrackIds = <String, List<String>>{};
@@ -1061,7 +1063,36 @@ class EngineAppApi implements AppApi {
     state: Connection.online,
     lastChange: 0,
   ));
+  static const noLyrics = (
+    plain: null,
+    lines: <LyricLine>[],
+    sourceLabel: '',
+    offsetMs: 0,
+  );
+
+  /// Empty at first; filled when the engine finds the words (stored ones come back
+  /// at once). A failed lookup is asked again the next time the lyrics are read.
   @override
-  Read<Lyrics> lyrics(String trackId) =>
-      fixed((plain: null, lines: const [], sourceLabel: '', offsetMs: 0));
+  Read<Lyrics> lyrics(String trackId) {
+    final v = _lyrics.putIfAbsent(trackId, () => Value<Lyrics>(noLyrics));
+    if (_lyricsAsked.add(trackId)) {
+      port
+          .lyrics(trackId)
+          .then(
+            (d) => v.set(lyricsView(d)),
+            onError: (Object _) => _lyricsAsked.remove(trackId),
+          );
+    }
+    return v;
+  }
+
+  static Lyrics lyricsView(LyricsDto d) => (
+    plain: d.plain,
+    lines: List.unmodifiable([
+      for (final l in d.lines)
+        (startMs: l.startMs, text: l.text, secondLine: null),
+    ]),
+    sourceLabel: d.sourceLabel,
+    offsetMs: 0,
+  );
 }

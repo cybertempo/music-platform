@@ -8,6 +8,7 @@ import 'api/commands.dart';
 import 'api/dto.dart';
 import 'api/engine.dart';
 import 'api/host.dart';
+import 'api/info.dart';
 import 'api/local.dart';
 
 import 'dart:async';
@@ -170,6 +171,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LocalFolderDto> dco_decode_list_local_folder_dto(dynamic raw);
 
   @protected
+  List<LyricLineDto> dco_decode_list_lyric_line_dto(dynamic raw);
+
+  @protected
   Uint64List dco_decode_list_prim_u_64_strict(dynamic raw);
 
   @protected
@@ -192,6 +196,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalFolderDto dco_decode_local_folder_dto(dynamic raw);
+
+  @protected
+  LyricLineDto dco_decode_lyric_line_dto(dynamic raw);
+
+  @protected
+  LyricsDto dco_decode_lyrics_dto(dynamic raw);
 
   @protected
   MediaSourceDto dco_decode_media_source_dto(dynamic raw);
@@ -434,6 +444,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LyricLineDto> sse_decode_list_lyric_line_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint64List sse_decode_list_prim_u_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -464,6 +479,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LocalFolderDto sse_decode_local_folder_dto(SseDeserializer deserializer);
+
+  @protected
+  LyricLineDto sse_decode_lyric_line_dto(SseDeserializer deserializer);
+
+  @protected
+  LyricsDto sse_decode_lyrics_dto(SseDeserializer deserializer);
 
   @protected
   MediaSourceDto sse_decode_media_source_dto(SseDeserializer deserializer);
@@ -767,6 +788,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_lyric_line_dto(
+    List<LyricLineDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_64_strict(
     Uint64List self,
     SseSerializer serializer,
@@ -810,6 +837,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     LocalFolderDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_lyric_line_dto(LyricLineDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_lyrics_dto(LyricsDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_media_source_dto(

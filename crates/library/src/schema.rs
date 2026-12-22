@@ -90,6 +90,18 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         value        TEXT NOT NULL
     );
     "#,
+    // 2: background song info (lyrics first). `found = 0` remembers a miss so the
+    // service isn't asked again until it is retried; errors are never stored.
+    r#"
+    CREATE TABLE enrichment (
+        kind         TEXT NOT NULL,
+        key          TEXT NOT NULL,
+        found        INTEGER NOT NULL,
+        json         TEXT,
+        fetched_at   INTEGER NOT NULL,
+        PRIMARY KEY (kind, key)
+    );
+    "#,
 ];
 
 pub const LATEST: u32 = MIGRATIONS.len() as u32;

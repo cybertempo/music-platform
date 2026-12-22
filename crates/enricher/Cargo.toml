@@ -1,0 +1,23 @@
+[package]
+name = "music-enricher"
+description = "Background song info from open sources (lyrics first). Polite: rate-limited, honest User-Agent, no listening history sent."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tracing.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+
+[dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
+tokio = { workspace = true, features = ["net"] }
+
+[lints]
+workspace = true

@@ -11,6 +11,7 @@ members = [
     "crates/library",
     "crates/resolver-host",
     "crates/source-ytmusic",
+    "crates/enricher",
     "app/rust",
     # Phase 2: "crates/downloads", "crates/eq",
     # Phase 4: "crates/hub-client", "server",
@@ -33,6 +34,7 @@ resolver-host = { path = "crates/resolver-host" }
 source-ytmusic = { path = "crates/source-ytmusic" }
 source-local = { path = "crates/source-local" }
 resolver-ytdlp = { path = "crates/resolver-ytdlp" }
+music-enricher = { path = "crates/enricher" }
 async-trait  = "0.1.89"
 serde        = { version = "1.0", features = ["derive"] }
 serde_json   = "1.0"

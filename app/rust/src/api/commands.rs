@@ -21,7 +21,7 @@ pub(crate) fn invalid(message: impl Into<String>) -> BridgeError {
     }
 }
 
-fn track_id(id: &str) -> Result<TrackId, BridgeError> {
+pub(crate) fn track_id(id: &str) -> Result<TrackId, BridgeError> {
     id.parse()
         .map_err(|_| invalid(format!("not a track id: {id}")))
 }
