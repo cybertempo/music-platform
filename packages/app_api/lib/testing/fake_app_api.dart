@@ -149,6 +149,24 @@ class FakeAppApi implements AppApi {
   late final _recentSearches = _value<List<String>>(<String>[]);
   @override
   Read<List<String>> get recentSearches => _recentSearches;
+  MediaItem _albumItem(TrackView t) => (
+    kind: MediaKind.album,
+    id: t.album.albumId!,
+    title: t.album.title,
+    romanizedTitle: null,
+    subtitle: '2026',
+    artwork: t.artwork,
+    track: null,
+  );
+  MediaItem _artistItem(TrackView t) => (
+    kind: MediaKind.artist,
+    id: t.artists.first.artistId,
+    title: t.artists.first.name,
+    romanizedTitle: t.artists.first.romanizedName,
+    subtitle: 'Artist',
+    artwork: t.artwork,
+    track: null,
+  );
   final _artist = <String, _Value<Artist?>>{};
   @override
   Read<Artist?> artist(String artistId) => _artist.putIfAbsent(artistId, () {
@@ -165,11 +183,25 @@ class FakeAppApi implements AppApi {
               name: a.name,
               romanizedName: a.romanizedName,
               artwork: tracks.first.artwork,
-              topTracks: tracks,
-              albums: tracks.map((t) => t.album.title).toSet().toList(),
+              topTracks: tracks.take(3).toList(),
+              albums: {
+                for (final t in tracks)
+                  if (t.album.albumId != null &&
+                      t.album.albumId != _catalog[8].album.albumId)
+                    t.album.albumId!: _albumItem(t),
+              }.values.toList(),
               singles: [],
-              appearsOn: [],
-              relatedArtists: [],
+              appearsOn: [
+                if (artistId == samples.first.artists.first.artistId)
+                  _albumItem(_catalog[8]),
+              ],
+              relatedArtists: [
+                _artistItem(
+                  samples.firstWhere(
+                    (t) => t.artists.first.artistId != artistId,
+                  ),
+                ),
+              ],
               blocked: false,
             ),
     );
@@ -1697,14 +1729,22 @@ class _Commands implements Commands {
     required int startIndex,
     required bool shuffle,
   }) async {
-    final p = f.playlist(id).current;
-    if (p == null ||
-        p.entries.isEmpty ||
-        startIndex < 0 ||
-        startIndex >= p.entries.length)
+    final tracks = switch (kind) {
+      'album' => f.album(id).current?.tracks,
+      'playlist' =>
+        f.playlist(id).current?.entries.map((e) => e.track).toList(),
+      _ => null,
+    };
+    if (tracks == null || startIndex < 0 || startIndex >= tracks.length)
       return invalid;
+    final rows = [for (final t in tracks) f._make(t)];
+    if (shuffle) rows.shuffle();
+    final first = rows[startIndex].track;
+    if (!f._available(first)) return f._outage;
+    if (first.availability == Availability.unavailable)
+      return Rejected(ErrorCode.unavailable, first.reason ?? 'Unavailable');
     f._edit(
-      [for (final e in p.entries) f._make(e.track)],
+      rows,
       index: startIndex,
       shuffle: shuffle ? Shuffle.tracks : Shuffle.off,
     );

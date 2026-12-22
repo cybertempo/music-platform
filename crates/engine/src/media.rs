@@ -88,6 +88,7 @@ impl Media {
             id: id.clone(),
             extension: extension(stream.container).into(),
             chunk_bytes,
+            head_bytes: music_cache::HEAD_BYTES,
             mime: mime(stream.container, stream.codec).into(),
         };
         let source = Arc::new(ResolverSource {

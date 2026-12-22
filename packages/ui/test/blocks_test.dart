@@ -50,7 +50,7 @@ void main() {
           await t.pumpWidget(
             MaterialApp(
               debugShowCheckedModeBanner: false,
-              theme: skin(Brightness.dark, oled: oled, accent: profile.accent),
+              theme: skin(Brightness.dark, oled: oled, profile: profile),
               home: Scaffold(
                 body: player
                     ? l.block(Slot.player)
@@ -96,6 +96,17 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'albumPane': (c, l) => albumPane(
+      l,
+      l.api
+          .artist(samples.first.artists.first.artistId)
+          .current!
+          .appearsOn
+          .single
+          .id,
+    ),
+    'artistPane': (c, l) => artistPane(l, samples.first.artists.first.artistId),
+    'playlistPane': (c, l) => playlistPane(l, 'drive'),
     'artwork': (c, l) =>
         l.parts.artwork(c, l, l.api.playback.current.track!, 160),
     'meta': (c, l) => l.parts.meta(c, l, l.api.playback.current.track!, true),
