@@ -1,7 +1,6 @@
 //! Which plugins this build registers, and where their files live. Not part of the
 //! Dart API: nothing here is visible to flutter_rust_bridge.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use music_core::{HostEnv, Result};
@@ -38,19 +37,11 @@ fn add(reg: Registry, what: &str, f: impl FnOnce(Registry) -> Result<Registry>) 
     }
 }
 
-/// The listener's music folders, minus the app's own downloads folder: the library
-/// already lists those songs as saved, so scanning it would show them twice.
+/// The local source starts with no folders: [`crate::folders::Folders`] sets them from
+/// the saved list. The app's own downloads folder is always skipped, since the library
+/// already lists those songs as saved.
 fn local_source(env: &HostEnv) -> Option<Arc<LocalSource>> {
-    let roots: Vec<PathBuf> = env
-        .library_dirs
-        .iter()
-        .filter(|d| **d != env.music_root)
-        .cloned()
-        .collect();
-    if roots.is_empty() {
-        return None;
-    }
-    match LocalSource::new(roots, env.cache_dir.join("art")) {
+    match LocalSource::new(Vec::new(), env.cache_dir.join("art")) {
         Ok(s) => Some(Arc::new(s.excluding(vec![env.music_root.clone()]))),
         Err(e) => {
             tracing::error!(error = %e, "local source unavailable");
@@ -142,6 +133,7 @@ mod tests {
 
     use super::*;
     use music_core::{DeviceId, Os};
+    use std::path::PathBuf;
 
     fn env(dir: &std::path::Path, library: Vec<PathBuf>) -> HostEnv {
         HostEnv {
@@ -155,21 +147,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn no_local_source_when_only_the_downloads_folder_is_listed() {
-        let dir = tempfile::tempdir().unwrap();
-        let e = env(dir.path(), vec![dir.path().join("Music/Luma")]);
-        let (_, local) = registry(&e, Registry::new());
-        assert!(local.is_none());
-    }
-
     #[tokio::test]
-    async fn local_source_skips_the_downloads_folder() {
+    async fn local_source_is_registered_and_skips_the_downloads_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let e = env(dir.path(), vec![dir.path().join("Music")]);
+        let e = env(dir.path(), vec![]);
         let (reg, local) = registry(&e, Registry::new());
         let local = local.unwrap();
         assert!(reg.resolvers().iter().any(|r| r.id() == "local"));
+        local.set_roots(vec![dir.path().join("Music")]);
         // An empty file is unreadable, which is enough to see what the scan visits.
         std::fs::create_dir_all(dir.path().join("Music/Luma")).unwrap();
         std::fs::write(dir.path().join("Music/Luma/saved.mp3"), b"").unwrap();

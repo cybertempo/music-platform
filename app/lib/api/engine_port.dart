@@ -3,6 +3,8 @@ import '../src/rust/api/commands.dart'
     show EndBehaviourDto, RepeatDto, SearchKindDto, SourceResultsDto;
 import '../src/rust/api/dto.dart';
 import '../src/rust/api/engine.dart' as rust_engine;
+import '../src/rust/api/local.dart' as rust_local;
+import '../src/rust/api/local.dart' show LocalFolderDto;
 
 export '../src/rust/api/commands.dart'
     show
@@ -23,6 +25,7 @@ export '../src/rust/api/commands.dart'
         SearchKindDto,
         SourceResultsDto;
 export '../src/rust/api/dto.dart';
+export '../src/rust/api/local.dart' show LocalFolderDto;
 
 /// Everything [EngineAppApi] needs from the Rust engine. The production
 /// implementation is [FrbEnginePort]; tests use a fake, so the adapter's logic
@@ -68,6 +71,14 @@ abstract interface class EnginePort {
 
   String uiPrefsJson();
   void setUiPref(String key, String? valueJson);
+
+  /// The music folders now and after every change (scan progress included).
+  Stream<List<LocalFolderDto>> localFolderEvents();
+
+  /// Adds a folder by path (from the shell's picker) and returns its ID.
+  Future<String> addLocalFolder(String path);
+  Future<void> removeLocalFolder(String folderId);
+  Future<void> rescanLocalFolder(String folderId);
 }
 
 class FrbEnginePort implements EnginePort {
@@ -177,4 +188,17 @@ class FrbEnginePort implements EnginePort {
   @override
   void setUiPref(String key, String? valueJson) =>
       rust.setUiPref(key: key, valueJson: valueJson);
+
+  @override
+  Stream<List<LocalFolderDto>> localFolderEvents() =>
+      rust_local.localFoldersEvents();
+  @override
+  Future<String> addLocalFolder(String path) =>
+      rust_local.addLocalFolder(path: path);
+  @override
+  Future<void> removeLocalFolder(String folderId) =>
+      rust_local.removeLocalFolder(folderId: folderId);
+  @override
+  Future<void> rescanLocalFolder(String folderId) =>
+      rust_local.rescanLocalFolder(folderId: folderId);
 }

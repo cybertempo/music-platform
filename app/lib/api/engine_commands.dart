@@ -30,6 +30,36 @@ class EngineCommands extends UnsupportedCommands {
 
   static BigInt _entry(String id) => BigInt.parse(id);
 
+  // ---- local folders -------------------------------------------------------------
+
+  /// The shell opens the picker; the chosen path goes straight to the engine.
+  @override
+  Future<Reply> addLocalFolder({required String commandId}) async {
+    final pick = api.pickFolder;
+    if (pick == null) return unsupported;
+    final String? path;
+    try {
+      path = await pick();
+    } on Object catch (e) {
+      return Rejected(ErrorCode.internal, '$e');
+    }
+    if (path == null) return const Rejected(ErrorCode.cancelled);
+    final chosen = path;
+    return _run(() => _e.addLocalFolder(chosen));
+  }
+
+  @override
+  Future<Reply> removeLocalFolder({
+    required String commandId,
+    required String folderId,
+  }) => _run(() => _e.removeLocalFolder(folderId));
+
+  @override
+  Future<Reply> rescanLocalFolder({
+    required String commandId,
+    required String folderId,
+  }) => _run(() => _e.rescanLocalFolder(folderId));
+
   // ---- playback ------------------------------------------------------------------
 
   /// A track from the search results plays with the rest of the results after

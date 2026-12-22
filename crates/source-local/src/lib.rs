@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
@@ -60,13 +61,40 @@ pub struct ScanReport {
     pub missing_roots: usize,
 }
 
+/// A scan in progress: files read out of files found.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScanProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+/// What one folder holds after the last scan.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FolderStats {
+    pub tracks: usize,
+    pub unreadable: usize,
+    /// The folder was missing or not a folder at the last scan.
+    pub missing: bool,
+}
+
+#[derive(Default)]
+struct Progress {
+    scanning: AtomicBool,
+    done: AtomicUsize,
+    total: AtomicUsize,
+}
+
 pub struct LocalSource {
     id: SourceId,
-    roots: Vec<PathBuf>,
+    roots: RwLock<Vec<PathBuf>>,
     art_dir: PathBuf,
     excluded: Vec<PathBuf>,
     index: Arc<RwLock<Index>>,
     missing: Arc<RwLock<usize>>,
+    stats: RwLock<HashMap<PathBuf, FolderStats>>,
+    progress: Arc<Progress>,
+    /// One scan at a time; a second request waits and then scans the latest roots.
+    scan_lock: tokio::sync::Mutex<()>,
 }
 
 impl LocalSource {
@@ -74,12 +102,41 @@ impl LocalSource {
     pub fn new(roots: Vec<PathBuf>, art_dir: PathBuf) -> Result<Self> {
         Ok(Self {
             id: SourceId::new("local")?,
-            roots,
+            roots: RwLock::new(roots),
             art_dir,
             excluded: Vec::new(),
             index: Arc::default(),
             missing: Arc::default(),
+            stats: RwLock::default(),
+            progress: Arc::default(),
+            scan_lock: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// The folders scanned, in order.
+    pub fn roots(&self) -> Vec<PathBuf> {
+        self.roots.read().map(|r| r.clone()).unwrap_or_default()
+    }
+
+    /// Replaces the folders. Takes effect at the next [`LocalSource::rescan`].
+    pub fn set_roots(&self, roots: Vec<PathBuf>) {
+        if let Ok(mut r) = self.roots.write() {
+            *r = roots;
+        }
+    }
+
+    /// `Some` while a scan runs.
+    pub fn scan_progress(&self) -> Option<ScanProgress> {
+        let p = &self.progress;
+        p.scanning.load(Ordering::SeqCst).then(|| ScanProgress {
+            done: p.done.load(Ordering::SeqCst),
+            total: p.total.load(Ordering::SeqCst),
+        })
+    }
+
+    /// Per-folder results of the last scan; folders not scanned yet are absent.
+    pub fn folder_stats(&self) -> HashMap<PathBuf, FolderStats> {
+        self.stats.read().map(|s| s.clone()).unwrap_or_default()
     }
 
     /// Folders inside the roots to leave out, such as the app's own downloads folder,
@@ -91,18 +148,26 @@ impl LocalSource {
 
     /// Rescans every root on a blocking thread and replaces the index.
     pub async fn rescan(&self) -> Result<ScanReport> {
-        let roots = self.roots.clone();
+        let _one = self.scan_lock.lock().await;
+        let roots = self.roots();
         let art_dir = self.art_dir.clone();
         let excluded = self.excluded.clone();
         let source = self.id.clone();
-        let (index, report) =
-            tokio::task::spawn_blocking(move || scan(&source, &roots, &excluded, &art_dir))
-                .await
-                .map_err(|e| Error::Internal {
-                    message: format!("scan task failed: {e}"),
-                })?;
+        let progress = Arc::clone(&self.progress);
+        progress.done.store(0, Ordering::SeqCst);
+        progress.total.store(0, Ordering::SeqCst);
+        progress.scanning.store(true, Ordering::SeqCst);
+        let result = tokio::task::spawn_blocking(move || {
+            scan(&source, &roots, &excluded, &art_dir, &progress)
+        })
+        .await;
+        self.progress.scanning.store(false, Ordering::SeqCst);
+        let (index, report, stats) = result.map_err(|e| Error::Internal {
+            message: format!("scan task failed: {e}"),
+        })?;
         *self.index.write().map_err(|_| poisoned())? = index;
         *self.missing.write().map_err(|_| poisoned())? = report.missing_roots;
+        *self.stats.write().map_err(|_| poisoned())? = stats;
         Ok(report)
     }
 
@@ -334,12 +399,18 @@ fn scan(
     roots: &[PathBuf],
     excluded: &[PathBuf],
     art_dir: &Path,
-) -> (Index, ScanReport) {
+    progress: &Progress,
+) -> (Index, ScanReport, HashMap<PathBuf, FolderStats>) {
     let mut index = Index::default();
     let mut report = ScanReport::default();
-    for root in roots {
+    let mut stats: HashMap<PathBuf, FolderStats> = HashMap::new();
+    // First find every audio file (fast), so progress has a total; then read tags.
+    let mut found: Vec<(usize, PathBuf)> = Vec::new();
+    for (r, root) in roots.iter().enumerate() {
+        let st = stats.entry(root.clone()).or_default();
         if !root.is_dir() {
             report.missing_roots += 1;
+            st.missing = true;
             continue;
         }
         let walk = walkdir::WalkDir::new(root)
@@ -351,10 +422,17 @@ fn scan(
                     || (!is_hidden(e.file_name()) && !excluded.iter().any(|x| e.path() == x))
             });
         for entry in walk.filter_map(std::result::Result::ok) {
-            let path = entry.path();
-            if !entry.file_type().is_file() || !is_audio(path) {
-                continue;
+            if entry.file_type().is_file() && is_audio(entry.path()) {
+                found.push((r, entry.into_path()));
+                progress.total.store(found.len(), Ordering::SeqCst);
             }
+        }
+    }
+    for (r, path) in &found {
+        let path = path.as_path();
+        let root = &roots[*r];
+        {
+            progress.done.fetch_add(1, Ordering::SeqCst);
             match read_track(source, path, art_dir) {
                 Ok((track, lyrics)) => {
                     let id = track.id.clone();
@@ -370,6 +448,7 @@ fn scan(
                     .join(" ")
                     .to_lowercase();
                     index.order.push(id.clone());
+                    stats.entry(root.clone()).or_default().tracks += 1;
                     index.entries.insert(
                         id,
                         Entry {
@@ -382,13 +461,14 @@ fn scan(
                 }
                 Err(e) => {
                     report.unreadable += 1;
+                    stats.entry(root.clone()).or_default().unreadable += 1;
                     tracing::debug!(error = %e, "unreadable local file");
                 }
             }
         }
     }
     report.tracks = index.order.len();
-    (index, report)
+    (index, report, stats)
 }
 
 #[async_trait]
@@ -413,7 +493,8 @@ impl MusicSource for LocalSource {
 
     fn availability(&self) -> Availability {
         let missing = self.missing.read().map(|m| *m).unwrap_or(0);
-        if !self.roots.is_empty() && missing == self.roots.len() {
+        let roots = self.roots.read().map(|r| r.len()).unwrap_or(0);
+        if roots != 0 && missing == roots {
             Availability::Degraded {
                 reason: "music folders not found".into(),
             }
@@ -764,6 +845,39 @@ mod tests {
         all.sort();
         assert!(!all.contains(&"മഴ".to_string()));
         assert!(all.contains(&"untagged song".to_string()));
+    }
+
+    #[tokio::test]
+    async fn folders_can_change_and_report_per_folder_results() {
+        let f = fixture();
+        let film = f.music.join("Film songs");
+        let gone = f.music.join("not here");
+        let src = LocalSource::new(vec![film.clone()], f.art.clone()).unwrap();
+        assert!(src.scan_progress().is_none());
+        assert_eq!(src.rescan().await.unwrap().tracks, 1);
+        assert_eq!(
+            src.folder_stats()[&film],
+            FolderStats {
+                tracks: 1,
+                unreadable: 0,
+                missing: false
+            }
+        );
+
+        src.set_roots(vec![f.music.clone(), gone.clone()]);
+        assert_eq!(src.roots(), vec![f.music.clone(), gone.clone()]);
+        let r = src.rescan().await.unwrap();
+        assert_eq!((r.tracks, r.unreadable, r.missing_roots), (3, 1, 1));
+        let stats = src.folder_stats();
+        assert_eq!(stats[&f.music].tracks, 3);
+        assert_eq!(stats[&f.music].unreadable, 1);
+        assert!(stats[&gone].missing);
+        assert!(!stats.contains_key(&film), "old folder dropped");
+        assert!(src.scan_progress().is_none(), "not scanning after it ends");
+
+        src.set_roots(vec![]);
+        src.rescan().await.unwrap();
+        assert_eq!(src.track_count(), 0);
     }
 
     #[test]
