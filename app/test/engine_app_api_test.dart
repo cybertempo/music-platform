@@ -21,6 +21,24 @@ TrackDto t(String id, {String source = 'ytmusic'}) => TrackDto(
 
 class FakePort implements EnginePort {
   final events$ = StreamController<EngineEventDto>.broadcast();
+  final folders$ = StreamController<List<LocalFolderDto>>.broadcast();
+  final addedPaths = <String>[];
+
+  @override
+  Stream<List<LocalFolderDto>> localFolderEvents() => folders$.stream;
+  @override
+  Future<String> addLocalFolder(String path) async {
+    check('addLocalFolder');
+    addedPaths.add(path);
+    return 'f1';
+  }
+
+  @override
+  Future<void> removeLocalFolder(String folderId) async =>
+      check('removeLocalFolder $folderId');
+  @override
+  Future<void> rescanLocalFolder(String folderId) async =>
+      check('rescanLocalFolder $folderId');
   final calls = <String>[];
   QueueDto queue = QueueDto(
     revision: BigInt.zero,
@@ -479,6 +497,76 @@ void main() {
     expect(tile.items.single.track.offlineState, OfflineState.ready);
     await api.commands.unlike(commandId: '3', trackId: 'ytmusic:a');
     expect(api.library.current.likedSongs, isEmpty);
+  });
+
+  test('music folders follow the engine and the commands reach it', () async {
+    port.folders$.add([
+      LocalFolderDto(
+        folderId: 'f1',
+        displayLabel: 'Music',
+        trackCount: 12,
+        lastScanMs: 5000,
+        scanning: true,
+        progress: 0.5,
+        errors: const ['unreadable_files:2'],
+      ),
+    ]);
+    await settle();
+    final f = api.localFolders.current.single;
+    expect(f.folderId, 'f1');
+    expect(f.displayLabel, 'Music');
+    expect(f.trackCount, 12);
+    expect(f.lastScan, 5000);
+    expect(f.scanning, isTrue);
+    expect(f.progress, 0.5);
+    expect(f.errors, ['unreadable_files:2']);
+
+    expect(
+      await api.commands.rescanLocalFolder(commandId: '1', folderId: 'f1'),
+      isA<Ack>(),
+    );
+    expect(
+      await api.commands.removeLocalFolder(commandId: '2', folderId: 'f1'),
+      isA<Ack>(),
+    );
+    expect(
+      port.calls,
+      containsAll(['rescanLocalFolder f1', 'removeLocalFolder f1']),
+    );
+
+    port.fail = const BridgeError(
+      kind: 'not_found',
+      message: 'No such folder.',
+      retryable: false,
+    );
+    final r = await api.commands.rescanLocalFolder(
+      commandId: '3',
+      folderId: 'x',
+    );
+    expect((r as Rejected).reason, ErrorCode.not_found);
+  });
+
+  test('adding a folder needs a picker; cancelling is not an error', () async {
+    // No picker (Android today): unsupported.
+    final none = await api.commands.addLocalFolder(commandId: '1');
+    expect((none as Rejected).reason, ErrorCode.unsupported);
+
+    String? chosen = '/Users/me/Music/Old';
+    final withPicker = EngineAppApi(
+      port,
+      player: backend,
+      pickFolder: () async => chosen,
+    )..start();
+    expect(
+      await withPicker.commands.addLocalFolder(commandId: '2'),
+      isA<Ack>(),
+    );
+    expect(port.addedPaths, ['/Users/me/Music/Old']);
+
+    chosen = null;
+    final cancelled = await withPicker.commands.addLocalFolder(commandId: '3');
+    expect((cancelled as Rejected).reason, ErrorCode.cancelled);
+    expect(port.addedPaths, hasLength(1));
   });
 
   test('opening an album fills it in and plays from the tapped row', () async {

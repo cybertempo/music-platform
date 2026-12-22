@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:ui/ui.dart';
@@ -29,7 +30,14 @@ Future<void> main() async {
   });
   final backend = MediaKitBackend();
   await PlayerBridge(backend).start();
-  final api = EngineAppApi(const FrbEnginePort(), player: backend)..start();
+  final api = EngineAppApi(
+    const FrbEnginePort(),
+    player: backend,
+    // Android needs the media permission flow first, so no picker there yet.
+    pickFolder: Platform.isAndroid
+        ? null
+        : () => getDirectoryPath(confirmButtonText: 'Add folder'),
+  )..start();
   runApp(MusicApp(api: api));
 }
 
@@ -58,7 +66,9 @@ Future<EngineConfig> engineConfig() async {
     // Desktop: the listener's Music folder (the app's own downloads inside it are
     // skipped by the engine). Android needs a media permission first, so for now it
     // lists only the downloads folder, which means no local scan there yet.
-    libraryDirs: [Platform.isAndroid ? musicRoot : Directory(musicRoot).parent.path],
+    libraryDirs: [
+      Platform.isAndroid ? musicRoot : Directory(musicRoot).parent.path,
+    ],
   );
 }
 

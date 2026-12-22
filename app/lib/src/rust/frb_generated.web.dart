@@ -11,6 +11,7 @@ import 'api/commands.dart';
 import 'api/dto.dart';
 import 'api/engine.dart';
 import 'api/host.dart';
+import 'api/local.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -43,6 +44,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<EngineEventDto> dco_decode_StreamSink_engine_event_dto_Sse(
     dynamic raw,
   );
+
+  @protected
+  RustStreamSink<List<LocalFolderDto>>
+  dco_decode_StreamSink_list_local_folder_dto_Sse(dynamic raw);
 
   @protected
   RustStreamSink<PlayerCommandDto> dco_decode_StreamSink_player_command_dto_Sse(
@@ -78,6 +83,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HostStreamDto dco_decode_box_autoadd_host_stream_dto(dynamic raw);
+
+  @protected
+  PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
   MediaSourceDto dco_decode_box_autoadd_media_source_dto(dynamic raw);
@@ -119,6 +127,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_32(dynamic raw);
 
   @protected
+  double dco_decode_f_64(dynamic raw);
+
+  @protected
   HostCodecDto dco_decode_host_codec_dto(dynamic raw);
 
   @protected
@@ -158,6 +169,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<HostCodecDto> dco_decode_list_host_codec_dto(dynamic raw);
 
   @protected
+  List<LocalFolderDto> dco_decode_list_local_folder_dto(dynamic raw);
+
+  @protected
   Uint64List dco_decode_list_prim_u_64_strict(dynamic raw);
 
   @protected
@@ -179,6 +193,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TrackDto> dco_decode_list_track_dto(dynamic raw);
 
   @protected
+  LocalFolderDto dco_decode_local_folder_dto(dynamic raw);
+
+  @protected
   MediaSourceDto dco_decode_media_source_dto(dynamic raw);
 
   @protected
@@ -186,6 +203,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeError? dco_decode_opt_box_autoadd_bridge_error(dynamic raw);
+
+  @protected
+  PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
@@ -268,6 +288,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<List<LocalFolderDto>>
+  sse_decode_StreamSink_list_local_folder_dto_Sse(SseDeserializer deserializer);
+
+  @protected
   RustStreamSink<PlayerCommandDto> sse_decode_StreamSink_player_command_dto_Sse(
     SseDeserializer deserializer,
   );
@@ -307,6 +331,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   HostStreamDto sse_decode_box_autoadd_host_stream_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   MediaSourceDto sse_decode_box_autoadd_media_source_dto(
@@ -350,6 +377,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double sse_decode_f_32(SseDeserializer deserializer);
+
+  @protected
+  double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
   HostCodecDto sse_decode_host_codec_dto(SseDeserializer deserializer);
@@ -401,6 +431,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<LocalFolderDto> sse_decode_list_local_folder_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint64List sse_decode_list_prim_u_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -430,6 +465,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TrackDto> sse_decode_list_track_dto(SseDeserializer deserializer);
 
   @protected
+  LocalFolderDto sse_decode_local_folder_dto(SseDeserializer deserializer);
+
+  @protected
   MediaSourceDto sse_decode_media_source_dto(SseDeserializer deserializer);
 
   @protected
@@ -439,6 +477,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeError? sse_decode_opt_box_autoadd_bridge_error(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
@@ -536,6 +577,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_list_local_folder_dto_Sse(
+    RustStreamSink<List<LocalFolderDto>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_player_command_dto_Sse(
     RustStreamSink<PlayerCommandDto> self,
     SseSerializer serializer,
@@ -583,6 +630,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_host_stream_dto(
     HostStreamDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_i_64(
+    PlatformInt64 self,
     SseSerializer serializer,
   );
 
@@ -647,6 +700,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_host_codec_dto(HostCodecDto self, SseSerializer serializer);
 
   @protected
@@ -707,6 +763,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_local_folder_dto(
+    List<LocalFolderDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_64_strict(
     Uint64List self,
     SseSerializer serializer,
@@ -746,6 +808,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_track_dto(List<TrackDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_local_folder_dto(
+    LocalFolderDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_media_source_dto(
     MediaSourceDto self,
     SseSerializer serializer,
@@ -757,6 +825,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_bridge_error(
     BridgeError? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_i_64(
+    PlatformInt64? self,
     SseSerializer serializer,
   );
 

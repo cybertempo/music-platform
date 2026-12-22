@@ -15,14 +15,23 @@ import 'value.dart';
 /// existing yet: later-milestone streams are [Unsupported], other streams are
 /// empty, and their commands answer `Rejected(ErrorCode.unsupported)`.
 class EngineAppApi implements AppApi {
-  EngineAppApi(this.port, {required this.player, int Function()? now})
-    : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
+  EngineAppApi(
+    this.port, {
+    required this.player,
+    int Function()? now,
+    this.pickFolder,
+  }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
     commands = EngineCommands(this);
   }
 
   final EnginePort port;
   final PlayerBackend player;
   final int Function() _now;
+
+  /// Opens the shell's folder picker and returns the chosen path, or null if the
+  /// listener cancels. Null where there is no picker yet (Android), so
+  /// `addLocalFolder` answers `unsupported`. The path goes to the engine only.
+  final Future<String?> Function()? pickFolder;
   @override
   late final Commands commands;
 
@@ -52,6 +61,12 @@ class EngineAppApi implements AppApi {
   void start() {
     _subs.add(port.events().listen(onEngineEvent));
     _subs.add(player.events.listen(onPlayerEvent));
+    _subs.add(
+      port.localFolderEvents().listen(
+        (list) => localFoldersValue.set([for (final f in list) folderView(f)]),
+        onError: (Object e) => noticeWarning('Music folders unavailable: $e'),
+      ),
+    );
     try {
       liked.addAll(port.likedTrackIds());
       final prefs = jsonDecode(port.uiPrefsJson());
@@ -724,8 +739,20 @@ class EngineAppApi implements AppApi {
     items: const [],
     hasMore: false,
   ));
+
+  late final localFoldersValue = Value<List<LocalFolder>>(const []);
   @override
-  late final Read<List<LocalFolder>> localFolders = fixed(const []);
+  Read<List<LocalFolder>> get localFolders => localFoldersValue;
+
+  static LocalFolder folderView(LocalFolderDto f) => (
+    folderId: f.folderId,
+    displayLabel: f.displayLabel,
+    trackCount: f.trackCount,
+    lastScan: f.lastScanMs?.toInt(),
+    scanning: f.scanning,
+    progress: f.progress,
+    errors: List.unmodifiable(f.errors),
+  );
   @override
   late final Read<DownloadSettings> downloadSettings = fixed((
     quality: Quality.best,
