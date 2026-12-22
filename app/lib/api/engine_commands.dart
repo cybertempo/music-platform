@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:app_api/app_api.dart';
 
+import '../platform/crash_log.dart';
 import 'engine_app_api.dart';
 import 'engine_port.dart';
 import 'unsupported_commands.dart';
@@ -29,6 +30,35 @@ class EngineCommands extends UnsupportedCommands {
   }
 
   static BigInt _entry(String id) => BigInt.parse(id);
+
+  // ---- diagnostics -----------------------------------------------------------------
+
+  @override
+  Future<Reply> runDiagnostics({required String commandId}) async {
+    if (api.crashEntries == null) return unsupported;
+    await api.refreshDiagnostics();
+    return const Ack();
+  }
+
+  /// The crash report, redacted, handed to the listener to copy or save.
+  @override
+  Future<Reply> exportDiagnostics({required String commandId}) async {
+    final export = api.exportText;
+    if (api.crashEntries == null || export == null) return unsupported;
+    try {
+      final text = crashReport(
+        entries: await api.refreshDiagnostics(),
+        appVersion: api.appVersion,
+        os: api.osLabel,
+        now: DateTime.now(),
+      );
+      return await export(text)
+          ? const Ack()
+          : const Rejected(ErrorCode.cancelled);
+    } on Object catch (e) {
+      return Rejected(ErrorCode.internal, '$e');
+    }
+  }
 
   // ---- local folders -------------------------------------------------------------
 

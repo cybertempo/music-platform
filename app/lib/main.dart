@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:path_provider/path_provider.dart';
@@ -11,17 +12,23 @@ import 'api/engine_app_api.dart';
 import 'api/engine_port.dart' show FrbEnginePort;
 import 'artwork.dart';
 import 'platform/media_session.dart';
+import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
 import 'src/rust/api/dto.dart';
-import 'src/rust/api/engine.dart' show startEngine;
+import 'src/rust/api/engine.dart' show engineVersion, startEngine;
 import 'src/rust/frb_generated.dart';
 
 const appName = 'MusicPlatform';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // First, so a crash during startup is recorded too. Same folder the engine
+  // and the Android host write to.
+  final crashes = CrashLog(
+    Directory('${(await getApplicationSupportDirectory()).path}/crash'),
+  )..install();
   MediaKit.ensureInitialized();
   await RustLib.init();
   startEngine(config: await engineConfig());
@@ -34,6 +41,10 @@ Future<void> main() async {
   final api = EngineAppApi(
     const FrbEnginePort(),
     player: backend,
+    crashEntries: crashes.entries,
+    exportText: exportText,
+    appVersion: engineVersion(),
+    osLabel: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
     // Android needs the media permission flow first, so no picker there yet.
     pickFolder: Platform.isAndroid
         ? null
@@ -46,6 +57,19 @@ Future<void> main() async {
     return null;
   });
   runApp(MusicApp(api: api));
+}
+
+/// Gives the listener the crash report: copied on the phone (to paste into a
+/// chat), saved through the system dialog on desktop.
+Future<bool> exportText(String text) async {
+  if (Platform.isAndroid) {
+    await Clipboard.setData(ClipboardData(text: text));
+    return true;
+  }
+  final to = await getSaveLocation(suggestedName: 'luma-crash-report.txt');
+  if (to == null) return false;
+  await File(to.path).writeAsString(text);
+  return true;
 }
 
 OsDto currentOs() => Platform.isAndroid
