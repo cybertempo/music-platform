@@ -305,7 +305,19 @@ impl Engine {
         self.emit(EngineEvent::PlaybackStateChanged {
             state: PlaybackState::Loading,
         });
-        let prepared = self.prepare(&track.id).await;
+        let mut prepared = self.prepare(&track.id).await;
+        if let Err(e) = &prepared
+            && worth_retrying(e)
+            && self.is_current(generation)
+        {
+            // Bot checks and network blips often clear within a second or two.
+            tracing::info!(track = %track.id, error = %e, "retrying the stream lookup once");
+            tokio::time::sleep(RESOLVE_RETRY_DELAY).await;
+            if !self.is_current(generation) {
+                return Ok(());
+            }
+            prepared = self.prepare(&track.id).await;
+        }
         self.commit_load(generation, entry, &track.id, prepared, start_ms)
             .await
     }
@@ -756,37 +768,49 @@ impl Engine {
             }
             PlayerEvent::Error {
                 entry: Some(entry),
-                kind: PlayerErrorKind::Forbidden,
-                ..
+                kind,
+                message,
             } if Some(entry) == current => {
-                // Expired or rejected URL: re-resolve once, resume where we were.
+                // Expired URL, dropped connection or an unknown hiccup: look the
+                // stream up again once and resume where we were. A file that
+                // can't be decoded won't get better, so that fails straight away.
                 let (retry, pos) = {
                     let mut p = lock(&self.inner.play);
                     p.retries += 1;
-                    (p.retries <= 1, p.position_ms)
+                    (
+                        kind != PlayerErrorKind::Decode && p.retries <= 1,
+                        p.position_ms,
+                    )
                 };
-                if retry {
-                    let track = lock(&self.inner.queue)
-                        .current()
-                        .map(|e| e.track.id.clone());
-                    if let Some(t) = track {
+                let track = lock(&self.inner.queue).current().map(|e| e.track.clone());
+                match track {
+                    Some(t) if retry => {
+                        tracing::info!(track = %t.id, ?kind, %message, "player error; retrying once");
                         // Same intent, so no new generation: a skip during the
                         // re-resolve supersedes it.
                         let generation = lock(&self.inner.play).generation;
-                        let prepared = self.prepare(&t).await;
-                        self.commit_load(generation, entry, &t, prepared, pos)
+                        let prepared = self.prepare(&t.id).await;
+                        self.commit_load(generation, entry, &t.id, prepared, pos)
                             .await?;
                     }
-                } else {
-                    self.emit(EngineEvent::Warning {
-                        message: "stream rejected twice; skipping".into(),
-                    });
-                    self.next().await?;
+                    Some(t) => {
+                        tracing::warn!(track = %t.id, ?kind, %message, "player error; giving up");
+                        lock(&self.inner.play).state = PlaybackState::Error;
+                        self.emit(EngineEvent::PlaybackStateChanged {
+                            state: PlaybackState::Error,
+                        });
+                        self.emit(EngineEvent::PlaybackFailed {
+                            track: t.id,
+                            error: player_error(kind, message),
+                        });
+                    }
+                    None => {}
                 }
             }
             PlayerEvent::Error { message, .. } => {
-                tracing::warn!(%message, "player error");
-                self.emit(EngineEvent::Warning { message });
+                // About an entry that isn't playing (a preload): not worth a
+                // message, the real load will report its own failure.
+                tracing::debug!(%message, "player error for another entry");
             }
             _ => {}
         }
@@ -812,5 +836,30 @@ impl Engine {
         if let Err(e) = self.inner.library.record_listen(&event) {
             tracing::warn!(error = %e, "couldn't record the listen");
         }
+    }
+}
+
+/// Wait before the one automatic retry of a failed stream lookup.
+pub const RESOLVE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1_500);
+
+/// Failures that often clear on their own within seconds.
+fn worth_retrying(e: &Error) -> bool {
+    matches!(
+        e,
+        Error::Network { .. } | Error::RateLimited { .. } | Error::BlockedByProvider { .. }
+    )
+}
+
+/// What a player failure means to the listener.
+fn player_error(kind: PlayerErrorKind, message: String) -> Error {
+    match kind {
+        PlayerErrorKind::Forbidden => Error::BlockedByProvider {
+            retry_after_ms: None,
+        },
+        PlayerErrorKind::Network => Error::Network { message },
+        PlayerErrorKind::Decode => Error::Unavailable {
+            reason: music_core::UnavailableReason::Other,
+        },
+        PlayerErrorKind::Other => Error::Internal { message },
     }
 }
