@@ -5,6 +5,7 @@ import 'package:app_api/app_api.dart';
 
 import '../platform/crash_log.dart';
 import '../player/player_backend.dart';
+import '../update/updater.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
 import 'value.dart';
@@ -867,24 +868,29 @@ class EngineAppApi implements AppApi {
     language: 'system',
   ));
   @override
-  late final Read<
-    ({
-      String currentVersion,
-      String channel,
-      String? availableVersion,
-      String? notes,
-      String state,
-      String? reason,
-    })
-  >
-  appUpdate = fixed((
-    currentVersion: '0.1.0',
-    channel: 'beta',
+  Read<UpdateView> get appUpdate => appUpdateValue;
+  late final appUpdateValue = Value<UpdateView>((
+    currentVersion: 'test build',
+    channel: 'stable',
     availableVersion: null,
     notes: null,
     state: 'unsupported',
     reason: null,
   ));
+
+  /// Release updates; null until the shell attaches one (and in tests).
+  Updater? updater;
+
+  /// Uses [u] for the update commands, on the listener's saved channel.
+  void attachUpdater(Updater u) {
+    final saved = uiPrefs.current[updateChannelPref];
+    if (saved == 'beta' || saved == 'stable') u.channel = saved as String;
+    updater = u;
+    appUpdateValue.set(u.view);
+  }
+
+  /// The UI preference that remembers the update channel.
+  static const updateChannelPref = 'update.channel';
   @override
   late final Read<Map<String, Helper>> helpers = fixed(const {});
   @override

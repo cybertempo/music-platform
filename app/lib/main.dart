@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:path_provider/path_provider.dart';
 
 import 'package:ui/ui.dart';
@@ -14,6 +16,7 @@ import 'artwork.dart';
 import 'platform/media_session.dart';
 import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
+import 'update/updater.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
 import 'src/rust/api/dto.dart';
@@ -56,6 +59,15 @@ Future<void> main() async {
     debugPrint('media session not started: $e');
     return null;
   });
+  // Release updates from GitHub: checks once at start; installs only on request.
+  final updater = Updater(
+    host: IoUpdateHost(),
+    platform: defaultTargetPlatform,
+    cacheDir: await getApplicationCacheDirectory(),
+    publish: api.appUpdateValue.set,
+  );
+  api.attachUpdater(updater);
+  unawaited(updater.check());
   runApp(MusicApp(api: api));
 }
 
