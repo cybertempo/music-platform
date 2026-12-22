@@ -430,4 +430,45 @@ class EngineCommands extends UnsupportedCommands {
       Map.unmodifiable({...api.uiPrefs.current}..remove(key)),
     );
   });
+
+  // ---- app updates ---------------------------------------------------------------
+
+  @override
+  Future<Reply> checkForUpdate({required String commandId}) async {
+    final u = api.updater;
+    if (u == null || !u.supported) return unsupported;
+    return _run(u.check);
+  }
+
+  @override
+  Future<Reply> openUpdate({required String commandId}) async {
+    final u = api.updater;
+    if (u == null || !u.supported) return unsupported;
+    if (u.view.availableVersion == null) {
+      return const Rejected(ErrorCode.not_found, 'No update available');
+    }
+    return _run(u.open);
+  }
+
+  @override
+  Future<Reply> setUpdateChannel({
+    required String commandId,
+    required String channel,
+  }) async {
+    final u = api.updater;
+    if (u == null) return unsupported;
+    if (channel != 'stable' && channel != 'beta') {
+      return Rejected(ErrorCode.invalid, 'Unknown channel: $channel');
+    }
+    return _run(() async {
+      _e.setUiPref(EngineAppApi.updateChannelPref, jsonEncode(channel));
+      api.uiPrefsValue.set(
+        Map.unmodifiable({
+          ...api.uiPrefs.current,
+          EngineAppApi.updateChannelPref: channel,
+        }),
+      );
+      await u.setChannel(channel);
+    });
+  }
 }

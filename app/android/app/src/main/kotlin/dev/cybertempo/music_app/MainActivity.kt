@@ -15,5 +15,6 @@ class MainActivity : AudioServiceActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         NewPipeChannel.register(messenger)
         PlaybackLocks.register(applicationContext, messenger)
+        UpdateInstaller.register(this, messenger)
     }
 }
