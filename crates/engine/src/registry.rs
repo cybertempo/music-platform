@@ -71,10 +71,10 @@ impl Registry {
     /// the error suggests another resolver might work (extractor outdated,
     /// unsupported, rate limited); returns the first hard error otherwise.
     pub async fn resolve(&self, track: &TrackId, pref: &AudioPreference) -> Result<ResolvedStream> {
-        if let Some(src) = self.sources.get(track.source()) {
-            if src.availability() == Availability::Offline {
-                return Err(Error::Offline);
-            }
+        if let Some(src) = self.sources.get(track.source())
+            && src.availability() == Availability::Offline
+        {
+            return Err(Error::Offline);
         }
         let mut last = None;
         for r in self.resolvers.iter().filter(|r| r.handles(track)) {
