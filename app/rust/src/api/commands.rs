@@ -224,6 +224,17 @@ pub async fn save_track(id: String) -> Result<(), BridgeError> {
     on_engine(move |e| async move { e.save(&id).await.map(|_| ()) }).await
 }
 
+/// Every song saved on this device, newest first, so the offline list survives
+/// a restart.
+#[flutter_rust_bridge::frb(sync)]
+pub fn saved_track_ids() -> Result<Vec<String>, BridgeError> {
+    Ok(engine()?
+        .saved_tracks()
+        .into_iter()
+        .map(|t| t.to_string())
+        .collect())
+}
+
 // ---- queue --------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]

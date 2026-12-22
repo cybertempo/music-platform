@@ -173,6 +173,9 @@ class FakePort implements EnginePort {
   Future<void> previous() async => check('previous');
   @override
   Future<void> saveTrack(String id) async => check('save $id');
+  final savedIds = <String>[];
+  @override
+  List<String> savedTrackIds() => savedIds;
   @override
   Future<BigInt> queuePlayNext(String trackId, int expectedRevision) async {
     check('playNext $trackId $expectedRevision');
@@ -569,6 +572,18 @@ void main() {
     expect(tile.items.single.track.offlineState, OfflineState.ready);
     await api.commands.unlike(commandId: '3', trackId: 'ytmusic:a');
     expect(api.library.current.likedSongs, isEmpty);
+  });
+
+  test('saved and liked songs are listed again after a restart', () async {
+    port.savedIds.add('ytmusic:a');
+    port.likedIds.add('ytmusic:b');
+    final again = EngineAppApi(port, player: backend)..start();
+    await settle();
+    expect(
+      again.downloads.current.tiles.single.items.single.track.trackId,
+      'ytmusic:a',
+    );
+    expect(again.library.current.likedSongs.single.trackId, 'ytmusic:b');
   });
 
   test('music folders follow the engine and the commands reach it', () async {
