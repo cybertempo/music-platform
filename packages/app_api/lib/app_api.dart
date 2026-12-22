@@ -295,10 +295,10 @@ typedef Artist = ({
   String? romanizedName,
   ArtworkHandle? artwork,
   List<TrackView> topTracks,
-  List<String> albums,
+  List<MediaItem> albums,
   List<TrackView> singles,
-  List<String> appearsOn,
-  List<String> relatedArtists,
+  List<MediaItem> appearsOn,
+  List<MediaItem> relatedArtists,
   bool blocked,
 });
 typedef Album = ({

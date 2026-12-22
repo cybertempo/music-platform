@@ -6,6 +6,10 @@ enum ColourProfile {
   lime(
     'Lime',
     Color(0xffd3f785),
+    darkFocus: Color(0x1fffffff),
+    lightFocus: Color(0x1f000000),
+    selectionOpacity: .4,
+    tintCards: false,
     lightPrimary: Color(0xff3e6105),
     darkOnPrimary: Color(0xff18220f),
     downloadStart: Color(0xffe3ff93),
@@ -35,13 +39,21 @@ enum ColourProfile {
   const ColourProfile(
     this.label,
     this.accent, {
+    this.tintCards = true,
     this.lightPrimary,
+    this.darkFocus,
+    this.lightFocus,
+    this.selectionOpacity = .28,
     this.darkOnPrimary,
     this.downloadStart,
     this.downloadEnd,
     this.downloadInk,
   });
-  final Color? lightPrimary,
+  final bool tintCards;
+  final double selectionOpacity;
+  final Color? darkFocus,
+      lightFocus,
+      lightPrimary,
       darkOnPrimary,
       downloadStart,
       downloadEnd,
