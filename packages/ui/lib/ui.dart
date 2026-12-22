@@ -49,6 +49,8 @@ part 'blocks/equalizer.dart';
 part 'blocks/future_modes.dart';
 part 'blocks/sources_page.dart';
 part 'blocks/settings_page.dart';
+part 'blocks/app_updates.dart';
+part 'blocks/crash_reports.dart';
 part 'blocks/extras.dart';
 part 'tokens/skin.dart';
 part 'tokens/colour_profile.dart';
@@ -64,6 +66,8 @@ enum Slot {
   lyrics,
   sources,
   settings,
+  appUpdates,
+  crashReports,
   appearance,
   desktop,
   eq,
@@ -92,6 +96,8 @@ final class Luma {
          Slot.lyrics: lyricsPage,
          Slot.sources: sourcesPage,
          Slot.settings: settingsPage,
+         Slot.appUpdates: appUpdates,
+         Slot.crashReports: crashReports,
          Slot.appearance: appearancePage,
          Slot.desktop: desktopPreview,
          Slot.eq: equalizer,
