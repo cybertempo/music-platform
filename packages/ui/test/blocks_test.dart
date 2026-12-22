@@ -229,6 +229,8 @@ void main() {
     await t.pumpWidget(
       MaterialApp(home: LumaShell(Luma(api, (_) => const SizedBox()))),
     );
+    await t.tap(find.byTooltip('Search'));
+    await t.pumpAndSettle();
     await t.enterText(find.byType(TextFormField), 'Mazha');
     await t.pump(const Duration(milliseconds: 300));
     await t.pumpAndSettle();

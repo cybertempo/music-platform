@@ -47,16 +47,15 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
               l.parts.meta(c, l, t, true),
               Text('${t.album.title} · ${t.sourceLabel}', style: c.detail),
               c.gap,
-              if (p.errorCode == ErrorCode.not_found &&
-                  (t.sourceLabel == 'On this device' ||
-                      t.sourceLabel == 'Local'))
+              if (_missingLocal(p))
                 _localFileError(c, l)
-              else if (p.errorCode != null)
-                Text(
-                  p.errorCode == ErrorCode.unavailable && t.reason != null
-                      ? t.reason!
-                      : explain(p.errorCode!),
-                  style: TextStyle(color: c.colors.error),
+              else if (p.errorCode != null || p.status == Status.error)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _failure(p),
+                    style: TextStyle(color: c.colors.error),
+                  ),
                 ),
               l.parts.seekBar(c, l, p),
               l.parts.transport(c, l, p),
@@ -124,3 +123,19 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
     },
   );
 });
+
+bool _missingLocal(Playback p) =>
+    p.errorCode == ErrorCode.not_found &&
+    const {'On this device', 'Local'}.contains(p.track?.sourceLabel);
+String _failure(Playback p) {
+  if (_missingLocal(p)) return 'This file was moved or deleted.';
+  final reason = p.track?.reason;
+  if (p.errorCode == ErrorCode.unavailable &&
+      reason != null &&
+      reason.trim().isNotEmpty)
+    return reason;
+  return explain(p.errorCode ?? ErrorCode.internal);
+}
+
+void _retry(BuildContext c, Luma l, Playback p) =>
+    send(c, l.cmd.play(commandId: l.id, trackId: p.track!.trackId));

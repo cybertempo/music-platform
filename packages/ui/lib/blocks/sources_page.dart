@@ -56,7 +56,7 @@ String _sourceSummary(BuildContext c, SourceStatus s) {
   final labels = MaterialLocalizations.of(c);
   return [
     s.reason == SourceDownReason.blocked_by_provider
-        ? 'Provider blocked this network. Verification required.'
+        ? explain(ErrorCode.blocked_by_provider)
         : s.message,
     if (time != null)
       'Next retry · ${labels.formatMediumDate(time)} ${labels.formatTimeOfDay(TimeOfDay.fromDateTime(time))}',
