@@ -58,6 +58,11 @@ struct PlayState {
     /// for an older intent is dropped at the commit point instead of reaching the
     /// player or replacing the live proxy handle.
     generation: u64,
+    /// Where the restored session left off; the first Play starts there.
+    resume_at: Option<u64>,
+    /// Position at the last session save, so saves happen every few seconds of
+    /// play rather than on every position tick.
+    saved_position_ms: u64,
 }
 
 /// A resolved stream, not yet handed to the player.
@@ -141,6 +146,7 @@ impl Engine {
             }
         };
         let (engine, cmds) = Self::with_library(env, registry, library);
+        engine.restore_session();
         if let Some(e) = problem {
             engine.emit(EngineEvent::Warning {
                 message: format!("Your library couldn't be opened, so changes won't be kept: {e}"),
@@ -170,6 +176,8 @@ impl Engine {
                     retries: 0,
                     listened: false,
                     generation: 0,
+                    resume_at: None,
+                    saved_position_ms: 0,
                 }),
                 pref: Mutex::new(AudioPreference::default()),
                 player_tx,
@@ -250,9 +258,11 @@ impl Engine {
                 }
                 None => self.stop_playback(),
             }
+            self.save_session();
             return Ok(out);
         }
         self.after_queue_change();
+        self.save_session();
         Ok(out)
     }
 
@@ -295,6 +305,7 @@ impl Engine {
             p.generation += 1;
             p.state = PlaybackState::Loading;
             p.position_ms = start_ms;
+            p.resume_at = None;
             p.retries = 0;
             p.listened = false;
             p.generation
@@ -433,8 +444,23 @@ impl Engine {
     pub fn pause(&self) {
         self.send(PlayerCommand::Pause);
     }
+    /// Plays again. With nothing loaded (just after start, or after a stop) it
+    /// loads the current entry, at the restored position if there is one.
     pub fn resume(&self) {
-        self.send(PlayerCommand::Play);
+        let idle = lock(&self.inner.play).state == PlaybackState::Idle;
+        let current = lock(&self.inner.queue).current().map(|e| e.id);
+        match (idle, current) {
+            (true, Some(entry)) => {
+                let at = lock(&self.inner.play).resume_at.take().unwrap_or(0);
+                let me = self.clone();
+                runtime::spawn(async move {
+                    if let Err(e) = me.play_entry(entry, at).await {
+                        tracing::warn!(error = %e, "couldn't resume the saved queue");
+                    }
+                });
+            }
+            _ => self.send(PlayerCommand::Play),
+        }
     }
     pub fn seek(&self, position_ms: u64) {
         self.send(PlayerCommand::Seek { position_ms });
@@ -721,19 +747,26 @@ impl Engine {
                 }
                 lock(&self.inner.play).state = state;
                 self.emit(EngineEvent::PlaybackStateChanged { state });
+                if state == PlaybackState::Paused {
+                    self.save_session();
+                }
             }
             PlayerEvent::Position {
                 entry, position_ms, ..
             } if Some(entry) == current => {
-                let first_listen = {
+                let (first_listen, save) = {
                     let mut p = lock(&self.inner.play);
                     p.position_ms = position_ms;
+                    let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
                     let crossed = !p.listened && position_ms >= LISTEN_THRESHOLD_MS;
                     p.listened |= crossed;
-                    crossed
+                    (crossed, save)
                 };
                 if first_listen {
                     self.record_listen(position_ms);
+                }
+                if save {
+                    self.save_session();
                 }
             }
             PlayerEvent::AdvancedTo { entry } => {
@@ -761,6 +794,7 @@ impl Engine {
                 }
                 self.emit(EngineEvent::TrackChanged { track });
                 self.after_queue_change();
+                self.save_session();
             }
             PlayerEvent::Ended { entry } if Some(entry) == current => {
                 let step = lock(&self.inner.queue).advance(Trigger::Ended);
@@ -861,5 +895,60 @@ fn player_error(kind: PlayerErrorKind, message: String) -> Error {
             reason: music_core::UnavailableReason::Other,
         },
         PlayerErrorKind::Other => Error::Internal { message },
+    }
+}
+
+/// Library setting that holds the queue and position between launches.
+pub const SESSION_KEY: &str = "session.v1";
+/// How much play passes between position saves.
+pub const SESSION_SAVE_EVERY_MS: u64 = 10_000;
+
+/// What reopening the app restores.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Session {
+    queue: Queue,
+    position_ms: u64,
+}
+
+impl Engine {
+    /// Saves the queue and position, so reopening the app (after Android closed
+    /// it, or a restart) continues where the listener was. Only on this device.
+    fn save_session(&self) {
+        let queue = lock(&self.inner.queue).clone();
+        let position_ms = {
+            let mut p = lock(&self.inner.play);
+            p.saved_position_ms = p.position_ms;
+            p.resume_at.unwrap_or(p.position_ms)
+        };
+        let session = Session { queue, position_ms };
+        if let Err(e) = self.inner.library.set_setting(SESSION_KEY, &session) {
+            tracing::warn!(error = %e, "couldn't save the queue");
+        }
+    }
+
+    /// Restores the saved queue, paused: nothing plays until the listener
+    /// presses Play, which starts at the saved position. A saved session this
+    /// version can't read is ignored rather than failing start-up.
+    pub fn restore_session(&self) {
+        let session = match self.inner.library.setting::<Session>(SESSION_KEY) {
+            Ok(Some(s)) => s,
+            Ok(None) => return,
+            Err(e) => {
+                tracing::warn!(error = %e, "saved queue unreadable; starting empty");
+                return;
+            }
+        };
+        let rev = {
+            let mut q = lock(&self.inner.queue);
+            *q = session.queue;
+            q.revision()
+        };
+        {
+            let mut p = lock(&self.inner.play);
+            p.position_ms = session.position_ms;
+            p.saved_position_ms = session.position_ms;
+            p.resume_at = Some(session.position_ms);
+        }
+        self.emit(EngineEvent::QueueUpdated { revision: rev });
     }
 }

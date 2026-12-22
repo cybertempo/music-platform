@@ -92,7 +92,7 @@ fn env() -> HostEnv {
         os: Os::Linux,
         device_id: DeviceId("test".into()),
         device_name: "test".into(),
-        data_dir: "/tmp/transitions-d".into(),
+        data_dir: fresh_data_dir(),
         cache_dir: "/tmp/transitions-c".into(),
         music_root: "/tmp/m".into(),
         library_dirs: vec![],
@@ -322,4 +322,19 @@ async fn e3_removal_while_idle_does_not_start_playback() {
     let ids = engine.enqueue(vec![track("a"), track("b")]);
     engine.edit_queue(|q| q.remove(None, ids[0])).unwrap();
     assert!(drain(&mut cmds).await.is_empty());
+}
+
+/// Each engine gets its own library, so a queue saved by one test is never
+/// restored into another.
+fn fresh_data_dir() -> std::path::PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!(
+        "engine-test-{}-{}-{n}",
+        env!("CARGO_CRATE_NAME"),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
 }

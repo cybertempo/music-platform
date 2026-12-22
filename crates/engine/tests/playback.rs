@@ -62,7 +62,7 @@ fn env() -> HostEnv {
         os: Os::Linux,
         device_id: DeviceId("test".into()),
         device_name: "test".into(),
-        data_dir: "/tmp/d".into(),
+        data_dir: fresh_data_dir(),
         cache_dir: "/tmp/c".into(),
         music_root: "/tmp/m".into(),
         library_dirs: vec![],
@@ -152,4 +152,19 @@ async fn play_reresolve_on_forbidden_then_advance() {
         .await
         .unwrap();
     assert_eq!(next_load(&mut cmds).await, PlayerCommand::Stop);
+}
+
+/// Each engine gets its own library, so a queue saved by one test is never
+/// restored into another.
+fn fresh_data_dir() -> std::path::PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!(
+        "engine-test-{}-{}-{n}",
+        env!("CARGO_CRATE_NAME"),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
 }
