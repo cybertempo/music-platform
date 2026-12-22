@@ -247,6 +247,8 @@ class EngineAppApi implements AppApi {
   final _albums = <String, Value<Album?>>{};
   final _lyrics = <String, Value<Lyrics>>{};
   final _lyricsAsked = <String>{};
+  final _details = <String, Value<Details?>>{};
+  final _detailsAsked = <String>{};
   final _artists = <String, Value<Artist?>>{};
   final _playlists = <String, Value<Playlist?>>{};
   final _collectionTrackIds = <String, List<String>>{};
@@ -818,7 +820,45 @@ class EngineAppApi implements AppApi {
   Read<Playlist?> playlist(String playlistId) =>
       _playlists.putIfAbsent(playlistId, () => Value<Playlist?>(null));
   @override
-  Read<Details?> trackDetails(String trackId) => fixed(null);
+  Read<Details?> trackDetails(String trackId) {
+    final v = _details.putIfAbsent(trackId, () => Value<Details?>(null));
+    if (_detailsAsked.add(trackId)) unawaited(_loadDetails(trackId, v));
+    return v;
+  }
+
+  /// The source's own data first, then credits from the song info finder when
+  /// they arrive. A failure is retried the next time the details are read.
+  Future<void> _loadDetails(String trackId, Value<Details?> v) async {
+    try {
+      final t = view(await port.track(trackId));
+      v.set(detailsOf(t, null));
+      v.set(detailsOf(t, await port.songCredits(trackId)));
+    } on Object {
+      _detailsAsked.remove(trackId);
+    }
+  }
+
+  static Details detailsOf(TrackView t, CreditsDto? c) => (
+    title: t.title,
+    romanizedTitle: t.romanizedTitle,
+    artists: [for (final a in t.artists) a.name],
+    singers: List.unmodifiable(c?.singers ?? const <String>[]),
+    composers: List.unmodifiable(c?.composers ?? const <String>[]),
+    lyricists: List.unmodifiable(c?.lyricists ?? const <String>[]),
+    album: t.album.title,
+    year: c?.year,
+    language: c?.language,
+    genre: c?.genre,
+    credits: List.unmodifiable(c?.credits ?? const <String>[]),
+    versions: const [],
+    sources: [t.sourceLabel],
+    chosenVersion: t.versionLabel,
+    trim: null,
+    identityCorrection: null,
+    playCount: 0,
+    providerPopularity: null,
+    offlineState: t.offlineState,
+  );
   @override
   late final Read<({List<HistoryEvent> items, bool hasMore})> history = fixed((
     items: const [],

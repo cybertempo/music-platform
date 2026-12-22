@@ -113,6 +113,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeError dco_decode_bridge_error(dynamic raw);
 
   @protected
+  CreditsDto dco_decode_credits_dto(dynamic raw);
+
+  @protected
   EndBehaviourDto dco_decode_end_behaviour_dto(dynamic raw);
 
   @protected
@@ -387,6 +390,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BridgeError sse_decode_bridge_error(SseDeserializer deserializer);
+
+  @protected
+  CreditsDto sse_decode_credits_dto(SseDeserializer deserializer);
 
   @protected
   EndBehaviourDto sse_decode_end_behaviour_dto(SseDeserializer deserializer);
@@ -727,6 +733,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_bridge_error(BridgeError self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_credits_dto(CreditsDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_end_behaviour_dto(

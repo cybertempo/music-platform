@@ -7,7 +7,7 @@ import '../src/rust/api/commands.dart'
 import '../src/rust/api/dto.dart';
 import '../src/rust/api/engine.dart' as rust_engine;
 import '../src/rust/api/info.dart' as rust_info;
-import '../src/rust/api/info.dart' show LyricsDto;
+import '../src/rust/api/info.dart' show CreditsDto, LyricsDto;
 import '../src/rust/api/local.dart' as rust_local;
 import '../src/rust/api/local.dart' show LocalFolderDto;
 
@@ -39,7 +39,7 @@ export '../src/rust/api/commands.dart'
         SearchKindDto,
         SourceResultsDto;
 export '../src/rust/api/dto.dart';
-export '../src/rust/api/info.dart' show LyricLineDto, LyricsDto;
+export '../src/rust/api/info.dart' show CreditsDto, LyricLineDto, LyricsDto;
 export '../src/rust/api/local.dart' show LocalFolderDto;
 
 /// Everything [EngineAppApi] needs from the Rust engine. The production
@@ -101,6 +101,9 @@ abstract interface class EnginePort {
 
   /// A song's lyrics: stored, or looked up in the background and then stored.
   Future<LyricsDto> lyrics(String trackId);
+
+  /// Who sang, wrote and produced a song: stored, or looked up and then stored.
+  Future<CreditsDto> songCredits(String trackId);
 }
 
 class FrbEnginePort implements EnginePort {
@@ -235,4 +238,7 @@ class FrbEnginePort implements EnginePort {
   @override
   Future<LyricsDto> lyrics(String trackId) =>
       rust_info.lyrics(trackId: trackId);
+  @override
+  Future<CreditsDto> songCredits(String trackId) =>
+      rust_info.songCredits(trackId: trackId);
 }

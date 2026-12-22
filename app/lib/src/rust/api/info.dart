@@ -8,8 +8,8 @@ import 'dto.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `enricher`, `from_found`, `lyrics_for`, `none`, `now_ms`, `query`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `cached`, `enricher`, `from_found`, `network`, `none`, `now_ms`, `query`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `from`
 
 /// Whether the app may look songs up online.
 bool onlineInfoEnabled() =>
@@ -23,6 +23,68 @@ void setOnlineInfoEnabled({required bool on_}) =>
 /// Nothing found is not an error: it returns empty lyrics.
 Future<LyricsDto> lyrics({required String trackId}) =>
     RustLib.instance.api.crateApiInfoLyrics(trackId: trackId);
+
+/// Who sang, wrote and produced a song, its year, genre and language (from
+/// MusicBrainz). Stored like lyrics; nothing found returns empty credits.
+Future<CreditsDto> songCredits({required String trackId}) =>
+    RustLib.instance.api.crateApiInfoSongCredits(trackId: trackId);
+
+/// Credits for a song's details page. Empty lists when nothing is known.
+class CreditsDto {
+  final List<String> singers;
+  final List<String> composers;
+  final List<String> lyricists;
+
+  /// Everyone else, as "Name (role)".
+  final List<String> credits;
+  final int? year;
+  final String? genre;
+
+  /// ISO 639-3, e.g. `eng`, `mal`.
+  final String? language;
+
+  /// "MusicBrainz" when anything was found, for the credit line.
+  final String sourceLabel;
+
+  const CreditsDto({
+    required this.singers,
+    required this.composers,
+    required this.lyricists,
+    required this.credits,
+    this.year,
+    this.genre,
+    this.language,
+    required this.sourceLabel,
+  });
+
+  static Future<CreditsDto> default_() =>
+      RustLib.instance.api.crateApiInfoCreditsDtoDefault();
+
+  @override
+  int get hashCode =>
+      singers.hashCode ^
+      composers.hashCode ^
+      lyricists.hashCode ^
+      credits.hashCode ^
+      year.hashCode ^
+      genre.hashCode ^
+      language.hashCode ^
+      sourceLabel.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CreditsDto &&
+          runtimeType == other.runtimeType &&
+          singers == other.singers &&
+          composers == other.composers &&
+          lyricists == other.lyricists &&
+          credits == other.credits &&
+          year == other.year &&
+          genre == other.genre &&
+          language == other.language &&
+          sourceLabel == other.sourceLabel;
+}
 
 class LyricLineDto {
   final int startMs;
