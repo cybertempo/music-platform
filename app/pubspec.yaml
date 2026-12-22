@@ -49,6 +49,7 @@ dependencies:
     path: ../packages/app_api
   ui:
     path: ../packages/ui
+  audio_service: 0.18.19
 
 dev_dependencies:
   flutter_test:
