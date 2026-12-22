@@ -1,12 +1,13 @@
 #![allow(clippy::unwrap_used)]
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_trait::async_trait;
 use music_core::*;
 use music_engine::{Engine, Registry};
 
-struct CountingResolver(AtomicU32);
+/// Counts resolves per track, so a background preload of another track can't shift
+/// the numbers this test checks.
+struct CountingResolver(std::sync::Mutex<std::collections::HashMap<String, u32>>);
 
 #[async_trait]
 impl StreamResolver for CountingResolver {
@@ -17,7 +18,12 @@ impl StreamResolver for CountingResolver {
         t.source().as_str() == "fake"
     }
     async fn resolve(&self, t: &TrackId, _: &AudioPreference) -> Result<ResolvedStream> {
-        let n = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+        let n = {
+            let mut m = self.0.lock().unwrap();
+            let n = m.entry(t.local().to_owned()).or_insert(0);
+            *n += 1;
+            *n
+        };
         Ok(ResolvedStream {
             url: format!("https://example.invalid/{}/{n}", t.local()),
             headers: vec![],
@@ -87,7 +93,7 @@ fn url_of(cmd: PlayerCommand) -> (QueueEntryId, String, u64) {
 
 #[tokio::test]
 async fn play_reresolve_on_forbidden_then_advance() {
-    let resolver = Arc::new(CountingResolver(AtomicU32::new(0)));
+    let resolver = Arc::new(CountingResolver(Default::default()));
     let reg = Registry::new().with_resolver(resolver.clone()).unwrap();
     let (engine, mut cmds) = Engine::new(env(), reg);
     let ids = engine.enqueue(vec![track("a"), track("b")]);
