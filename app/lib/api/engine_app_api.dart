@@ -144,6 +144,10 @@ class EngineAppApi implements AppApi {
   }
 
   void onPlayerEvent(BackendEvent e) {
+    // While the next song loads, the player still reports the previous one's
+    // position and length; showing them would put the old timeline under the
+    // new title.
+    if (status == Status.loading) return;
     switch (e) {
       case BackendPosition(:final position):
         positionMs = position.inMilliseconds;

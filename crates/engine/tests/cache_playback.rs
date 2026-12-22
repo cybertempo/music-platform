@@ -192,11 +192,14 @@ async fn setup(
     (dir, engine, cmds, origin, resolver)
 }
 
-/// The next Load or Stop, skipping gapless preload traffic.
+/// The next Load or Stop, skipping gapless preload traffic and the Pause that
+/// silences the old song when another is chosen.
 async fn next_load(cmds: &mut music_engine::PlayerCommands) -> PlayerCommand {
     loop {
         match cmds.0.recv().await.unwrap() {
-            PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload => continue,
+            PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload | PlayerCommand::Pause => {
+                continue;
+            }
             other => return other,
         }
     }
