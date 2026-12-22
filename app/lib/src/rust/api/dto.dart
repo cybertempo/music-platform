@@ -4,12 +4,31 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'commands.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'dto.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+
+class ArtistRefDto {
+  final String? id;
+  final String name;
+
+  const ArtistRefDto({this.id, required this.name});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ArtistRefDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name;
+}
 
 class BridgeError implements FrbException {
   /// Stable machine-readable kind, e.g. `offline`, `extractor_outdated`.
@@ -100,6 +119,13 @@ sealed class EngineEventDto with _$EngineEventDto {
     required String message,
   }) = EngineEventDto_Warning;
 
+  /// The current track couldn't be played; playback is in `Error`.
+  const factory EngineEventDto.playbackFailed({
+    required BigInt seq,
+    required String trackId,
+    required BridgeError error,
+  }) = EngineEventDto_PlaybackFailed;
+
   /// Something else changed; the UI may refresh what it shows.
   const factory EngineEventDto.other({required BigInt seq}) =
       EngineEventDto_Other;
@@ -108,6 +134,8 @@ sealed class EngineEventDto with _$EngineEventDto {
   const factory EngineEventDto.lagged({required BigInt missed}) =
       EngineEventDto_Lagged;
 }
+
+enum EntryOriginDto { manual, radio, linked, fallback }
 
 /// Where the player should read from. `headers` only apply to `url`.
 class MediaSourceDto {
@@ -206,12 +234,20 @@ class QueueDto {
   final List<QueueEntryDto> entries;
   final BigInt? current;
   final bool shuffled;
+  final RepeatDto repeat;
+  final EndBehaviourDto end;
+
+  /// Playing a temporary queue; the previous one comes back afterwards.
+  final bool temporary;
 
   const QueueDto({
     required this.revision,
     required this.entries,
     this.current,
     required this.shuffled,
+    required this.repeat,
+    required this.end,
+    required this.temporary,
   });
 
   @override
@@ -219,7 +255,10 @@ class QueueDto {
       revision.hashCode ^
       entries.hashCode ^
       current.hashCode ^
-      shuffled.hashCode;
+      shuffled.hashCode ^
+      repeat.hashCode ^
+      end.hashCode ^
+      temporary.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -229,17 +268,28 @@ class QueueDto {
           revision == other.revision &&
           entries == other.entries &&
           current == other.current &&
-          shuffled == other.shuffled;
+          shuffled == other.shuffled &&
+          repeat == other.repeat &&
+          end == other.end &&
+          temporary == other.temporary;
 }
 
 class QueueEntryDto {
   final BigInt entryId;
   final TrackDto track;
+  final EntryOriginDto origin;
+  final bool pinned;
 
-  const QueueEntryDto({required this.entryId, required this.track});
+  const QueueEntryDto({
+    required this.entryId,
+    required this.track,
+    required this.origin,
+    required this.pinned,
+  });
 
   @override
-  int get hashCode => entryId.hashCode ^ track.hashCode;
+  int get hashCode =>
+      entryId.hashCode ^ track.hashCode ^ origin.hashCode ^ pinned.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -247,24 +297,38 @@ class QueueEntryDto {
       other is QueueEntryDto &&
           runtimeType == other.runtimeType &&
           entryId == other.entryId &&
-          track == other.track;
+          track == other.track &&
+          origin == other.origin &&
+          pinned == other.pinned;
 }
 
 class TrackDto {
   final String id;
   final String title;
+
+  /// "Artist A, Artist B", for one-line display.
   final String artist;
+  final List<ArtistRefDto> artists;
   final String? album;
+  final String? albumId;
   final BigInt? durationMs;
+
+  /// `https://` or `file://`.
   final String? artworkUrl;
+
+  /// The catalogue it came from, e.g. `ytmusic`, `local`.
+  final String source;
 
   const TrackDto({
     required this.id,
     required this.title,
     required this.artist,
+    required this.artists,
     this.album,
+    this.albumId,
     this.durationMs,
     this.artworkUrl,
+    required this.source,
   });
 
   @override
@@ -272,9 +336,12 @@ class TrackDto {
       id.hashCode ^
       title.hashCode ^
       artist.hashCode ^
+      artists.hashCode ^
       album.hashCode ^
+      albumId.hashCode ^
       durationMs.hashCode ^
-      artworkUrl.hashCode;
+      artworkUrl.hashCode ^
+      source.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -284,7 +351,10 @@ class TrackDto {
           id == other.id &&
           title == other.title &&
           artist == other.artist &&
+          artists == other.artists &&
           album == other.album &&
+          albumId == other.albumId &&
           durationMs == other.durationMs &&
-          artworkUrl == other.artworkUrl;
+          artworkUrl == other.artworkUrl &&
+          source == other.source;
 }

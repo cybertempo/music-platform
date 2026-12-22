@@ -61,10 +61,22 @@ impl From<core::Error> for BridgeError {
 pub struct TrackDto {
     pub id: String,
     pub title: String,
+    /// "Artist A, Artist B", for one-line display.
     pub artist: String,
+    pub artists: Vec<ArtistRefDto>,
     pub album: Option<String>,
+    pub album_id: Option<String>,
     pub duration_ms: Option<u64>,
+    /// `https://` or `file://`.
     pub artwork_url: Option<String>,
+    /// The catalogue it came from, e.g. `ytmusic`, `local`.
+    pub source: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ArtistRefDto {
+    pub id: Option<String>,
+    pub name: String,
 }
 
 impl From<&core::Track> for TrackDto {
@@ -73,9 +85,23 @@ impl From<&core::Track> for TrackDto {
             id: t.id.to_string(),
             title: t.title.clone(),
             artist: t.artist_line(),
+            artists: t
+                .artists
+                .iter()
+                .map(|a| ArtistRefDto {
+                    id: a.id.as_ref().map(|i| i.to_string()),
+                    name: a.name.clone(),
+                })
+                .collect(),
             album: t.album.as_ref().map(|a| a.title.clone()),
+            album_id: t
+                .album
+                .as_ref()
+                .and_then(|a| a.id.as_ref())
+                .map(|i| i.to_string()),
             duration_ms: t.duration_ms,
             artwork_url: t.best_artwork(Some(544)).map(|a| a.url.clone()),
+            source: t.id.source().to_string(),
         }
     }
 }
@@ -84,6 +110,16 @@ impl From<&core::Track> for TrackDto {
 pub struct QueueEntryDto {
     pub entry_id: u64,
     pub track: TrackDto,
+    pub origin: EntryOriginDto,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum EntryOriginDto {
+    Manual,
+    Radio,
+    Linked,
+    Fallback,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +128,10 @@ pub struct QueueDto {
     pub entries: Vec<QueueEntryDto>,
     pub current: Option<u64>,
     pub shuffled: bool,
+    pub repeat: super::commands::RepeatDto,
+    pub end: super::commands::EndBehaviourDto,
+    /// Playing a temporary queue; the previous one comes back afterwards.
+    pub temporary: bool,
 }
 
 /// Where the player should read from. `headers` only apply to `url`.
@@ -332,6 +372,12 @@ pub enum EngineEventDto {
         seq: u64,
         message: String,
     },
+    /// The current track couldn't be played; playback is in `Error`.
+    PlaybackFailed {
+        seq: u64,
+        track_id: String,
+        error: BridgeError,
+    },
     /// Something else changed; the UI may refresh what it shows.
     Other {
         seq: u64,
@@ -357,11 +403,10 @@ impl From<core::EventEnvelope> for EngineEventDto {
                 state: state.into(),
             },
             E::Warning { message } => Self::Warning { seq, message },
-            // A dedicated DTO arrives with the production AppApi adapter; until then
-            // the UI at least hears why playback stopped.
-            E::PlaybackFailed { track, error } => Self::Warning {
+            E::PlaybackFailed { track, error } => Self::PlaybackFailed {
                 seq,
-                message: format!("Couldn't play {track}: {error}"),
+                track_id: track.to_string(),
+                error: error.into(),
             },
             _ => Self::Other { seq },
         }

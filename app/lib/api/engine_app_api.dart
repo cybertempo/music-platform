@@ -1,0 +1,960 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:app_api/app_api.dart';
+
+import '../player/player_backend.dart';
+import 'engine_commands.dart';
+import 'engine_port.dart';
+import 'value.dart';
+
+/// The production [AppApi]: the Luma screens talking to the Rust engine.
+///
+/// What the engine already does is real: playback, queue, search, likes,
+/// blocks, saving and UI preferences. Everything else is honest about not
+/// existing yet: later-milestone streams are [Unsupported], other streams are
+/// empty, and their commands answer `Rejected(ErrorCode.unsupported)`.
+class EngineAppApi implements AppApi {
+  EngineAppApi(this.port, {required this.player, int Function()? now})
+    : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
+    commands = EngineCommands(this);
+  }
+
+  final EnginePort port;
+  final PlayerBackend player;
+  final int Function() _now;
+  @override
+  late final Commands commands;
+
+  final _subs = <StreamSubscription<Object?>>[];
+
+  // ---- state the adapter keeps ---------------------------------------------------
+
+  /// Every track the adapter has seen, by ID, so views can be built without
+  /// asking the engine again.
+  final tracks = <String, TrackDto>{};
+  final liked = <String>{};
+  final saved = <String>{};
+  final blocked = <String, int>{};
+  QueueDto? queueDto;
+  Status status = Status.idle;
+  ErrorCode? errorCode;
+  int positionMs = 0;
+  int sampledAt = 0;
+  int? playerDurationMs;
+  int volume = 100;
+
+  /// Search state: the tracks shown, in order, and each source's next page.
+  List<String> searchTrackIds = const [];
+  final searchCont = <String, String>{};
+
+  /// Starts listening to the engine and the player, and loads what's saved.
+  void start() {
+    _subs.add(port.events().listen(onEngineEvent));
+    _subs.add(player.events.listen(onPlayerEvent));
+    try {
+      liked.addAll(port.likedTrackIds());
+      final prefs = jsonDecode(port.uiPrefsJson());
+      if (prefs is Map<String, dynamic>) {
+        uiPrefsValue.set(
+          Map<String, Object>.unmodifiable(
+            prefs.map((k, v) => MapEntry(k, v as Object)),
+          ),
+        );
+      }
+    } on Object catch (e) {
+      noticeWarning('Couldn\'t load saved settings: $e');
+    }
+    refreshQueue();
+  }
+
+  Future<void> dispose() async {
+    for (final s in _subs) {
+      // FRB stream cancels complete only when Rust drops the sink; don't await.
+      unawaited(s.cancel());
+    }
+  }
+
+  // ---- events ------------------------------------------------------------------
+
+  void onEngineEvent(EngineEventDto e) {
+    switch (e) {
+      case EngineEventDto_QueueUpdated():
+      case EngineEventDto_TrackChanged():
+        refreshQueue();
+      case EngineEventDto_PlaybackStateChanged(:final state):
+        status = statusOf(state);
+        if (status != Status.error) errorCode = null;
+        if (status == Status.loading) {
+          positionMs = 0;
+          sampledAt = _now();
+          playerDurationMs = null;
+        }
+        publishPlayback();
+      case EngineEventDto_PlaybackFailed(:final error):
+        status = Status.error;
+        errorCode = codeOf(error);
+        publishPlayback();
+      case EngineEventDto_Warning(:final message):
+        noticeWarning(message);
+      case EngineEventDto_Lagged():
+        refreshQueue();
+      case EngineEventDto_Other():
+        break;
+    }
+  }
+
+  void onPlayerEvent(BackendEvent e) {
+    switch (e) {
+      case BackendPosition(:final position):
+        positionMs = position.inMilliseconds;
+        sampledAt = _now();
+        publishPlayback();
+      case BackendDuration(:final duration):
+        playerDurationMs = duration.inMilliseconds;
+        publishPlayback();
+      default:
+        break;
+    }
+  }
+
+  void refreshQueue() {
+    try {
+      final q = port.queueSnapshot();
+      queueDto = q;
+      for (final e in q.entries) {
+        tracks[e.track.id] = e.track;
+      }
+    } on Object {
+      // Engine not started: keep the empty queue.
+    }
+    publishQueue();
+    publishPlayback();
+  }
+
+  /// Rebuilds every view that shows tracks (after a like, save, ...).
+  void republishTracks() {
+    publishQueue();
+    publishPlayback();
+    publishLibrary();
+    publishSearch(searchValue.current);
+  }
+
+  void noticeWarning(String message) {
+    final n = noticesValue.current;
+    noticesValue.set([
+      ...n.where((x) => x.expiresAt > _now()),
+      (
+        noticeId: 'warning-${_now()}-${n.length}',
+        kind: 'warning',
+        textCode: message,
+        relatedIds: const [],
+        expiresAt: _now() + 10000,
+      ),
+    ]);
+  }
+
+  // ---- mapping -------------------------------------------------------------------
+
+  static Status statusOf(PlaybackStateDto s) => switch (s) {
+    PlaybackStateDto.idle => Status.idle,
+    PlaybackStateDto.loading => Status.loading,
+    PlaybackStateDto.buffering => Status.buffering,
+    PlaybackStateDto.playing => Status.playing,
+    PlaybackStateDto.paused => Status.paused,
+    PlaybackStateDto.ended => Status.ended,
+    PlaybackStateDto.error => Status.error,
+  };
+
+  /// The engine's error kinds use the contract's names, except a few.
+  static ErrorCode codeOf(BridgeError e) => switch (e.kind) {
+    'auth_required' => ErrorCode.needs_sign_in,
+    'io' => ErrorCode.internal,
+    final k => ErrorCode.values.firstWhere(
+      (c) => c.name == k,
+      orElse: () => ErrorCode.internal,
+    ),
+  };
+
+  static String sourceLabel(String source) => switch (source) {
+    'ytmusic' => 'YouTube Music',
+    'youtube' => 'YouTube',
+    'local' => 'On this device',
+    final s => s,
+  };
+
+  TrackView view(TrackDto t) => (
+    trackId: t.id,
+    title: t.title,
+    romanizedTitle: null,
+    artists: [
+      for (final a in t.artists)
+        (artistId: a.id ?? 'name:${a.name}', name: a.name, romanizedName: null),
+    ],
+    album: (albumId: t.albumId, title: t.album ?? ''),
+    artwork: t.artworkUrl == null ? null : UrlArt(t.artworkUrl!),
+    durationMs: t.durationMs?.toInt() ?? 0,
+    sourceLabel: sourceLabel(t.source),
+    versionLabel: '',
+    availability: Availability.available,
+    reason: null,
+    offlineState: saved.contains(t.id) ? OfflineState.ready : null,
+    liked: liked.contains(t.id),
+    inListenLater: false,
+  );
+
+  // ---- playback and queue ------------------------------------------------------
+
+  late final playbackValue = Value<Playback>(_idlePlayback);
+  static const Playback _idlePlayback = (
+    status: Status.idle,
+    entryId: null,
+    track: null,
+    positionMs: 0,
+    sampledAt: 0,
+    durationMs: 0,
+    volume: 100,
+    outputRouteName: 'This device',
+    errorCode: null,
+  );
+  @override
+  Read<Playback> get playback => playbackValue;
+
+  QueueEntryDto? get currentEntry {
+    final q = queueDto;
+    if (q == null || q.current == null) return null;
+    for (final e in q.entries) {
+      if (e.entryId == q.current) return e;
+    }
+    return null;
+  }
+
+  void publishPlayback() {
+    final e = currentEntry;
+    playbackValue.set((
+      status: status,
+      entryId: e?.entryId.toString(),
+      track: e == null ? null : view(e.track),
+      positionMs: positionMs,
+      sampledAt: sampledAt,
+      durationMs: playerDurationMs ?? e?.track.durationMs?.toInt() ?? 0,
+      volume: volume,
+      outputRouteName: 'This device',
+      errorCode: errorCode,
+    ));
+  }
+
+  late final queueValue = Value<QueueView>(_emptyQueue);
+  static const QueueView _emptyQueue = (
+    revision: 0,
+    entries: [],
+    currentIndex: -1,
+    repeat: (mode: RepeatMode.off, count: null),
+    shuffle: Shuffle.off,
+    endBehaviour: EndBehaviour.stop,
+    playlistId: null,
+    temporary: false,
+  );
+  @override
+  Read<QueueView> get queue => queueValue;
+
+  int get revision => queueDto?.revision.toInt() ?? 0;
+
+  void publishQueue() {
+    final q = queueDto;
+    if (q == null) return;
+    queueValue.set((
+      revision: q.revision.toInt(),
+      entries: [
+        for (final e in q.entries)
+          (
+            entryId: e.entryId.toString(),
+            track: view(e.track),
+            origin: switch (e.origin) {
+              EntryOriginDto.manual => Origin.manual,
+              EntryOriginDto.radio => Origin.radio,
+              EntryOriginDto.linked => Origin.linked,
+              EntryOriginDto.fallback => Origin.fallback,
+            },
+            pinned: e.pinned,
+            recommendationReason: null,
+          ),
+      ],
+      currentIndex: q.entries.indexWhere((e) => e.entryId == q.current),
+      repeat: switch (q.repeat) {
+        RepeatDto_Off() => (mode: RepeatMode.off, count: null),
+        RepeatDto_One() => (mode: RepeatMode.one, count: null),
+        RepeatDto_All() => (mode: RepeatMode.all, count: null),
+        RepeatDto_Count(:final field0) => (
+          mode: RepeatMode.count,
+          count: field0,
+        ),
+      },
+      shuffle: q.shuffled ? Shuffle.tracks : Shuffle.off,
+      endBehaviour: switch (q.end) {
+        EndBehaviourDto_Stop() => EndBehaviour.stop,
+        EndBehaviourDto_Radio() => EndBehaviour.continueRadio,
+        EndBehaviourDto_Fallback() => EndBehaviour.playFallbackPlaylist,
+      },
+      playlistId: switch (q.end) {
+        EndBehaviourDto_Fallback(:final field0) => field0,
+        _ => null,
+      },
+      temporary: q.temporary,
+    ));
+  }
+
+  // ---- search --------------------------------------------------------------------
+
+  late final searchValue = Value<SearchView>((
+    query: '',
+    kind: SearchKind.all,
+    groups: const [],
+    items: const [],
+    sources: const [],
+    loading: false,
+    hasMore: false,
+  ));
+  @override
+  Read<SearchView> get search => searchValue;
+  late final recentSearchesValue = Value<List<String>>(const []);
+  @override
+  Read<List<String>> get recentSearches => recentSearchesValue;
+
+  void publishSearch(SearchView s) => searchValue.set((
+    query: s.query,
+    kind: s.kind,
+    groups: [
+      for (final id in searchTrackIds)
+        if (tracks[id] case final t?)
+          (recordingId: id, primary: view(t), versions: const []),
+    ],
+    items: s.items,
+    sources: s.sources,
+    loading: s.loading,
+    hasMore: s.hasMore,
+  ));
+
+  static MediaItem? mediaItem(SearchItemDto i) => switch (i) {
+    SearchItemDto_Track() => null,
+    SearchItemDto_Album(
+      :final id,
+      :final title,
+      :final artist,
+      :final year,
+      :final artworkUrl,
+    ) =>
+      (
+        kind: MediaKind.album,
+        id: id,
+        title: title,
+        romanizedTitle: null,
+        subtitle: [
+          artist,
+          if (year != null) '$year',
+        ].where((s) => s.isNotEmpty).join(' · '),
+        artwork: artworkUrl == null ? null : UrlArt(artworkUrl),
+        track: null,
+      ),
+    SearchItemDto_Artist(:final id, :final name, :final artworkUrl) => (
+      kind: MediaKind.artist,
+      id: id,
+      title: name,
+      romanizedTitle: null,
+      subtitle: 'Artist',
+      artwork: artworkUrl == null ? null : UrlArt(artworkUrl),
+      track: null,
+    ),
+    SearchItemDto_Playlist(
+      :final id,
+      :final title,
+      :final owner,
+      :final artworkUrl,
+    ) =>
+      (
+        kind: MediaKind.playlist,
+        id: id,
+        title: title,
+        romanizedTitle: null,
+        subtitle: owner ?? 'Playlist',
+        artwork: artworkUrl == null ? null : UrlArt(artworkUrl),
+        track: null,
+      ),
+  };
+
+  SourceStatus sourceStatus(String source, BridgeError? error) {
+    final code = error == null ? null : codeOf(error);
+    final reason = switch (code) {
+      ErrorCode.offline => SourceDownReason.offline,
+      ErrorCode.rate_limited => SourceDownReason.rate_limited,
+      ErrorCode.blocked_by_provider => SourceDownReason.blocked_by_provider,
+      ErrorCode.extractor_outdated => SourceDownReason.extractor_outdated,
+      ErrorCode.server_unreachable => SourceDownReason.server_unreachable,
+      _ => null,
+    };
+    return (
+      reason: reason,
+      retryAfter: null,
+      savedPlayable: true,
+      localPlayable: true,
+      navidromePlayable: true,
+      source: sourceLabel(source),
+      browsingUp: error == null,
+      audioUp: reason == null,
+      message: error?.message ?? '',
+    );
+  }
+
+  /// Applies one round of search results (first page or "load more").
+  /// Only [paged] results (songs) carry the next-page token; [extra] results
+  /// (albums, artists) come in one page.
+  void applySearch(
+    List<SourceResultsDto> paged, {
+    List<SourceResultsDto> extra = const [],
+    required String query,
+    required SearchKind kind,
+    required bool append,
+  }) {
+    final ids = append ? [...searchTrackIds] : <String>[];
+    final items = append ? [...searchValue.current.items] : <MediaItem>[];
+    final statuses = <String, SourceStatus>{
+      if (append)
+        for (final s in searchValue.current.sources) s.source: s,
+    };
+    if (!append) searchCont.clear();
+    for (final r in paged) {
+      if (r.continuation case final c?) {
+        searchCont[r.source] = c;
+      } else {
+        searchCont.remove(r.source);
+      }
+    }
+    for (final r in [...paged, ...extra]) {
+      // A source is down if any of its searches failed.
+      final prev = statuses[sourceLabel(r.source)];
+      if (r.error != null || prev == null || prev.browsingUp) {
+        statuses[sourceLabel(r.source)] = sourceStatus(r.source, r.error);
+      }
+      for (final i in r.items) {
+        if (i case SearchItemDto_Track(:final field0)) {
+          tracks[field0.id] = field0;
+          if (!ids.contains(field0.id)) ids.add(field0.id);
+        } else if (mediaItem(i) case final m?) {
+          if (!items.any((x) => x.kind == m.kind && x.id == m.id)) items.add(m);
+        }
+      }
+    }
+    searchTrackIds = List.unmodifiable(ids);
+    sourcesValue.set(statuses.values.toList());
+    publishSearch((
+      query: query,
+      kind: kind,
+      groups: const [],
+      items: items,
+      sources: statuses.values.toList(),
+      loading: false,
+      hasMore: searchCont.isNotEmpty,
+    ));
+  }
+
+  void setSearchLoading(String query, SearchKind kind) {
+    final s = searchValue.current;
+    final same = s.query == query && s.kind == kind;
+    if (!same) searchTrackIds = const [];
+    publishSearch((
+      query: query,
+      kind: kind,
+      groups: const [],
+      items: same ? s.items : const [],
+      sources: s.sources,
+      loading: true,
+      hasMore: same && s.hasMore,
+    ));
+  }
+
+  void rememberSearch(String query) {
+    final recent = [
+      query,
+      ...recentSearchesValue.current.where((q) => q != query),
+    ];
+    recentSearchesValue.set(List.unmodifiable(recent.take(20)));
+  }
+
+  // ---- library and downloads ---------------------------------------------------
+
+  late final libraryValue = Value<Library>((
+    playlists: const [],
+    folders: const [],
+    listenLater: const [],
+    tags: const [],
+    likedSongs: const [],
+    localFiles: const [],
+    serverLibraries: const [],
+  ));
+  @override
+  Read<Library> get library => libraryValue;
+
+  void publishLibrary() {
+    final l = libraryValue.current;
+    libraryValue.set((
+      playlists: l.playlists,
+      folders: l.folders,
+      listenLater: l.listenLater,
+      tags: l.tags,
+      likedSongs: [
+        for (final id in liked)
+          if (tracks[id] case final t?) view(t),
+      ],
+      localFiles: l.localFiles,
+      serverLibraries: l.serverLibraries,
+    ));
+    publishDownloads();
+  }
+
+  late final downloadsValue = Value<Downloads>((
+    tiles: [
+      (
+        playlistId: offlineLibraryId,
+        title: 'Offline Library',
+        ready: 0,
+        total: 0,
+        items: const [],
+      ),
+    ],
+    storageUsed: 0,
+    storageLimit: 0,
+  ));
+  @override
+  Read<Downloads> get downloads => downloadsValue;
+
+  void publishDownloads() {
+    final items = <DownloadItem>[
+      for (final id in saved)
+        if (tracks[id] case final t?)
+          (
+            track: view(t),
+            state: OfflineState.ready,
+            reason: null,
+            pinReasons: (manual: true, playlistIds: const [], automatic: false),
+          ),
+    ];
+    final d = downloadsValue.current;
+    downloadsValue.set((
+      tiles: [
+        (
+          playlistId: offlineLibraryId,
+          title: 'Offline Library',
+          ready: items.length,
+          total: items.length,
+          items: items,
+        ),
+      ],
+      storageUsed: d.storageUsed,
+      storageLimit: d.storageLimit,
+    ));
+  }
+
+  late final sourcesValue = Value<List<SourceStatus>>(const []);
+  @override
+  Read<List<SourceStatus>> get sources => sourcesValue;
+
+  late final noticesValue = Value<List<Notice>>(const []);
+  @override
+  Read<List<Notice>> get notices => noticesValue;
+
+  late final uiPrefsValue = Value<Map<String, Object>>(const {});
+  @override
+  Read<Map<String, Object>> get uiPrefs => uiPrefsValue;
+
+  late final blocksValue =
+      Value<
+        AvailabilityResult<
+          List<({String blockId, String target, int createdAt})>
+        >
+      >(const Supported([]));
+  @override
+  Read<
+    AvailabilityResult<List<({String blockId, String target, int createdAt})>>
+  >
+  get blocks => blocksValue;
+
+  void publishBlocks() => blocksValue.set(
+    Supported([
+      for (final e in blocked.entries)
+        (blockId: '${e.value}', target: e.key, createdAt: 0),
+    ]),
+  );
+
+  // ---- not built yet: empty but valid ------------------------------------------
+
+  static Read<T> fixed<T>(T v) => Value<T>(v);
+  static Read<AvailabilityResult<T>> later<T>() =>
+      Value<AvailabilityResult<T>>(Unsupported<T>());
+
+  @override
+  Read<AvailabilityResult<Waveform>> waveform(String trackId) => later();
+  @override
+  late final Read<AvailabilityResult<WaveformDetail>> waveformDetail = later();
+  @override
+  late final Read<({List<Output> available, String selected})> outputs = fixed((
+    available: const [
+      (id: 'device', name: 'This device', kind: 'speaker', eqProfile: 'Flat'),
+    ],
+    selected: 'device',
+  ));
+  @override
+  late final Read<
+    ({
+      double? crossfadeSeconds,
+      bool gapless,
+      bool normalisation,
+      bool holdToPreview,
+      Map<String, String?> effects,
+    })
+  >
+  playbackModes = fixed((
+    crossfadeSeconds: null,
+    gapless: false,
+    normalisation: false,
+    holdToPreview: false,
+    effects: const {
+      'crossfade': 'unsupported',
+      'Lift': 'unsupported',
+      'Pulse': 'unsupported',
+      'EQ': 'unsupported',
+      'normalisation': 'unsupported',
+    },
+  ));
+  @override
+  late final Read<List<LinkRule>> linkedTracks = fixed(const []);
+  @override
+  late final Read<List<Shelf>> home = fixed(const []);
+  @override
+  late final Read<List<Shelf>> explore = fixed(const []);
+  @override
+  Read<Artist?> artist(String artistId) => fixed(null);
+  @override
+  Read<Album?> album(String albumId) => fixed(null);
+  @override
+  Read<Playlist?> playlist(String playlistId) => fixed(null);
+  @override
+  Read<Details?> trackDetails(String trackId) => fixed(null);
+  @override
+  late final Read<({List<HistoryEvent> items, bool hasMore})> history = fixed((
+    items: const [],
+    hasMore: false,
+  ));
+  @override
+  late final Read<List<LocalFolder>> localFolders = fixed(const []);
+  @override
+  late final Read<DownloadSettings> downloadSettings = fixed((
+    quality: Quality.best,
+    wifiOnly: false,
+    storageLimit: 0,
+    extras: const {
+      ExtraKind.artwork: true,
+      ExtraKind.lyrics: true,
+      ExtraKind.metadataAndCredits: true,
+      ExtraKind.analysisAndWaveform: true,
+      ExtraKind.offlineRadio: true,
+      ExtraKind.artistAndAlbum: true,
+    },
+  ));
+  @override
+  late final Read<
+    ({Map<String, int> totals, Map<String, List<String>> reasons})
+  >
+  storage = fixed((totals: const {}, reasons: const {}));
+  @override
+  late final Read<Settings> settings = fixed((
+    scriptDisplay: 'original',
+    translationLanguage: 'off',
+    crashReports: false,
+    scrobblingSummary: '',
+    discordStatus: false,
+    startupBehaviour: 'resume',
+    language: 'system',
+  ));
+  @override
+  late final Read<
+    ({
+      String currentVersion,
+      String channel,
+      String? availableVersion,
+      String? notes,
+      String state,
+      String? reason,
+    })
+  >
+  appUpdate = fixed((
+    currentVersion: '0.1.0',
+    channel: 'beta',
+    availableVersion: null,
+    notes: null,
+    state: 'unsupported',
+    reason: null,
+  ));
+  @override
+  late final Read<Map<String, Helper>> helpers = fixed(const {});
+  @override
+  late final Read<
+    ({bool batteryOptimisation, bool notifications, bool localFiles})?
+  >
+  deviceHealth = fixed(null);
+  @override
+  late final Read<List<Feature>> features = fixed(const []);
+  @override
+  late final Read<List<Plugin>> plugins = fixed(const []);
+  @override
+  Read<
+    AvailabilityResult<
+      ({
+        RuleGroup rules,
+        SmartOptions options,
+        int lastRefreshed,
+        Map<String, int> missingValues,
+      })
+    >
+  >
+  smartPlaylist(String playlistId) => later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      ({
+        List<TrackView> tracks,
+        int count,
+        int totalDuration,
+        Map<String, int> missingValues,
+      })
+    >
+  >
+  smartPreview = later();
+  @override
+  Read<
+    AvailabilityResult<
+      ({
+        String period,
+        int minutes,
+        int plays,
+        List<TrackView> topTracks,
+        List<String> artists,
+        List<String> albums,
+        List<String> languages,
+        List<int> listeningByHour,
+      })
+    >
+  >
+  stats(String period) => later();
+  @override
+  late final Read<AvailabilityResult<List<Server>>> servers = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      List<
+        ({
+          String jobId,
+          TrackView track,
+          String server,
+          String state,
+          String? reason,
+        })
+      >
+    >
+  >
+  serverJobs = later();
+  @override
+  late final Read<AvailabilityResult<List<ImportJob>>> historyImports = later();
+  @override
+  Read<
+    AvailabilityResult<
+      List<
+        ({
+          String rowId,
+          String originalTitle,
+          String artist,
+          Map<String, double> candidates,
+          String? chosen,
+          bool skipped,
+        })
+      >
+    >
+  >
+  importReview(String importId) => later();
+  @override
+  Read<AvailabilityResult<List<Passage>>> passages(String trackId) => later();
+  @override
+  late final Read<AvailabilityResult<Pulse>> pulse = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      ({
+        bool enabled,
+        double ceiling,
+        double baselineReductionDb,
+        double rampS,
+        String? activeRegionId,
+        String state,
+      })
+    >
+  >
+  lift = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      ({
+        String mode,
+        int targetSpm,
+        String source,
+        int? detectedSpm,
+        String tempoMultiplier,
+        double? bpm,
+        double? matchQuality,
+      })
+    >
+  >
+  cadence = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      ({
+        List<Schedule> schedules,
+        String? runningSchedule,
+        int currentStep,
+        int remainingS,
+      })
+    >
+  >
+  intervals = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      List<
+        ({
+          String profileId,
+          String headphoneName,
+          String source,
+          String licenceNote,
+        })
+      >
+    >
+  >
+  autoEqResults = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      ({
+        int familiarPercent,
+        Map<String, bool> sources,
+        bool learningPaused,
+        int artistCooldown,
+        int trackCooldown,
+        bool targetRelaxed,
+      })
+    >
+  >
+  recommendation = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      List<
+        ({String feedbackId, String kind, String target, String aspect, int at})
+      >
+    >
+  >
+  feedbackLog = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      ({
+        Device thisDevice,
+        List<Device> paired,
+        List<
+          ({
+            String receiverId,
+            String name,
+            String kind,
+            bool supported,
+            String? reason,
+          })
+        >
+        receivers,
+      })
+    >
+  >
+  devices = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      ({String state, String? code, int? expiresAt, String? reason})
+    >
+  >
+  pairing = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      ({String handoffId, String target, String state, String? reason})
+    >
+  >
+  handoff = later();
+  @override
+  late final Read<AvailabilityResult<String>> remoteTarget = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      ({
+        int lastSync,
+        int pending,
+        int resolved,
+        List<String> recent,
+        bool historySync,
+      })
+    >
+  >
+  sync = later();
+  @override
+  late final Read<
+    AvailabilityResult<Map<String, ({bool connected, bool on, int pending})>>
+  >
+  scrobbling = later();
+  @override
+  late final Read<
+    AvailabilityResult<
+      ({int? lastExport, String? label, String restoreState, String? reason})
+    >
+  >
+  backups = later();
+  @override
+  late final Read<AvailabilityResult<List<({bool pass, String detail})>>>
+  diagnostics = later();
+  @override
+  Read<List<Extra>> offlineExtras(String trackId) => fixed(const []);
+  @override
+  late final Read<ImportPreview?> importPreview = fixed(null);
+  @override
+  late final Read<Eq> eq = fixed((
+    enabled: false,
+    activeProfile: 'Flat',
+    presetNames: const ['Flat'],
+    bandGains: List.filled(10, 0.0),
+    preampDb: 0,
+    autoHeadroom: true,
+    bypass: true,
+    perOutputProfile: 'Flat',
+  ));
+  @override
+  late final Read<Session> session = fixed((
+    privateMode: false,
+    outsideRequests: const [],
+    familiarPercent: 69,
+    sleepTimerRemaining: null,
+    sleepTimer: (mode: TimerMode.off, value: null, fadeOut: false),
+  ));
+  @override
+  late final Read<Connectivity> connectivity = fixed((
+    state: Connection.online,
+    lastChange: 0,
+  ));
+  @override
+  Read<Lyrics> lyrics(String trackId) =>
+      fixed((plain: null, lines: const [], sourceLabel: '', offsetMs: 0));
+}

@@ -1,0 +1,350 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:app_api/app_api.dart';
+
+import 'engine_app_api.dart';
+import 'engine_port.dart';
+import 'unsupported_commands.dart';
+
+/// The commands the engine supports today. Everything else falls through to
+/// [UnsupportedCommands] and answers `unsupported`.
+class EngineCommands extends UnsupportedCommands {
+  EngineCommands(this.api);
+  final EngineAppApi api;
+  EnginePort get _e => api.port;
+
+  /// Runs [f] and turns engine errors into the contract's [Rejected].
+  Future<Reply> _run(FutureOr<void> Function() f) async {
+    try {
+      await f();
+      return const Ack();
+    } on BridgeError catch (e) {
+      return Rejected(EngineAppApi.codeOf(e), e.message);
+    } on FormatException catch (e) {
+      return Rejected(ErrorCode.invalid, e.message);
+    } on Object catch (e) {
+      return Rejected(ErrorCode.internal, '$e');
+    }
+  }
+
+  static BigInt _entry(String id) => BigInt.parse(id);
+
+  // ---- playback ------------------------------------------------------------------
+
+  /// A track from the search results plays with the rest of the results after
+  /// it, so Next keeps going; any other track plays on its own.
+  @override
+  Future<Reply> play({
+    required String commandId,
+    String? trackId,
+    String? entryId,
+  }) => _run(() async {
+    if (entryId != null) return _e.playEntry(_entry(entryId));
+    if (trackId == null) throw const FormatException('trackId or entryId');
+    final results = api.searchTrackIds;
+    final i = results.indexOf(trackId);
+    return i >= 0 ? _e.playTracks(results, i) : _e.playTracks([trackId], 0);
+  });
+
+  @override
+  Future<Reply> playCollection({
+    required String commandId,
+    required String kind,
+    required String id,
+    required int startIndex,
+    required bool shuffle,
+  }) async {
+    final ids = switch (kind) {
+      'search' => api.searchTrackIds,
+      'liked' => api.liked.toList(),
+      'playlist' when id == offlineLibraryId => api.saved.toList(),
+      _ => null,
+    };
+    if (ids == null) return unsupported;
+    return _run(() async {
+      await _e.playTracks(ids, startIndex);
+      if (shuffle) _e.queueSetShuffle(true, api.revision);
+    });
+  }
+
+  @override
+  Future<Reply> pause({required String commandId}) => _run(_e.pause);
+  @override
+  Future<Reply> resume({required String commandId}) => _run(_e.resume);
+  @override
+  Future<Reply> seek({required String commandId, required int ms}) =>
+      _run(() => _e.seek(ms < 0 ? 0 : ms));
+  @override
+  Future<Reply> seekBy({required String commandId, required int ms}) {
+    final p = api.playback.current;
+    final target = (p.positionMs + ms).clamp(
+      0,
+      p.durationMs > 0 ? p.durationMs : 1 << 31,
+    );
+    return _run(() => _e.seek(target));
+  }
+
+  @override
+  Future<Reply> next({required String commandId}) => _run(_e.next);
+  @override
+  Future<Reply> previous({required String commandId}) => _run(_e.previous);
+
+  /// Contract volume is 0–100; the player takes 0.0–1.0.
+  @override
+  Future<Reply> setVolume({required String commandId, required int volume}) =>
+      _run(() async {
+        final v = volume.clamp(0, 100);
+        await api.player.setVolume(v / 100);
+        api.volume = v;
+        api.publishPlayback();
+      });
+
+  // ---- queue ---------------------------------------------------------------------
+
+  @override
+  Future<Reply> playNext({
+    required String commandId,
+    required int expectedRevision,
+    required String trackId,
+  }) => _run(() => _e.queuePlayNext(trackId, expectedRevision));
+  @override
+  Future<Reply> addToQueue({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> trackIds,
+  }) => _run(() => _e.queueAdd(trackIds, expectedRevision));
+  @override
+  Future<Reply> remove({
+    required String commandId,
+    required int expectedRevision,
+    required String entryId,
+  }) => _run(() => _e.queueRemove(_entry(entryId), expectedRevision));
+  @override
+  Future<Reply> move({
+    required String commandId,
+    required int expectedRevision,
+    required String entryId,
+    required int toIndex,
+  }) => _run(() => _e.queueMove(_entry(entryId), toIndex, expectedRevision));
+  @override
+  Future<Reply> pinEntry({
+    required String commandId,
+    required String entryId,
+    required bool on,
+    required int expectedRevision,
+  }) => _run(() => _e.queuePin(_entry(entryId), on, expectedRevision));
+  @override
+  Future<Reply> setRepeat({
+    required String commandId,
+    required int expectedRevision,
+    required Repeat repeat,
+  }) => _run(
+    () => _e.queueSetRepeat(switch (repeat.mode) {
+      RepeatMode.off => const RepeatDto.off(),
+      RepeatMode.one => const RepeatDto.one(),
+      RepeatMode.all => const RepeatDto.all(),
+      RepeatMode.count => RepeatDto.count(repeat.count ?? 1),
+    }, expectedRevision),
+  );
+  @override
+  Future<Reply> setShuffle({
+    required String commandId,
+    required int expectedRevision,
+    required Shuffle mode,
+  }) async {
+    if (mode == Shuffle.albums) return unsupported;
+    return _run(
+      () => _e.queueSetShuffle(mode == Shuffle.tracks, expectedRevision),
+    );
+  }
+
+  @override
+  Future<Reply> setEndBehaviour({
+    required String commandId,
+    required int expectedRevision,
+    required EndBehaviour behaviour,
+    String? playlistId,
+  }) => _run(
+    () => _e.queueSetEndBehaviour(switch (behaviour) {
+      EndBehaviour.stop => const EndBehaviourDto.stop(),
+      EndBehaviour.continueRadio => const EndBehaviourDto.radio(),
+      EndBehaviour.playFallbackPlaylist => EndBehaviourDto.fallback(
+        playlistId ?? (throw const FormatException('playlistId')),
+      ),
+    }, expectedRevision),
+  );
+  @override
+  Future<Reply> clearQueue({
+    required String commandId,
+    required int expectedRevision,
+  }) => _run(() => _e.queueClear(expectedRevision));
+
+  // ---- search --------------------------------------------------------------------
+
+  /// `all` shows songs plus albums and artists; `videos` isn't separate yet.
+  static List<SearchKindDto>? _kinds(SearchKind k) => switch (k) {
+    SearchKind.all => [
+      SearchKindDto.tracks,
+      SearchKindDto.albums,
+      SearchKindDto.artists,
+    ],
+    SearchKind.songs => [SearchKindDto.tracks],
+    SearchKind.albums => [SearchKindDto.albums],
+    SearchKind.artists => [SearchKindDto.artists],
+    SearchKind.playlists => [SearchKindDto.playlists],
+    SearchKind.videos => null,
+  };
+
+  int _searchSeq = 0;
+
+  @override
+  Future<Reply> search({
+    required String commandId,
+    required String query,
+    SearchKind kind = SearchKind.all,
+  }) async {
+    final q = query.trim();
+    final kinds = _kinds(kind);
+    if (kinds == null) return unsupported;
+    if (q.isEmpty) {
+      api.applySearch(const [], query: '', kind: kind, append: false);
+      return const Ack();
+    }
+    final seq = ++_searchSeq;
+    api.setSearchLoading(q, kind);
+    return _run(() async {
+      final pages = await Future.wait([for (final k in kinds) _e.search(q, k)]);
+      // A newer search started while this one ran: drop these results.
+      if (seq != _searchSeq) return;
+      api.applySearch(
+        pages.first,
+        extra: pages.skip(1).expand((p) => p).toList(),
+        query: q,
+        kind: kind,
+        append: false,
+      );
+      api.rememberSearch(q);
+    });
+  }
+
+  @override
+  Future<Reply> loadMore({
+    required String commandId,
+    required LoadTarget target,
+  }) async {
+    if (target.kind != 'search') return unsupported;
+    final s = api.search.current;
+    final kinds = _kinds(s.kind);
+    if (kinds == null || api.searchCont.isEmpty) return const Ack();
+    final seq = _searchSeq;
+    return _run(() async {
+      // Pages continue the song results; albums and artists come in one page.
+      final k = kinds.first;
+      final pages = await Future.wait([
+        for (final MapEntry(key: source, value: cont) in api.searchCont.entries)
+          _e.search(s.query, k, source: source, continuation: cont),
+      ]);
+      if (seq != _searchSeq) return;
+      api.applySearch(
+        pages.expand((p) => p).toList(),
+        query: s.query,
+        kind: s.kind,
+        append: true,
+      );
+    });
+  }
+
+  @override
+  Future<Reply> clearRecentSearches({required String commandId}) async {
+    api.recentSearchesValue.set(const []);
+    return const Ack();
+  }
+
+  @override
+  Future<Reply> removeRecentSearch({
+    required String commandId,
+    required String query,
+  }) async {
+    api.recentSearchesValue.set(
+      api.recentSearches.current.where((q) => q != query).toList(),
+    );
+    return const Ack();
+  }
+
+  // ---- likes, blocks, saving -------------------------------------------------------
+
+  @override
+  Future<Reply> like({required String commandId, required String trackId}) =>
+      _run(() async {
+        await _e.like(trackId);
+        api.liked.add(trackId);
+        await _know(trackId);
+        api.republishTracks();
+      });
+  @override
+  Future<Reply> unlike({required String commandId, required String trackId}) =>
+      _run(() {
+        _e.unlike(trackId);
+        api.liked.remove(trackId);
+        api.republishTracks();
+      });
+  @override
+  Future<Reply> blockTrack({
+    required String commandId,
+    required String trackId,
+  }) => _run(() {
+    api.blocked[trackId] = _e.blockTrack(trackId);
+    api.publishBlocks();
+  });
+  @override
+  Future<Reply> unblock({required String commandId, required String blockId}) =>
+      _run(() {
+        final id = int.parse(blockId);
+        _e.unblock(id);
+        api.blocked.removeWhere((_, v) => v == id);
+        api.publishBlocks();
+      });
+
+  /// Saves the audio for offline play. Extras (lyrics, artwork files) come with
+  /// the downloads work.
+  @override
+  Future<Reply> save({required String commandId, required String trackId}) =>
+      _run(() async {
+        await _e.saveTrack(trackId);
+        api.saved.add(trackId);
+        await _know(trackId);
+        api.republishTracks();
+      });
+
+  Future<void> _know(String trackId) async {
+    if (!api.tracks.containsKey(trackId)) {
+      api.tracks[trackId] = await _e.track(trackId);
+    }
+  }
+
+  // ---- UI preferences ------------------------------------------------------------
+
+  @override
+  Future<Reply> setUiPref({
+    required String commandId,
+    required String key,
+    required Object value,
+  }) => _run(() {
+    _e.setUiPref(key, jsonEncode(value));
+    api.uiPrefsValue.set(
+      Map.unmodifiable({...api.uiPrefs.current, key: value}),
+    );
+  });
+
+  @override
+  Future<Reply> removeUiPref({
+    required String commandId,
+    required String key,
+  }) => _run(() {
+    _e.setUiPref(key, null);
+    api.uiPrefsValue.set(
+      Map.unmodifiable({...api.uiPrefs.current}..remove(key)),
+    );
+  });
+}

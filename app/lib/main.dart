@@ -4,11 +4,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'package:ui/ui.dart';
+
+import 'api/engine_app_api.dart';
+import 'api/engine_port.dart' show FrbEnginePort;
+import 'artwork.dart';
 import 'platform/newpipe_resolver.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
 import 'src/rust/api/dto.dart';
-import 'src/rust/api/engine.dart';
+import 'src/rust/api/engine.dart' show startEngine;
 import 'src/rust/frb_generated.dart';
 
 const appName = 'MusicPlatform';
@@ -22,18 +27,19 @@ Future<void> main() async {
   await NewPipeResolver.attach().catchError((Object e) {
     debugPrint('NewPipe not attached: $e');
   });
-  final bridge = PlayerBridge(MediaKitBackend());
-  await bridge.start();
-  runApp(const MusicApp());
+  final backend = MediaKitBackend();
+  await PlayerBridge(backend).start();
+  final api = EngineAppApi(const FrbEnginePort(), player: backend)..start();
+  runApp(MusicApp(api: api));
 }
 
 OsDto currentOs() => Platform.isAndroid
     ? OsDto.android
     : Platform.isMacOS
-        ? OsDto.macOs
-        : Platform.isWindows
-            ? OsDto.windows
-            : OsDto.linux;
+    ? OsDto.macOs
+    : Platform.isWindows
+    ? OsDto.windows
+    : OsDto.linux;
 
 Future<EngineConfig> engineConfig() async {
   final data = await getApplicationSupportDirectory();
@@ -54,28 +60,14 @@ Future<EngineConfig> engineConfig() async {
 }
 
 class MusicApp extends StatelessWidget {
-  const MusicApp({super.key});
+  const MusicApp({super.key, required this.api});
+  final EngineAppApi api;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-        title: appName,
-        theme: ThemeData(colorSchemeSeed: Colors.deepPurple, useMaterial3: true),
-        darkTheme: ThemeData(colorSchemeSeed: Colors.deepPurple, brightness: Brightness.dark, useMaterial3: true),
-        home: const HomePage(),
-      );
-}
-
-class HomePage extends StatelessWidget {
-  const HomePage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final queue = queueSnapshot();
-    return Scaffold(
-      appBar: AppBar(title: const Text(appName)),
-      body: Center(
-        child: Text('Engine ${engineVersion()} running · ${queue.entries.length} tracks queued'),
-      ),
-    );
-  }
+    title: appName,
+    debugShowCheckedModeBanner: false,
+    theme: skin(Brightness.dark),
+    home: LumaShell(Luma(api, artwork)),
+  );
 }

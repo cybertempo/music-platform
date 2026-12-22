@@ -142,6 +142,13 @@ PlatformInt64 blockTrack({required String trackId}) =>
 void unblock({required PlatformInt64 blockId}) =>
     RustLib.instance.api.crateApiCommandsUnblock(blockId: blockId);
 
+/// The UI's preferences as one JSON object (`{}` when none are saved).
+String uiPrefsJson() => RustLib.instance.api.crateApiCommandsUiPrefsJson();
+
+/// Sets (`value_json` = any JSON value) or removes (`None`) one preference.
+void setUiPref({required String key, String? valueJson}) => RustLib.instance.api
+    .crateApiCommandsSetUiPref(key: key, valueJson: valueJson);
+
 @freezed
 sealed class EndBehaviourDto with _$EndBehaviourDto {
   const EndBehaviourDto._();

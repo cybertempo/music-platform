@@ -56,14 +56,15 @@ extension EngineEventDtoPatterns on EngineEventDto {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( EngineEventDto_TrackChanged value)?  trackChanged,TResult Function( EngineEventDto_QueueUpdated value)?  queueUpdated,TResult Function( EngineEventDto_PlaybackStateChanged value)?  playbackStateChanged,TResult Function( EngineEventDto_Warning value)?  warning,TResult Function( EngineEventDto_Other value)?  other,TResult Function( EngineEventDto_Lagged value)?  lagged,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( EngineEventDto_TrackChanged value)?  trackChanged,TResult Function( EngineEventDto_QueueUpdated value)?  queueUpdated,TResult Function( EngineEventDto_PlaybackStateChanged value)?  playbackStateChanged,TResult Function( EngineEventDto_Warning value)?  warning,TResult Function( EngineEventDto_PlaybackFailed value)?  playbackFailed,TResult Function( EngineEventDto_Other value)?  other,TResult Function( EngineEventDto_Lagged value)?  lagged,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case EngineEventDto_TrackChanged() when trackChanged != null:
 return trackChanged(_that);case EngineEventDto_QueueUpdated() when queueUpdated != null:
 return queueUpdated(_that);case EngineEventDto_PlaybackStateChanged() when playbackStateChanged != null:
 return playbackStateChanged(_that);case EngineEventDto_Warning() when warning != null:
-return warning(_that);case EngineEventDto_Other() when other != null:
+return warning(_that);case EngineEventDto_PlaybackFailed() when playbackFailed != null:
+return playbackFailed(_that);case EngineEventDto_Other() when other != null:
 return other(_that);case EngineEventDto_Lagged() when lagged != null:
 return lagged(_that);case _:
   return orElse();
@@ -83,14 +84,15 @@ return lagged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( EngineEventDto_TrackChanged value)  trackChanged,required TResult Function( EngineEventDto_QueueUpdated value)  queueUpdated,required TResult Function( EngineEventDto_PlaybackStateChanged value)  playbackStateChanged,required TResult Function( EngineEventDto_Warning value)  warning,required TResult Function( EngineEventDto_Other value)  other,required TResult Function( EngineEventDto_Lagged value)  lagged,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( EngineEventDto_TrackChanged value)  trackChanged,required TResult Function( EngineEventDto_QueueUpdated value)  queueUpdated,required TResult Function( EngineEventDto_PlaybackStateChanged value)  playbackStateChanged,required TResult Function( EngineEventDto_Warning value)  warning,required TResult Function( EngineEventDto_PlaybackFailed value)  playbackFailed,required TResult Function( EngineEventDto_Other value)  other,required TResult Function( EngineEventDto_Lagged value)  lagged,}){
 final _that = this;
 switch (_that) {
 case EngineEventDto_TrackChanged():
 return trackChanged(_that);case EngineEventDto_QueueUpdated():
 return queueUpdated(_that);case EngineEventDto_PlaybackStateChanged():
 return playbackStateChanged(_that);case EngineEventDto_Warning():
-return warning(_that);case EngineEventDto_Other():
+return warning(_that);case EngineEventDto_PlaybackFailed():
+return playbackFailed(_that);case EngineEventDto_Other():
 return other(_that);case EngineEventDto_Lagged():
 return lagged(_that);}
 }
@@ -106,14 +108,15 @@ return lagged(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( EngineEventDto_TrackChanged value)?  trackChanged,TResult? Function( EngineEventDto_QueueUpdated value)?  queueUpdated,TResult? Function( EngineEventDto_PlaybackStateChanged value)?  playbackStateChanged,TResult? Function( EngineEventDto_Warning value)?  warning,TResult? Function( EngineEventDto_Other value)?  other,TResult? Function( EngineEventDto_Lagged value)?  lagged,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( EngineEventDto_TrackChanged value)?  trackChanged,TResult? Function( EngineEventDto_QueueUpdated value)?  queueUpdated,TResult? Function( EngineEventDto_PlaybackStateChanged value)?  playbackStateChanged,TResult? Function( EngineEventDto_Warning value)?  warning,TResult? Function( EngineEventDto_PlaybackFailed value)?  playbackFailed,TResult? Function( EngineEventDto_Other value)?  other,TResult? Function( EngineEventDto_Lagged value)?  lagged,}){
 final _that = this;
 switch (_that) {
 case EngineEventDto_TrackChanged() when trackChanged != null:
 return trackChanged(_that);case EngineEventDto_QueueUpdated() when queueUpdated != null:
 return queueUpdated(_that);case EngineEventDto_PlaybackStateChanged() when playbackStateChanged != null:
 return playbackStateChanged(_that);case EngineEventDto_Warning() when warning != null:
-return warning(_that);case EngineEventDto_Other() when other != null:
+return warning(_that);case EngineEventDto_PlaybackFailed() when playbackFailed != null:
+return playbackFailed(_that);case EngineEventDto_Other() when other != null:
 return other(_that);case EngineEventDto_Lagged() when lagged != null:
 return lagged(_that);case _:
   return null;
@@ -132,13 +135,14 @@ return lagged(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( BigInt seq,  String? trackId)?  trackChanged,TResult Function( BigInt seq,  BigInt revision)?  queueUpdated,TResult Function( BigInt seq,  PlaybackStateDto state)?  playbackStateChanged,TResult Function( BigInt seq,  String message)?  warning,TResult Function( BigInt seq)?  other,TResult Function( BigInt missed)?  lagged,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( BigInt seq,  String? trackId)?  trackChanged,TResult Function( BigInt seq,  BigInt revision)?  queueUpdated,TResult Function( BigInt seq,  PlaybackStateDto state)?  playbackStateChanged,TResult Function( BigInt seq,  String message)?  warning,TResult Function( BigInt seq,  String trackId,  BridgeError error)?  playbackFailed,TResult Function( BigInt seq)?  other,TResult Function( BigInt missed)?  lagged,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case EngineEventDto_TrackChanged() when trackChanged != null:
 return trackChanged(_that.seq,_that.trackId);case EngineEventDto_QueueUpdated() when queueUpdated != null:
 return queueUpdated(_that.seq,_that.revision);case EngineEventDto_PlaybackStateChanged() when playbackStateChanged != null:
 return playbackStateChanged(_that.seq,_that.state);case EngineEventDto_Warning() when warning != null:
-return warning(_that.seq,_that.message);case EngineEventDto_Other() when other != null:
+return warning(_that.seq,_that.message);case EngineEventDto_PlaybackFailed() when playbackFailed != null:
+return playbackFailed(_that.seq,_that.trackId,_that.error);case EngineEventDto_Other() when other != null:
 return other(_that.seq);case EngineEventDto_Lagged() when lagged != null:
 return lagged(_that.missed);case _:
   return orElse();
@@ -158,13 +162,14 @@ return lagged(_that.missed);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( BigInt seq,  String? trackId)  trackChanged,required TResult Function( BigInt seq,  BigInt revision)  queueUpdated,required TResult Function( BigInt seq,  PlaybackStateDto state)  playbackStateChanged,required TResult Function( BigInt seq,  String message)  warning,required TResult Function( BigInt seq)  other,required TResult Function( BigInt missed)  lagged,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( BigInt seq,  String? trackId)  trackChanged,required TResult Function( BigInt seq,  BigInt revision)  queueUpdated,required TResult Function( BigInt seq,  PlaybackStateDto state)  playbackStateChanged,required TResult Function( BigInt seq,  String message)  warning,required TResult Function( BigInt seq,  String trackId,  BridgeError error)  playbackFailed,required TResult Function( BigInt seq)  other,required TResult Function( BigInt missed)  lagged,}) {final _that = this;
 switch (_that) {
 case EngineEventDto_TrackChanged():
 return trackChanged(_that.seq,_that.trackId);case EngineEventDto_QueueUpdated():
 return queueUpdated(_that.seq,_that.revision);case EngineEventDto_PlaybackStateChanged():
 return playbackStateChanged(_that.seq,_that.state);case EngineEventDto_Warning():
-return warning(_that.seq,_that.message);case EngineEventDto_Other():
+return warning(_that.seq,_that.message);case EngineEventDto_PlaybackFailed():
+return playbackFailed(_that.seq,_that.trackId,_that.error);case EngineEventDto_Other():
 return other(_that.seq);case EngineEventDto_Lagged():
 return lagged(_that.missed);}
 }
@@ -180,13 +185,14 @@ return lagged(_that.missed);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( BigInt seq,  String? trackId)?  trackChanged,TResult? Function( BigInt seq,  BigInt revision)?  queueUpdated,TResult? Function( BigInt seq,  PlaybackStateDto state)?  playbackStateChanged,TResult? Function( BigInt seq,  String message)?  warning,TResult? Function( BigInt seq)?  other,TResult? Function( BigInt missed)?  lagged,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( BigInt seq,  String? trackId)?  trackChanged,TResult? Function( BigInt seq,  BigInt revision)?  queueUpdated,TResult? Function( BigInt seq,  PlaybackStateDto state)?  playbackStateChanged,TResult? Function( BigInt seq,  String message)?  warning,TResult? Function( BigInt seq,  String trackId,  BridgeError error)?  playbackFailed,TResult? Function( BigInt seq)?  other,TResult? Function( BigInt missed)?  lagged,}) {final _that = this;
 switch (_that) {
 case EngineEventDto_TrackChanged() when trackChanged != null:
 return trackChanged(_that.seq,_that.trackId);case EngineEventDto_QueueUpdated() when queueUpdated != null:
 return queueUpdated(_that.seq,_that.revision);case EngineEventDto_PlaybackStateChanged() when playbackStateChanged != null:
 return playbackStateChanged(_that.seq,_that.state);case EngineEventDto_Warning() when warning != null:
-return warning(_that.seq,_that.message);case EngineEventDto_Other() when other != null:
+return warning(_that.seq,_that.message);case EngineEventDto_PlaybackFailed() when playbackFailed != null:
+return playbackFailed(_that.seq,_that.trackId,_that.error);case EngineEventDto_Other() when other != null:
 return other(_that.seq);case EngineEventDto_Lagged() when lagged != null:
 return lagged(_that.missed);case _:
   return null;
@@ -470,6 +476,78 @@ class _$EngineEventDto_WarningCopyWithImpl<$Res>
 seq: null == seq ? _self.seq : seq // ignore: cast_nullable_to_non_nullable
 as BigInt,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
 as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class EngineEventDto_PlaybackFailed extends EngineEventDto {
+  const EngineEventDto_PlaybackFailed({required this.seq, required this.trackId, required this.error}): super._();
+  
+
+ final  BigInt seq;
+ final  String trackId;
+ final  BridgeError error;
+
+/// Create a copy of EngineEventDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$EngineEventDto_PlaybackFailedCopyWith<EngineEventDto_PlaybackFailed> get copyWith => _$EngineEventDto_PlaybackFailedCopyWithImpl<EngineEventDto_PlaybackFailed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is EngineEventDto_PlaybackFailed&&(identical(other.seq, seq) || other.seq == seq)&&(identical(other.trackId, trackId) || other.trackId == trackId)&&(identical(other.error, error) || other.error == error));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,seq,trackId,error);
+}
+
+@override
+String toString() {
+    return 'EngineEventDto.playbackFailed(seq: $seq, trackId: $trackId, error: $error)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $EngineEventDto_PlaybackFailedCopyWith<$Res> implements $EngineEventDtoCopyWith<$Res> {
+  factory $EngineEventDto_PlaybackFailedCopyWith(EngineEventDto_PlaybackFailed value, $Res Function(EngineEventDto_PlaybackFailed) _then) = _$EngineEventDto_PlaybackFailedCopyWithImpl;
+@useResult
+$Res call({
+ BigInt seq, String trackId, BridgeError error
+});
+
+
+
+
+}
+/// @nodoc
+class _$EngineEventDto_PlaybackFailedCopyWithImpl<$Res>
+    implements $EngineEventDto_PlaybackFailedCopyWith<$Res> {
+  _$EngineEventDto_PlaybackFailedCopyWithImpl(this._self, this._then);
+
+  final EngineEventDto_PlaybackFailed _self;
+  final $Res Function(EngineEventDto_PlaybackFailed) _then;
+
+/// Create a copy of EngineEventDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? seq = null,Object? trackId = null,Object? error = null,}) {
+  return _then(EngineEventDto_PlaybackFailed(
+seq: null == seq ? _self.seq : seq // ignore: cast_nullable_to_non_nullable
+as BigInt,trackId: null == trackId ? _self.trackId : trackId // ignore: cast_nullable_to_non_nullable
+as String,error: null == error ? _self.error : error // ignore: cast_nullable_to_non_nullable
+as BridgeError,
   ));
 }
 

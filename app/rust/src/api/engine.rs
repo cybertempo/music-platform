@@ -2,7 +2,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use music_core::{DeviceId, HostEnv, Os};
 use music_engine::bus::Received;
-use music_engine::{Engine, PlayerCommands, Registry, runtime};
+use music_engine::{
+    EndBehaviour, Engine, EntryOrigin, PlayerCommands, Registry, RepeatMode, runtime,
+};
+
+use super::commands::{EndBehaviourDto, RepeatDto};
 
 use super::dto::*;
 use crate::frb_generated::StreamSink;
@@ -143,12 +147,31 @@ pub fn queue_snapshot() -> Result<QueueDto, BridgeError> {
         revision: s.revision,
         current: s.current.map(|c| c.0),
         shuffled: s.shuffled,
+        repeat: match s.repeat {
+            RepeatMode::Off => RepeatDto::Off,
+            RepeatMode::One => RepeatDto::One,
+            RepeatMode::All => RepeatDto::All,
+            RepeatMode::Count(n) => RepeatDto::Count(n),
+        },
+        end: match &s.end {
+            EndBehaviour::Stop => EndBehaviourDto::Stop,
+            EndBehaviour::Radio => EndBehaviourDto::Radio,
+            EndBehaviour::Fallback(p) => EndBehaviourDto::Fallback(p.to_string()),
+        },
+        temporary: s.temporary,
         entries: s
             .entries
             .iter()
             .map(|e| QueueEntryDto {
                 entry_id: e.id.0,
                 track: (&e.track).into(),
+                origin: match e.origin {
+                    EntryOrigin::Manual => EntryOriginDto::Manual,
+                    EntryOrigin::Radio => EntryOriginDto::Radio,
+                    EntryOrigin::Linked => EntryOriginDto::Linked,
+                    EntryOrigin::Fallback => EntryOriginDto::Fallback,
+                },
+                pinned: e.pinned,
             })
             .collect(),
     })

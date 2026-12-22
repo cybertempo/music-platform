@@ -1805,6 +1805,7 @@ dependencies = [
  "music-engine",
  "music-library",
  "resolver-host",
+ "serde_json",
  "source-ytmusic",
  "tracing",
 ]

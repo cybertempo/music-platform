@@ -1,0 +1,180 @@
+import '../src/rust/api/commands.dart' as rust;
+import '../src/rust/api/commands.dart'
+    show EndBehaviourDto, RepeatDto, SearchKindDto, SourceResultsDto;
+import '../src/rust/api/dto.dart';
+import '../src/rust/api/engine.dart' as rust_engine;
+
+export '../src/rust/api/commands.dart'
+    show
+        EndBehaviourDto,
+        EndBehaviourDto_Fallback,
+        EndBehaviourDto_Radio,
+        EndBehaviourDto_Stop,
+        RepeatDto,
+        RepeatDto_All,
+        RepeatDto_Count,
+        RepeatDto_Off,
+        RepeatDto_One,
+        SearchItemDto,
+        SearchItemDto_Album,
+        SearchItemDto_Artist,
+        SearchItemDto_Playlist,
+        SearchItemDto_Track,
+        SearchKindDto,
+        SourceResultsDto;
+export '../src/rust/api/dto.dart';
+
+/// Everything [EngineAppApi] needs from the Rust engine. The production
+/// implementation is [FrbEnginePort]; tests use a fake, so the adapter's logic
+/// runs without the native library.
+///
+/// Calls throw [BridgeError] on failure.
+abstract interface class EnginePort {
+  Stream<EngineEventDto> events();
+  QueueDto queueSnapshot();
+
+  Future<List<SourceResultsDto>> search(
+    String text,
+    SearchKindDto kind, {
+    String? source,
+    String? continuation,
+  });
+  Future<TrackDto> track(String id);
+
+  Future<void> playTracks(List<String> ids, int start);
+  Future<void> playEntry(BigInt entryId);
+  void pause();
+  void resume();
+  void seek(int positionMs);
+  Future<void> next();
+  Future<void> previous();
+  Future<void> saveTrack(String id);
+
+  Future<BigInt> queuePlayNext(String trackId, int expectedRevision);
+  Future<List<BigInt>> queueAdd(List<String> trackIds, int expectedRevision);
+  void queueRemove(BigInt entryId, int expectedRevision);
+  void queueMove(BigInt entryId, int to, int expectedRevision);
+  void queuePin(BigInt entryId, bool pinned, int expectedRevision);
+  void queueClear(int expectedRevision);
+  void queueSetRepeat(RepeatDto mode, int expectedRevision);
+  void queueSetShuffle(bool on, int expectedRevision);
+  void queueSetEndBehaviour(EndBehaviourDto end, int expectedRevision);
+
+  Future<void> like(String trackId);
+  void unlike(String trackId);
+  List<String> likedTrackIds();
+  int blockTrack(String trackId);
+  void unblock(int blockId);
+
+  String uiPrefsJson();
+  void setUiPref(String key, String? valueJson);
+}
+
+class FrbEnginePort implements EnginePort {
+  const FrbEnginePort();
+
+  static BigInt _b(int v) => BigInt.from(v);
+
+  @override
+  Stream<EngineEventDto> events() => rust_engine.engineEvents();
+  @override
+  QueueDto queueSnapshot() => rust_engine.queueSnapshot();
+
+  @override
+  Future<List<SourceResultsDto>> search(
+    String text,
+    SearchKindDto kind, {
+    String? source,
+    String? continuation,
+  }) => rust.search(
+    text: text,
+    kind: kind,
+    source: source,
+    continuation: continuation,
+  );
+  @override
+  Future<TrackDto> track(String id) => rust.track(id: id);
+
+  @override
+  Future<void> playTracks(List<String> ids, int start) =>
+      rust.playTracks(trackIds: ids, start: start);
+  @override
+  Future<void> playEntry(BigInt entryId) => rust.playEntry(entryId: entryId);
+  @override
+  void pause() => rust.pause();
+  @override
+  void resume() => rust.resume();
+  @override
+  void seek(int positionMs) => rust.seek(positionMs: _b(positionMs));
+  @override
+  Future<void> next() => rust.next();
+  @override
+  Future<void> previous() => rust.previous();
+  @override
+  Future<void> saveTrack(String id) => rust.saveTrack(id: id);
+
+  @override
+  Future<BigInt> queuePlayNext(String trackId, int expectedRevision) => rust
+      .queuePlayNext(trackId: trackId, expectedRevision: _b(expectedRevision));
+  @override
+  Future<List<BigInt>> queueAdd(
+    List<String> trackIds,
+    int expectedRevision,
+  ) async {
+    final ids = await rust.queueAdd(
+      trackIds: trackIds,
+      expectedRevision: _b(expectedRevision),
+    );
+    // FRB's 64-bit list yields ints or BigInts depending on platform.
+    return [for (final i in ids) BigInt.parse('$i')];
+  }
+
+  @override
+  void queueRemove(BigInt entryId, int expectedRevision) => rust.queueRemove(
+    entryId: entryId,
+    expectedRevision: _b(expectedRevision),
+  );
+  @override
+  void queueMove(BigInt entryId, int to, int expectedRevision) =>
+      rust.queueMove(
+        entryId: entryId,
+        to: to,
+        expectedRevision: _b(expectedRevision),
+      );
+  @override
+  void queuePin(BigInt entryId, bool pinned, int expectedRevision) =>
+      rust.queuePin(
+        entryId: entryId,
+        pinned: pinned,
+        expectedRevision: _b(expectedRevision),
+      );
+  @override
+  void queueClear(int expectedRevision) =>
+      rust.queueClear(expectedRevision: _b(expectedRevision));
+  @override
+  void queueSetRepeat(RepeatDto mode, int expectedRevision) =>
+      rust.queueSetRepeat(mode: mode, expectedRevision: _b(expectedRevision));
+  @override
+  void queueSetShuffle(bool on, int expectedRevision) =>
+      rust.queueSetShuffle(on_: on, expectedRevision: _b(expectedRevision));
+  @override
+  void queueSetEndBehaviour(EndBehaviourDto end, int expectedRevision) => rust
+      .queueSetEndBehaviour(end: end, expectedRevision: _b(expectedRevision));
+
+  @override
+  Future<void> like(String trackId) => rust.like(trackId: trackId);
+  @override
+  void unlike(String trackId) => rust.unlike(trackId: trackId);
+  @override
+  List<String> likedTrackIds() => rust.likedTrackIds();
+  @override
+  int blockTrack(String trackId) => rust.blockTrack(trackId: trackId).toInt();
+  @override
+  void unblock(int blockId) => rust.unblock(blockId: blockId);
+
+  @override
+  String uiPrefsJson() => rust.uiPrefsJson();
+  @override
+  void setUiPref(String key, String? valueJson) =>
+      rust.setUiPref(key: key, valueJson: valueJson);
+}

@@ -367,3 +367,34 @@ pub fn block_track(track_id: String) -> Result<i64, BridgeError> {
 pub fn unblock(block_id: i64) -> Result<(), BridgeError> {
     Ok(engine()?.library().unblock(BlockId(block_id))?)
 }
+
+// ---- UI preferences -----------------------------------------------------------
+
+/// Settings key holding the UI's own preferences (skin, colour profile, layout).
+/// The engine stores them but never reads them.
+const UI_PREFS_KEY: &str = "ui_prefs";
+
+/// The UI's preferences as one JSON object (`{}` when none are saved).
+#[flutter_rust_bridge::frb(sync)]
+pub fn ui_prefs_json() -> Result<String, BridgeError> {
+    let v: Option<serde_json::Value> = engine()?.library().setting(UI_PREFS_KEY)?;
+    Ok(v.unwrap_or_else(|| serde_json::json!({})).to_string())
+}
+
+/// Sets (`value_json` = any JSON value) or removes (`None`) one preference.
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_ui_pref(key: String, value_json: Option<String>) -> Result<(), BridgeError> {
+    let lib = engine()?.library();
+    let mut prefs: serde_json::Map<String, serde_json::Value> =
+        lib.setting(UI_PREFS_KEY)?.unwrap_or_default();
+    match value_json {
+        Some(v) => {
+            let v = serde_json::from_str(&v).map_err(|e| invalid(format!("not JSON: {e}")))?;
+            prefs.insert(key, v);
+        }
+        None => {
+            prefs.remove(&key);
+        }
+    }
+    Ok(lib.set_setting(UI_PREFS_KEY, &prefs)?)
+}
