@@ -31,6 +31,8 @@ music-cache  = { path = "crates/cache" }
 music-library = { path = "crates/library" }
 resolver-host = { path = "crates/resolver-host" }
 source-ytmusic = { path = "crates/source-ytmusic" }
+source-local = { path = "crates/source-local" }
+resolver-ytdlp = { path = "crates/resolver-ytdlp" }
 async-trait  = "0.1.89"
 serde        = { version = "1.0", features = ["derive"] }
 serde_json   = "1.0"

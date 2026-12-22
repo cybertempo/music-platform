@@ -19,7 +19,16 @@ source-ytmusic.workspace = true
 async-trait.workspace = true
 music-library.workspace = true
 serde_json.workspace = true
+source-local.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true }
+
+# Desktop only: Android resolves YouTube through NewPipeExtractor in the host app.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+resolver-ytdlp.workspace = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

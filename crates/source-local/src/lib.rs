@@ -21,8 +21,9 @@ use async_trait::async_trait;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::tag::{Accessor, ItemKey, Tag};
 use music_core::{
-    AlbumRef, ArtistRef, Artwork, Availability, Error, Lyrics, LyricsBody, MusicSource, Page,
-    Result, SearchItem, SearchKind, SearchQuery, SourceCapabilities, SourceId, Track, TrackId,
+    AlbumRef, ArtistRef, Artwork, AudioCodec, AudioPreference, Availability, Container, Error,
+    FetchStrategy, Lyrics, LyricsBody, MusicSource, Page, ResolvedStream, Result, SearchItem,
+    SearchKind, SearchQuery, SourceCapabilities, SourceId, StreamResolver, Track, TrackId,
 };
 use sha2::{Digest, Sha256};
 
@@ -63,6 +64,7 @@ pub struct LocalSource {
     id: SourceId,
     roots: Vec<PathBuf>,
     art_dir: PathBuf,
+    excluded: Vec<PathBuf>,
     index: Arc<RwLock<Index>>,
     missing: Arc<RwLock<usize>>,
 }
@@ -74,21 +76,31 @@ impl LocalSource {
             id: SourceId::new("local")?,
             roots,
             art_dir,
+            excluded: Vec::new(),
             index: Arc::default(),
             missing: Arc::default(),
         })
+    }
+
+    /// Folders inside the roots to leave out, such as the app's own downloads folder,
+    /// whose songs the library already lists as saved.
+    pub fn excluding(mut self, folders: Vec<PathBuf>) -> Self {
+        self.excluded = folders;
+        self
     }
 
     /// Rescans every root on a blocking thread and replaces the index.
     pub async fn rescan(&self) -> Result<ScanReport> {
         let roots = self.roots.clone();
         let art_dir = self.art_dir.clone();
+        let excluded = self.excluded.clone();
         let source = self.id.clone();
-        let (index, report) = tokio::task::spawn_blocking(move || scan(&source, &roots, &art_dir))
-            .await
-            .map_err(|e| Error::Internal {
-                message: format!("scan task failed: {e}"),
-            })?;
+        let (index, report) =
+            tokio::task::spawn_blocking(move || scan(&source, &roots, &excluded, &art_dir))
+                .await
+                .map_err(|e| Error::Internal {
+                    message: format!("scan task failed: {e}"),
+                })?;
         *self.index.write().map_err(|_| poisoned())? = index;
         *self.missing.write().map_err(|_| poisoned())? = report.missing_roots;
         Ok(report)
@@ -103,6 +115,87 @@ impl LocalSource {
 
     pub fn track_count(&self) -> usize {
         self.index.read().map(|i| i.order.len()).unwrap_or(0)
+    }
+
+    /// The [`StreamResolver`] for this source's tracks. It shares the index, so it
+    /// sees every rescan.
+    pub fn resolver(&self) -> LocalResolver {
+        LocalResolver {
+            source: self.id.clone(),
+            index: Arc::clone(&self.index),
+        }
+    }
+}
+
+/// Plays local tracks straight from the listener's file: no cache, no proxy, no copy.
+///
+/// The location is the file's path, which the player opens directly (the same as a
+/// saved download). It runs before every network resolver.
+pub struct LocalResolver {
+    source: SourceId,
+    index: Arc<RwLock<Index>>,
+}
+
+#[async_trait]
+impl StreamResolver for LocalResolver {
+    fn id(&self) -> &str {
+        "local"
+    }
+
+    fn priority(&self) -> i32 {
+        -100
+    }
+
+    fn handles(&self, track: &TrackId) -> bool {
+        track.source() == &self.source
+    }
+
+    async fn resolve(&self, track: &TrackId, _pref: &AudioPreference) -> Result<ResolvedStream> {
+        let path = {
+            let index = self.index.read().map_err(|_| poisoned())?;
+            index.entries.get(track).map(|e| e.path.clone())
+        }
+        .ok_or_else(|| Error::not_found("local track"))?;
+        // The file may have been moved or deleted since the last scan.
+        let len = match tokio::fs::metadata(&path).await {
+            Ok(m) if m.is_file() => m.len(),
+            _ => {
+                return Err(Error::not_found(
+                    "local file (moved or deleted since the last scan)",
+                ));
+            }
+        };
+        let (codec, container) = format_of(&path);
+        Ok(ResolvedStream {
+            url: path.to_string_lossy().into_owned(),
+            headers: Vec::new(),
+            codec,
+            container,
+            bitrate_kbps: None,
+            content_length: Some(len),
+            expires_at_unix_ms: None,
+            // Whole: the player opens the file itself; it never goes through the cache.
+            fetch: FetchStrategy::Whole,
+            loudness_db: None,
+            resolved_by: "local".into(),
+        })
+    }
+}
+
+/// Codec and container guessed from the extension; the player probes the real format.
+fn format_of(path: &Path) -> (AudioCodec, Container) {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    match ext.as_str() {
+        "mp3" => (AudioCodec::Mp3, Container::Mp3),
+        "flac" => (AudioCodec::Flac, Container::Flac),
+        "m4a" | "aac" => (AudioCodec::Aac, Container::M4a),
+        "ogg" => (AudioCodec::Vorbis, Container::Ogg),
+        "opus" => (AudioCodec::Opus, Container::Ogg),
+        _ => (AudioCodec::Other, Container::Other),
     }
 }
 
@@ -236,7 +329,12 @@ fn read_track(
     Ok((track, lyrics))
 }
 
-fn scan(source: &SourceId, roots: &[PathBuf], art_dir: &Path) -> (Index, ScanReport) {
+fn scan(
+    source: &SourceId,
+    roots: &[PathBuf],
+    excluded: &[PathBuf],
+    art_dir: &Path,
+) -> (Index, ScanReport) {
     let mut index = Index::default();
     let mut report = ScanReport::default();
     for root in roots {
@@ -248,7 +346,10 @@ fn scan(source: &SourceId, roots: &[PathBuf], art_dir: &Path) -> (Index, ScanRep
             .follow_links(false)
             .sort_by_file_name()
             .into_iter()
-            .filter_entry(|e| e.depth() == 0 || !is_hidden(e.file_name()));
+            .filter_entry(|e| {
+                e.depth() == 0
+                    || (!is_hidden(e.file_name()) && !excluded.iter().any(|x| e.path() == x))
+            });
         for entry in walk.filter_map(std::result::Result::ok) {
             let path = entry.path();
             if !entry.file_type().is_file() || !is_audio(path) {
@@ -609,5 +710,79 @@ mod tests {
         assert_eq!(fingerprint(&a).unwrap(), fingerprint(&b).unwrap());
         assert_ne!(fingerprint(&a).unwrap(), fingerprint(&c).unwrap());
         assert_eq!(fingerprint(&a).unwrap().len(), 32);
+    }
+
+    #[tokio::test]
+    async fn resolver_plays_the_file_and_sees_rescans() {
+        let f = fixture();
+        let src = LocalSource::new(vec![f.music.clone()], f.art.clone()).unwrap();
+        let res = src.resolver();
+        // Before the first scan nothing is known.
+        let unknown = TrackId::new(SourceId::new("local").unwrap(), "abc").unwrap();
+        assert!(matches!(
+            res.resolve(&unknown, &AudioPreference::default()).await,
+            Err(Error::NotFound { .. })
+        ));
+
+        src.rescan().await.unwrap();
+        let SearchItem::Track(t) = src.search(&query("മഴ")).await.unwrap().items.remove(0)
+        else {
+            unreachable!()
+        };
+        assert!(res.handles(&t.id));
+        let other = TrackId::new(SourceId::new("ytmusic").unwrap(), "Jb6gcoR266U").unwrap();
+        assert!(!res.handles(&other));
+
+        let s = res
+            .resolve(&t.id, &AudioPreference::default())
+            .await
+            .unwrap();
+        assert!(s.url.ends_with("mazha.wav"));
+        assert_eq!(s.fetch, FetchStrategy::Whole);
+        assert_eq!(
+            s.content_length,
+            Some(std::fs::metadata(&s.url).unwrap().len())
+        );
+        assert_eq!(s.resolved_by, "local");
+
+        // Deleted after the scan: a clear not-found, not a broken player.
+        std::fs::remove_file(&s.url).unwrap();
+        assert!(matches!(
+            res.resolve(&t.id, &AudioPreference::default()).await,
+            Err(Error::NotFound { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn excluded_folders_are_skipped() {
+        let f = fixture();
+        let src = LocalSource::new(vec![f.music.clone()], f.art.clone())
+            .unwrap()
+            .excluding(vec![f.music.join("Film songs")]);
+        src.rescan().await.unwrap();
+        let mut all = titles(&src, "wav").await;
+        all.sort();
+        assert!(!all.contains(&"മഴ".to_string()));
+        assert!(all.contains(&"untagged song".to_string()));
+    }
+
+    #[test]
+    fn formats_from_extension() {
+        assert_eq!(
+            format_of(Path::new("a.MP3")),
+            (AudioCodec::Mp3, Container::Mp3)
+        );
+        assert_eq!(
+            format_of(Path::new("a.opus")),
+            (AudioCodec::Opus, Container::Ogg)
+        );
+        assert_eq!(
+            format_of(Path::new("a.m4a")),
+            (AudioCodec::Aac, Container::M4a)
+        );
+        assert_eq!(
+            format_of(Path::new("a.wav")),
+            (AudioCodec::Other, Container::Other)
+        );
     }
 }

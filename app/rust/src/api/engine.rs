@@ -81,10 +81,25 @@ pub fn start_engine(config: EngineConfig) -> Result<(), BridgeError> {
     };
     // The engine spawns onto its own runtime, so enter it while constructing.
     let _guard = runtime::handle().enter();
-    let reg = registry(&env);
+    // Local folders, local files and (desktop) yt-dlp: see crate::plugins.
+    let (reg, local) = crate::plugins::registry(&env, registry(&env));
     let (engine, cmds) = Engine::new(env, reg);
     if ENGINE.set(engine).is_ok() {
         forward_player_commands(cmds);
+        if let Some(local) = local {
+            // First scan in the background; search simply finds more as it completes.
+            runtime::spawn(async move {
+                match local.rescan().await {
+                    Ok(r) => tracing::info!(
+                        tracks = r.tracks,
+                        unreadable = r.unreadable,
+                        missing_roots = r.missing_roots,
+                        "local music scanned"
+                    ),
+                    Err(e) => tracing::warn!(error = %e, "local music scan failed"),
+                }
+            });
+        }
     }
     Ok(())
 }
