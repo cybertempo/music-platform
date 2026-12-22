@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'platform/newpipe_resolver.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
 import 'src/rust/api/dto.dart';
@@ -17,6 +18,10 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
   await RustLib.init();
   startEngine(config: await engineConfig());
+  // YouTube on Android. If it fails to attach, saved and local music still play.
+  await NewPipeResolver.attach().catchError((Object e) {
+    debugPrint('NewPipe not attached: $e');
+  });
   final bridge = PlayerBridge(MediaKitBackend());
   await bridge.start();
   runApp(const MusicApp());

@@ -1281,6 +1281,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "resolver-host"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "music-core",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1321,9 +1331,11 @@ dependencies = [
 name = "rust_lib_music_app"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "flutter_rust_bridge",
  "music-core",
  "music-engine",
+ "resolver-host",
  "tracing",
 ]
 

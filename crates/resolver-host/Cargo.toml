@@ -1,0 +1,20 @@
+[package]
+name = "resolver-host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Stream resolver that delegates to the host app (NewPipeExtractor on Android)"
+
+[dependencies]
+music-core.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }
+
+[lints]
+workspace = true

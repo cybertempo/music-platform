@@ -47,6 +47,7 @@ impl From<core::Error> for BridgeError {
             core::Error::Internal { .. } => "internal",
             core::Error::StaleRevision { .. } => "stale_revision",
             core::Error::CycleRejected => "cycle_rejected",
+            core::Error::BlockedByProvider { .. } => "blocked_by_provider",
         };
         Self {
             kind: kind.into(),

@@ -2,6 +2,11 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // NewPipeExtractor is only published on JitPack. Restrict JitPack to it.
+        maven {
+            url = uri("https://jitpack.io")
+            content { includeGroup("com.github.teamnewpipe") }
+        }
     }
 }
 
