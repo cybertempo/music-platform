@@ -144,7 +144,7 @@ pub(crate) fn art(a: &[music_core::Artwork]) -> Option<String> {
         .map(|x| x.url.clone())
 }
 
-fn item_dto(i: &SearchItem) -> SearchItemDto {
+pub(crate) fn item_dto(i: &SearchItem) -> SearchItemDto {
     match i {
         SearchItem::Track(t) => SearchItemDto::Track(t.into()),
         SearchItem::Album(a) => SearchItemDto::Album {

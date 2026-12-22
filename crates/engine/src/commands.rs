@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use music_core::{
     AlbumDetails, AlbumId, ArtistDetails, ArtistId, Continuation, Error, MusicSource, Page,
-    PlaybackState, Playlist, PlaylistId, Result, SearchItem, SearchQuery, SourceId, Track, TrackId,
+    PlaybackState, Playlist, PlaylistId, Result, SearchItem, SearchQuery, Shelf, SourceId, Track,
+    TrackId,
 };
 
 use crate::{Engine, lock};
@@ -35,6 +36,17 @@ pub struct PlaylistView {
     pub tracks: Vec<Track>,
     /// More tracks exist than were read.
     pub truncated: bool,
+}
+
+/// Songs per personal shelf ("Recently played", "Liked songs").
+pub const PERSONAL_SHELF_LEN: usize = 20;
+
+/// The home page: personal shelves first, then each source's.
+#[derive(Debug, Clone, Default)]
+pub struct HomeView {
+    pub shelves: Vec<Shelf>,
+    /// Sources whose shelves couldn't be loaded, and why.
+    pub failures: Vec<(SourceId, Error)>,
 }
 
 /// One source's answer to a search.
@@ -254,4 +266,92 @@ async fn timed<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
                 message: "the source took too long to answer".into(),
             })
         })
+}
+
+impl Engine {
+    /// The home page. Personal shelves come from the library and work offline;
+    /// each source's shelves load in parallel, and one failing (offline,
+    /// bot-checked) leaves the rest.
+    pub async fn home(&self) -> HomeView {
+        let mut view = HomeView::default();
+        let recent = self.recently_played();
+        if !recent.is_empty() {
+            view.shelves
+                .push(personal("recent", "Recently played", recent));
+        }
+        let liked = self.liked_tracks();
+        if !liked.is_empty() {
+            view.shelves.push(personal("liked", "Liked songs", liked));
+        }
+
+        let sources: Vec<_> = self.inner.registry.sources().cloned().collect();
+        let mut set = tokio::task::JoinSet::new();
+        for (i, s) in sources.into_iter().enumerate() {
+            set.spawn(async move { (i, s.id().clone(), timed(s.home()).await) });
+        }
+        let mut done = Vec::new();
+        while let Some(joined) = set.join_next().await {
+            match joined {
+                Ok(r) => done.push(r),
+                Err(e) => tracing::warn!(error = %e, "a home task failed"),
+            }
+        }
+        done.sort_by_key(|(i, ..)| *i);
+        for (_, source, result) in done {
+            match result {
+                Ok(shelves) => {
+                    let tracks: Vec<Track> = shelves
+                        .iter()
+                        .flat_map(|s| s.items.iter())
+                        .filter_map(|i| match i {
+                            SearchItem::Track(t) => Some(t.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    self.remember(&tracks);
+                    view.shelves.extend(shelves);
+                }
+                Err(Error::Unsupported { .. }) => {}
+                Err(e) => view.failures.push((source, e)),
+            }
+        }
+        view
+    }
+
+    /// Most recent first, each song once.
+    fn recently_played(&self) -> Vec<Track> {
+        let history = match self.inner.library.history(None, 200) {
+            Ok(h) => h,
+            Err(e) => {
+                tracing::warn!(error = %e, "couldn't read the listening history");
+                return Vec::new();
+            }
+        };
+        let mut seen = std::collections::HashSet::new();
+        history
+            .into_iter()
+            .filter(|h| seen.insert(h.event.track.clone()))
+            .filter_map(|h| self.inner.library.track(&h.event.track).ok().flatten())
+            .take(PERSONAL_SHELF_LEN)
+            .collect()
+    }
+
+    fn liked_tracks(&self) -> Vec<Track> {
+        self.inner
+            .library
+            .liked()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|id| self.inner.library.track(id).ok().flatten())
+            .take(PERSONAL_SHELF_LEN)
+            .collect()
+    }
+}
+
+fn personal(id: &str, title: &str, tracks: Vec<Track>) -> Shelf {
+    Shelf {
+        id: format!("me:{id}"),
+        title: title.into(),
+        items: tracks.into_iter().map(SearchItem::Track).collect(),
+    }
 }

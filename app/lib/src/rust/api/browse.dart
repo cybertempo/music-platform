@@ -4,12 +4,17 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'commands.dart';
 import 'dto.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `tracks`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// The home page: personal rows (from the library, offline too) then each
+/// source's rows.
+Future<HomeDto> home() => RustLib.instance.api.crateApiBrowseHome();
 
 Future<AlbumDto> album({required String id}) =>
     RustLib.instance.api.crateApiBrowseAlbum(id: id);
@@ -134,6 +139,26 @@ class ArtistDto {
           albums == other.albums;
 }
 
+class HomeDto {
+  final List<ShelfDto> shelves;
+
+  /// Sources whose rows couldn't load (offline, bot-checked).
+  final List<SourceFailureDto> failures;
+
+  const HomeDto({required this.shelves, required this.failures});
+
+  @override
+  int get hashCode => shelves.hashCode ^ failures.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HomeDto &&
+          runtimeType == other.runtimeType &&
+          shelves == other.shelves &&
+          failures == other.failures;
+}
+
 class PlaylistDto {
   final String id;
   final String title;
@@ -181,4 +206,43 @@ class PlaylistDto {
           tracks == other.tracks &&
           totalDurationMs == other.totalDurationMs &&
           truncated == other.truncated;
+}
+
+/// A home page row: charts, new releases, recently played.
+class ShelfDto {
+  final String id;
+  final String title;
+  final List<SearchItemDto> items;
+
+  const ShelfDto({required this.id, required this.title, required this.items});
+
+  @override
+  int get hashCode => id.hashCode ^ title.hashCode ^ items.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShelfDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          items == other.items;
+}
+
+class SourceFailureDto {
+  final String source;
+  final BridgeError error;
+
+  const SourceFailureDto({required this.source, required this.error});
+
+  @override
+  int get hashCode => source.hashCode ^ error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SourceFailureDto &&
+          runtimeType == other.runtimeType &&
+          source == other.source &&
+          error == other.error;
 }

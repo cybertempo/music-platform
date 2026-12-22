@@ -46,6 +46,11 @@ pub trait MusicSource: Send + Sync + 'static {
     async fn search(&self, _query: &SearchQuery) -> Result<Page<SearchItem>> {
         Err(Error::unsupported("search"))
     }
+    /// Rows for the home page (charts, new releases). Sources without one say
+    /// unsupported and are left out.
+    async fn home(&self) -> Result<Vec<Shelf>> {
+        Err(Error::unsupported("home"))
+    }
     async fn album(&self, _id: &AlbumId) -> Result<AlbumDetails> {
         Err(Error::unsupported("album"))
     }

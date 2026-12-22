@@ -77,6 +77,18 @@ class EngineCommands extends UnsupportedCommands {
     return i >= 0 ? _e.playTracks(results, i) : _e.playTracks([trackId], 0);
   });
 
+  // ---- home ----------------------------------------------------------------------
+
+  @override
+  Future<Reply> loadHome({required String commandId}) => _run(() async {
+    api.setHomeLoading();
+    api.applyHome(await _e.home());
+  });
+
+  @override
+  Future<Reply> refreshHome({required String commandId}) =>
+      loadHome(commandId: commandId);
+
   // ---- albums, artists, playlists -------------------------------------------------
 
   Future<List<String>> _load(String kind, String id) async {

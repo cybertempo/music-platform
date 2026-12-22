@@ -429,6 +429,64 @@ class EngineAppApi implements AppApi {
     hasMore: s.hasMore,
   ));
 
+  /// A home row item. Unlike search, songs are items too.
+  MediaItem shelfItem(SearchItemDto i) => switch (i) {
+    SearchItemDto_Track(field0: final t) => (
+      kind: MediaKind.track,
+      id: t.id,
+      title: t.title,
+      romanizedTitle: null,
+      subtitle: t.artist,
+      artwork: t.artworkUrl == null ? null : UrlArt(t.artworkUrl!),
+      track: view(t),
+    ),
+    _ => mediaItem(i)!,
+  };
+
+  /// Shows the home rows. A source that failed keeps an empty row with its
+  /// error, so the page can say why (offline, network blocked).
+  void applyHome(HomeDto h) {
+    for (final s in h.shelves) {
+      for (final i in s.items) {
+        if (i case SearchItemDto_Track(field0: final t)) tracks[t.id] = t;
+      }
+    }
+    homeValue.set([
+      for (final s in h.shelves)
+        (
+          shelfId: s.id,
+          kind: s.id.startsWith('me:') ? 'personal' : 'source',
+          title: s.title,
+          items: [for (final i in s.items) shelfItem(i)],
+          loading: false,
+          error: null,
+        ),
+      for (final f in h.failures)
+        (
+          shelfId: '${f.source}:unavailable',
+          kind: 'source',
+          title: sourceLabel(f.source),
+          items: const <MediaItem>[],
+          loading: false,
+          error: codeOf(f.error),
+        ),
+    ]);
+  }
+
+  void setHomeLoading() {
+    homeValue.set([
+      for (final s in homeValue.current)
+        (
+          shelfId: s.shelfId,
+          kind: s.kind,
+          title: s.title,
+          items: s.items,
+          loading: true,
+          error: s.error,
+        ),
+    ]);
+  }
+
   static MediaItem? mediaItem(SearchItemDto i) => switch (i) {
     SearchItemDto_Track() => null,
     SearchItemDto_Album(
@@ -721,8 +779,9 @@ class EngineAppApi implements AppApi {
   ));
   @override
   late final Read<List<LinkRule>> linkedTracks = fixed(const []);
+  late final homeValue = Value<List<Shelf>>(const []);
   @override
-  late final Read<List<Shelf>> home = fixed(const []);
+  Read<List<Shelf>> get home => homeValue;
   @override
   late final Read<List<Shelf>> explore = fixed(const []);
   @override

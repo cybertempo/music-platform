@@ -129,6 +129,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  HomeDto dco_decode_home_dto(dynamic raw);
+
+  @protected
   HostCodecDto dco_decode_host_codec_dto(dynamic raw);
 
   @protected
@@ -187,6 +190,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SearchItemDto> dco_decode_list_search_item_dto(dynamic raw);
+
+  @protected
+  List<ShelfDto> dco_decode_list_shelf_dto(dynamic raw);
+
+  @protected
+  List<SourceFailureDto> dco_decode_list_source_failure_dto(dynamic raw);
 
   @protected
   List<SourceResultsDto> dco_decode_list_source_results_dto(dynamic raw);
@@ -259,6 +268,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SearchKindDto dco_decode_search_kind_dto(dynamic raw);
+
+  @protected
+  ShelfDto dco_decode_shelf_dto(dynamic raw);
+
+  @protected
+  SourceFailureDto dco_decode_source_failure_dto(dynamic raw);
 
   @protected
   SourceResultsDto dco_decode_source_results_dto(dynamic raw);
@@ -390,6 +405,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  HomeDto sse_decode_home_dto(SseDeserializer deserializer);
+
+  @protected
   HostCodecDto sse_decode_host_codec_dto(SseDeserializer deserializer);
 
   @protected
@@ -466,6 +484,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SearchItemDto> sse_decode_list_search_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ShelfDto> sse_decode_list_shelf_dto(SseDeserializer deserializer);
+
+  @protected
+  List<SourceFailureDto> sse_decode_list_source_failure_dto(
     SseDeserializer deserializer,
   );
 
@@ -548,6 +574,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SearchKindDto sse_decode_search_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  ShelfDto sse_decode_shelf_dto(SseDeserializer deserializer);
+
+  @protected
+  SourceFailureDto sse_decode_source_failure_dto(SseDeserializer deserializer);
 
   @protected
   SourceResultsDto sse_decode_source_results_dto(SseDeserializer deserializer);
@@ -722,6 +754,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_home_dto(HomeDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_host_codec_dto(HostCodecDto self, SseSerializer serializer);
 
   @protected
@@ -820,6 +855,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_search_item_dto(
     List<SearchItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_shelf_dto(List<ShelfDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_source_failure_dto(
+    List<SourceFailureDto> self,
     SseSerializer serializer,
   );
 
@@ -924,6 +968,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_search_kind_dto(SearchKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_shelf_dto(ShelfDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_source_failure_dto(
+    SourceFailureDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_source_results_dto(

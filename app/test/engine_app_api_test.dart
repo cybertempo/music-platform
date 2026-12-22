@@ -129,6 +129,33 @@ class FakePort implements EnginePort {
   }
 
   @override
+  Future<HomeDto> home() async {
+    check('home');
+    return HomeDto(
+      shelves: [
+        ShelfDto(
+          id: 'me:recent',
+          title: 'Recently played',
+          items: [SearchItemDto.track(t('r1'))],
+        ),
+        const ShelfDto(
+          id: 'ytmusic:new-releases',
+          title: 'New releases',
+          items: [
+            SearchItemDto.album(
+              id: 'ytmusic:MPREb_n',
+              title: 'Fresh',
+              artist: 'Someone',
+              year: 2026,
+            ),
+          ],
+        ),
+      ],
+      failures: const [SourceFailureDto(source: 'navidrome', error: blocked)],
+    );
+  }
+
+  @override
   Future<void> playTracks(List<String> ids, int start) async =>
       check('playTracks ${ids.join(',')} $start');
   @override
@@ -679,6 +706,25 @@ void main() {
     api.lyrics('ytmusic:b');
     await settle();
     expect(read.current.plain, 'words');
+  });
+
+  test('home shows personal and source rows, and says which failed', () async {
+    expect(api.home.current, isEmpty);
+    expect(await api.commands.loadHome(commandId: '1'), isA<Ack>());
+    final h = api.home.current;
+    expect(h.map((s) => s.shelfId), [
+      'me:recent',
+      'ytmusic:new-releases',
+      'navidrome:unavailable',
+    ]);
+    expect(h[0].kind, 'personal');
+    final song = h[0].items.single;
+    expect(song.kind, MediaKind.track);
+    expect(song.track!.trackId, 'ytmusic:r1');
+    expect(h[1].items.single.kind, MediaKind.album);
+    expect(h[1].items.single.subtitle, 'Someone · 2026');
+    expect(h[2].error, ErrorCode.blocked_by_provider);
+    expect(h[2].items, isEmpty);
   });
 
   test('features not built yet say so', () async {

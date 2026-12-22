@@ -153,6 +153,15 @@ pub enum SearchItem {
     Playlist(Playlist),
 }
 
+/// A row on the home page: charts, new releases, a mix.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Shelf {
+    /// Stable per source, e.g. `ytmusic:top-songs`, so the UI can keep its place.
+    pub id: String,
+    pub title: String,
+    pub items: Vec<SearchItem>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AlbumDetails {
     pub album: Album,

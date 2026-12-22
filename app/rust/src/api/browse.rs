@@ -3,7 +3,7 @@
 
 use music_core::{AlbumId, ArtistId, PlaylistId, Track};
 
-use super::commands::{art, invalid, on_engine};
+use super::commands::{SearchItemDto, art, invalid, item_dto, on_engine};
 use super::dto::{ArtistRefDto, BridgeError, TrackDto};
 
 #[derive(Debug, Clone)]
@@ -48,6 +48,52 @@ pub struct PlaylistDto {
     pub total_duration_ms: u64,
     /// The playlist has more tracks than were read.
     pub truncated: bool,
+}
+
+/// A home page row: charts, new releases, recently played.
+#[derive(Debug, Clone)]
+pub struct ShelfDto {
+    pub id: String,
+    pub title: String,
+    pub items: Vec<SearchItemDto>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SourceFailureDto {
+    pub source: String,
+    pub error: BridgeError,
+}
+
+#[derive(Debug, Clone)]
+pub struct HomeDto {
+    pub shelves: Vec<ShelfDto>,
+    /// Sources whose rows couldn't load (offline, bot-checked).
+    pub failures: Vec<SourceFailureDto>,
+}
+
+/// The home page: personal rows (from the library, offline too) then each
+/// source's rows.
+pub async fn home() -> Result<HomeDto, BridgeError> {
+    let h = on_engine(move |e| async move { Ok(e.home().await) }).await?;
+    Ok(HomeDto {
+        shelves: h
+            .shelves
+            .iter()
+            .map(|s| ShelfDto {
+                id: s.id.clone(),
+                title: s.title.clone(),
+                items: s.items.iter().map(item_dto).collect(),
+            })
+            .collect(),
+        failures: h
+            .failures
+            .into_iter()
+            .map(|(source, e)| SourceFailureDto {
+                source: source.to_string(),
+                error: e.into(),
+            })
+            .collect(),
+    })
 }
 
 fn tracks(t: &[Track]) -> (Vec<TrackDto>, u64) {
