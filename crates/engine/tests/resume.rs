@@ -160,3 +160,54 @@ async fn an_unreadable_saved_queue_is_ignored() {
     assert!(e.queue_snapshot().entries.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The player reports states with no entry while empty (media_kit says
+/// "buffering" at start-up); Play must still load the saved song.
+#[tokio::test]
+async fn play_after_reopening_loads_even_if_the_empty_player_reported_a_state() {
+    let dir = tmp("state");
+    let current = {
+        let (e, _cmds) = open(&dir);
+        let ids = e.enqueue(vec![track("a"), track("b")]);
+        e.play_entry(ids[0], 0).await.unwrap();
+        ids[0]
+    };
+    let (e, mut cmds) = open(&dir);
+    for state in [PlaybackState::Buffering, PlaybackState::Paused] {
+        e.on_player_event(PlayerEvent::State { entry: None, state })
+            .await
+            .unwrap();
+    }
+    e.resume();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(last_load(&mut cmds).map(|(id, _)| id), Some(current));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// After the queue ends, Play loads the last song again instead of poking an
+/// empty player (which also reports a state with no entry).
+#[tokio::test]
+async fn play_after_the_queue_ended_loads_the_current_song() {
+    let dir = tmp("ended");
+    let (e, mut cmds) = open(&dir);
+    let ids = e.enqueue(vec![track("a")]);
+    e.play_entry(ids[0], 0).await.unwrap();
+    e.on_player_event(PlayerEvent::Ended { entry: ids[0] })
+        .await
+        .unwrap();
+    e.on_player_event(PlayerEvent::State {
+        entry: None,
+        state: PlaybackState::Paused,
+    })
+    .await
+    .unwrap();
+    last_load(&mut cmds);
+    let current = e
+        .queue_snapshot()
+        .current
+        .expect("the last song stays current");
+    e.resume();
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(last_load(&mut cmds).map(|(id, _)| id), Some(current));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -60,6 +60,10 @@ struct PlayState {
     generation: u64,
     /// Where the restored session left off; the first Play starts there.
     resume_at: Option<u64>,
+    /// A Load reached the player and no Stop followed. Play with nothing loaded
+    /// (after start-up or a stop) loads the current entry instead. The player's own
+    /// state can't tell: it reports states with no entry while empty.
+    loaded: bool,
     /// Position at the last session save, so saves happen every few seconds of
     /// play rather than on every position tick.
     saved_position_ms: u64,
@@ -178,6 +182,7 @@ impl Engine {
                     generation: 0,
                     resume_at: None,
                     saved_position_ms: 0,
+                    loaded: false,
                 }),
                 pref: Mutex::new(AudioPreference::default()),
                 player_tx,
@@ -378,6 +383,7 @@ impl Engine {
         };
         // A Load drops the player's preload, so only our record of it is reset here.
         self.forget_preload();
+        lock(&self.inner.play).loaded = true;
         self.send(PlayerCommand::Load {
             entry,
             location,
@@ -447,9 +453,9 @@ impl Engine {
     /// Plays again. With nothing loaded (just after start, or after a stop) it
     /// loads the current entry, at the restored position if there is one.
     pub fn resume(&self) {
-        let idle = lock(&self.inner.play).state == PlaybackState::Idle;
+        let empty = !lock(&self.inner.play).loaded;
         let current = lock(&self.inner.queue).current().map(|e| e.id);
-        match (idle, current) {
+        match (empty, current) {
             (true, Some(entry)) => {
                 let at = lock(&self.inner.play).resume_at.take().unwrap_or(0);
                 let me = self.clone();
@@ -520,6 +526,7 @@ impl Engine {
             let mut p = lock(&self.inner.play);
             p.generation += 1;
             p.state = PlaybackState::Idle;
+            p.loaded = false;
         }
         self.send(PlayerCommand::Stop);
         self.inner.media.release(HandleRole::Current);
