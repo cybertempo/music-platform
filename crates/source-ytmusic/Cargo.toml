@@ -18,5 +18,12 @@ tokio.workspace = true
 # yt-dlp (desktop) or NewPipe (Android). rustls keeps Android free of OpenSSL.
 rustypipe = { version = "=0.11.4", default-features = false, features = ["rustls-tls-webpki-roots"] }
 
+# rustypipe pulls in rquickjs-sys, which ships pre-generated bindings for
+# desktop targets only. On Android the bindings are generated at build time;
+# cargokit points bindgen at the NDK's clang and sysroot
+# (app/rust_builder/cargokit/build_tool/lib/src/android_environment.dart).
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs-sys = { version = "=0.9.0", features = ["bindgen"] }
+
 [lints]
 workspace = true
