@@ -109,7 +109,7 @@ async fn exact_match_returns_synced_lines_and_sends_only_the_song() {
     let f = s.lock().unwrap();
     let (path, q, ua, _) = &f.seen[0];
     assert_eq!(path, "get");
-    assert!(ua.starts_with("Luma/"));
+    assert!(ua.starts_with("Xendale/"));
     let mut keys: Vec<&str> = q.keys().map(String::as_str).collect();
     keys.sort();
     assert_eq!(

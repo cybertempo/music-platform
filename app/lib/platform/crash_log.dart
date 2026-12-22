@@ -14,7 +14,7 @@ class CrashLog {
   /// `<app support>/crash`, shared with the engine and the Android host.
   final Directory dir;
 
-  static const _channel = MethodChannel('dev.cybertempo.music_app/crash');
+  static const _channel = MethodChannel('dev.cybertempo.xendale/crash');
   static const maxEntry = 16 * 1024;
 
   File get _dart => File('${dir.path}/dart-last.txt');
@@ -138,7 +138,7 @@ String crashReport({
   int maxBytes = 48 * 1024,
 }) {
   final b = StringBuffer()
-    ..writeln('Luma crash report')
+    ..writeln('Xendale crash report')
     ..writeln('app $appVersion · $os · made ${now.toUtc().toIso8601String()}')
     ..writeln();
   if (entries.isEmpty) b.writeln('No crashes recorded.');
