@@ -13,6 +13,7 @@ import 'package:ui/ui.dart';
 import 'api/engine_app_api.dart';
 import 'api/engine_port.dart' show FrbEnginePort;
 import 'artwork.dart';
+import 'platform/audio_focus.dart';
 import 'platform/media_session.dart';
 import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
@@ -59,6 +60,14 @@ Future<void> main() async {
     debugPrint('media session not started: $e');
     return null;
   });
+  // Pause on unplugged headphones, calls and other players (Android).
+  if (Platform.isAndroid) {
+    try {
+      AudioFocus(await SystemFocusEvents.open(), api.playback, api.commands);
+    } on Object catch (e) {
+      debugPrint('audio focus not set up: $e');
+    }
+  }
   // Release updates from GitHub: checks once at start; installs only on request.
   final updater = Updater(
     host: IoUpdateHost(),
