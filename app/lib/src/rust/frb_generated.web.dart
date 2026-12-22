@@ -6,6 +6,7 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
+import 'api/commands.dart';
 import 'api/dto.dart';
 import 'api/engine.dart';
 import 'api/host.dart';
@@ -51,7 +52,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  ArtistRefDto dco_decode_artist_ref_dto(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  BridgeError dco_decode_box_autoadd_bridge_error(dynamic raw);
+
+  @protected
+  EndBehaviourDto dco_decode_box_autoadd_end_behaviour_dto(dynamic raw);
 
   @protected
   EngineConfig dco_decode_box_autoadd_engine_config(dynamic raw);
@@ -66,6 +76,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlayerEventDto dco_decode_box_autoadd_player_event_dto(dynamic raw);
 
   @protected
+  RepeatDto dco_decode_box_autoadd_repeat_dto(dynamic raw);
+
+  @protected
+  TrackDto dco_decode_box_autoadd_track_dto(dynamic raw);
+
+  @protected
+  int dco_decode_box_autoadd_u_16(dynamic raw);
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -75,10 +94,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeError dco_decode_bridge_error(dynamic raw);
 
   @protected
+  EndBehaviourDto dco_decode_end_behaviour_dto(dynamic raw);
+
+  @protected
   EngineConfig dco_decode_engine_config(dynamic raw);
 
   @protected
   EngineEventDto dco_decode_engine_event_dto(dynamic raw);
+
+  @protected
+  EntryOriginDto dco_decode_entry_origin_dto(dynamic raw);
 
   @protected
   double dco_decode_f_32(dynamic raw);
@@ -105,13 +130,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int dco_decode_i_32(dynamic raw);
 
   @protected
+  PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_isize(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<ArtistRefDto> dco_decode_list_artist_ref_dto(dynamic raw);
+
+  @protected
   List<HostCodecDto> dco_decode_list_host_codec_dto(dynamic raw);
+
+  @protected
+  Uint64List dco_decode_list_prim_u_64_strict(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -123,10 +157,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
+  List<SearchItemDto> dco_decode_list_search_item_dto(dynamic raw);
+
+  @protected
+  List<SourceResultsDto> dco_decode_list_source_results_dto(dynamic raw);
+
+  @protected
   MediaSourceDto dco_decode_media_source_dto(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  BridgeError? dco_decode_opt_box_autoadd_bridge_error(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
@@ -159,7 +205,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
+  RepeatDto dco_decode_repeat_dto(dynamic raw);
+
+  @protected
+  SearchItemDto dco_decode_search_item_dto(dynamic raw);
+
+  @protected
+  SearchKindDto dco_decode_search_kind_dto(dynamic raw);
+
+  @protected
+  SourceResultsDto dco_decode_source_results_dto(dynamic raw);
+
+  @protected
   TrackDto dco_decode_track_dto(dynamic raw);
+
+  @protected
+  int dco_decode_u_16(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -196,7 +257,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  ArtistRefDto sse_decode_artist_ref_dto(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  BridgeError sse_decode_box_autoadd_bridge_error(SseDeserializer deserializer);
+
+  @protected
+  EndBehaviourDto sse_decode_box_autoadd_end_behaviour_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   EngineConfig sse_decode_box_autoadd_engine_config(
@@ -219,6 +291,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RepeatDto sse_decode_box_autoadd_repeat_dto(SseDeserializer deserializer);
+
+  @protected
+  TrackDto sse_decode_box_autoadd_track_dto(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -228,10 +309,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BridgeError sse_decode_bridge_error(SseDeserializer deserializer);
 
   @protected
+  EndBehaviourDto sse_decode_end_behaviour_dto(SseDeserializer deserializer);
+
+  @protected
   EngineConfig sse_decode_engine_config(SseDeserializer deserializer);
 
   @protected
   EngineEventDto sse_decode_engine_event_dto(SseDeserializer deserializer);
+
+  @protected
+  EntryOriginDto sse_decode_entry_origin_dto(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_32(SseDeserializer deserializer);
@@ -262,15 +349,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   int sse_decode_i_32(SseDeserializer deserializer);
 
   @protected
+  PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_isize(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<ArtistRefDto> sse_decode_list_artist_ref_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<HostCodecDto> sse_decode_list_host_codec_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Uint64List sse_decode_list_prim_u_64_strict(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -286,10 +384,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SearchItemDto> sse_decode_list_search_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SourceResultsDto> sse_decode_list_source_results_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   MediaSourceDto sse_decode_media_source_dto(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  BridgeError? sse_decode_opt_box_autoadd_bridge_error(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
@@ -326,7 +442,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RepeatDto sse_decode_repeat_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchItemDto sse_decode_search_item_dto(SseDeserializer deserializer);
+
+  @protected
+  SearchKindDto sse_decode_search_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  SourceResultsDto sse_decode_source_results_dto(SseDeserializer deserializer);
+
+  @protected
   TrackDto sse_decode_track_dto(SseDeserializer deserializer);
+
+  @protected
+  int sse_decode_u_16(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -375,7 +506,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_artist_ref_dto(ArtistRefDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_bridge_error(
+    BridgeError self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_end_behaviour_dto(
+    EndBehaviourDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_engine_config(
@@ -402,6 +548,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_repeat_dto(
+    RepeatDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_track_dto(
+    TrackDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
 
   @protected
@@ -411,11 +572,23 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bridge_error(BridgeError self, SseSerializer serializer);
 
   @protected
+  void sse_encode_end_behaviour_dto(
+    EndBehaviourDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_engine_config(EngineConfig self, SseSerializer serializer);
 
   @protected
   void sse_encode_engine_event_dto(
     EngineEventDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_entry_origin_dto(
+    EntryOriginDto self,
     SseSerializer serializer,
   );
 
@@ -456,14 +629,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_32(int self, SseSerializer serializer);
 
   @protected
+  void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
   void sse_encode_isize(PlatformInt64 self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_artist_ref_dto(
+    List<ArtistRefDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_host_codec_dto(
     List<HostCodecDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_64_strict(
+    Uint64List self,
     SseSerializer serializer,
   );
 
@@ -486,6 +674,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_search_item_dto(
+    List<SearchItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_source_results_dto(
+    List<SourceResultsDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_media_source_dto(
     MediaSourceDto self,
     SseSerializer serializer,
@@ -493,6 +693,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_bridge_error(
+    BridgeError? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
@@ -540,7 +749,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_repeat_dto(RepeatDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_item_dto(SearchItemDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_search_kind_dto(SearchKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_source_results_dto(
+    SourceResultsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_track_dto(TrackDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_u_16(int self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

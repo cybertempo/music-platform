@@ -25,6 +25,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.3.4"
+  app_api:
+    dependency: "direct main"
+    description:
+      path: "../packages/app_api"
+      relative: true
+    source: path
+    version: "0.0.0"
   archive:
     dependency: transitive
     description:
@@ -803,6 +810,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.4.0"
+  ui:
+    dependency: "direct main"
+    description:
+      path: "../packages/ui"
+      relative: true
+    source: path
+    version: "0.0.0"
   universal_platform:
     dependency: transitive
     description:

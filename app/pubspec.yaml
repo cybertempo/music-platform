@@ -42,6 +42,11 @@ dependencies:
   media_kit: 1.2.6
   media_kit_libs_audio: 1.0.7
   path_provider: ^2.1.7
+  # The UI layer (Codex) and the contract it talks through.
+  app_api:
+    path: ../packages/app_api
+  ui:
+    path: ../packages/ui
 
 dev_dependencies:
   flutter_test:

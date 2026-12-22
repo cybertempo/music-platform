@@ -1,0 +1,29 @@
+[package]
+name = "source-ytmusic"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "YouTube Music catalogue (search, albums, artists, playlists, radio, lyrics) via rustypipe"
+
+[dependencies]
+music-core.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+# Browsing only: rustypipe's own streams 403 (Dec 2026), so audio comes from
+# yt-dlp (desktop) or NewPipe (Android). rustls keeps Android free of OpenSSL.
+rustypipe = { version = "=0.11.4", default-features = false, features = ["rustls-tls-webpki-roots"] }
+
+# rustypipe pulls in rquickjs-sys, which ships pre-generated bindings for
+# desktop targets only. On Android the bindings are generated at build time;
+# cargokit points bindgen at the NDK's clang and sysroot
+# (app/rust_builder/cargokit/build_tool/lib/src/android_environment.dart).
+[target.'cfg(target_os = "android")'.dependencies]
+rquickjs-sys = { version = "=0.9.0", features = ["bindgen"] }
+
+[lints]
+workspace = true

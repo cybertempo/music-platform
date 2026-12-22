@@ -4,11 +4,12 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'commands.dart';
 import 'dto.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `engine`, `forward_player_commands`, `registry`
+// These functions are ignored because they are not marked as `pub`: `add`, `engine`, `forward_player_commands`, `registry`
 
 String engineVersion() => RustLib.instance.api.crateApiEngineEngineVersion();
 

@@ -1,0 +1,451 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:app_api/app_api.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:music_app/api/engine_app_api.dart';
+import 'package:music_app/api/engine_port.dart';
+import 'package:music_app/player/player_backend.dart';
+
+TrackDto t(String id, {String source = 'ytmusic'}) => TrackDto(
+  id: '$source:$id',
+  title: 'Song $id',
+  artist: 'Artist',
+  artists: const [ArtistRefDto(id: 'ytmusic:UCa', name: 'Artist')],
+  album: 'Album',
+  albumId: 'ytmusic:MPREb_a',
+  durationMs: BigInt.from(200000),
+  artworkUrl: 'https://example.invalid/$id.jpg',
+  source: source,
+);
+
+class FakePort implements EnginePort {
+  final events$ = StreamController<EngineEventDto>.broadcast();
+  final calls = <String>[];
+  QueueDto queue = QueueDto(
+    revision: BigInt.zero,
+    entries: const [],
+    shuffled: false,
+    repeat: const RepeatDto.off(),
+    end: const EndBehaviourDto.stop(),
+    temporary: false,
+  );
+  Map<SearchKindDto, List<SourceResultsDto>> results = {};
+  Completer<void>? searchGate;
+  BridgeError? fail;
+  String prefs = '{}';
+  final likedIds = <String>[];
+
+  void check(String call) {
+    calls.add(call);
+    if (fail case final f?) throw f;
+  }
+
+  @override
+  Stream<EngineEventDto> events() => events$.stream;
+  @override
+  QueueDto queueSnapshot() => queue;
+  @override
+  Future<List<SourceResultsDto>> search(
+    String text,
+    SearchKindDto kind, {
+    String? source,
+    String? continuation,
+  }) async {
+    calls.add('search $text ${kind.name} $source $continuation');
+    await searchGate?.future;
+    return results[kind] ?? const [];
+  }
+
+  @override
+  Future<TrackDto> track(String id) async => t(id.split(':').last);
+  @override
+  Future<void> playTracks(List<String> ids, int start) async =>
+      check('playTracks ${ids.join(',')} $start');
+  @override
+  Future<void> playEntry(BigInt entryId) async => check('playEntry $entryId');
+  @override
+  void pause() => check('pause');
+  @override
+  void resume() => check('resume');
+  @override
+  void seek(int positionMs) => check('seek $positionMs');
+  @override
+  Future<void> next() async => check('next');
+  @override
+  Future<void> previous() async => check('previous');
+  @override
+  Future<void> saveTrack(String id) async => check('save $id');
+  @override
+  Future<BigInt> queuePlayNext(String trackId, int expectedRevision) async {
+    check('playNext $trackId $expectedRevision');
+    return BigInt.one;
+  }
+
+  @override
+  Future<List<BigInt>> queueAdd(List<String> trackIds, int r) async {
+    check('add $trackIds $r');
+    return [BigInt.one];
+  }
+
+  @override
+  void queueRemove(BigInt entryId, int r) => check('remove $entryId $r');
+  @override
+  void queueMove(BigInt entryId, int to, int r) =>
+      check('move $entryId $to $r');
+  @override
+  void queuePin(BigInt entryId, bool pinned, int r) =>
+      check('pin $entryId $pinned');
+  @override
+  void queueClear(int r) => check('clear $r');
+  @override
+  void queueSetRepeat(RepeatDto mode, int r) => check('repeat $mode');
+  @override
+  void queueSetShuffle(bool on, int r) => check('shuffle $on');
+  @override
+  void queueSetEndBehaviour(EndBehaviourDto end, int r) => check('end $end');
+  @override
+  Future<void> like(String trackId) async => check('like $trackId');
+  @override
+  void unlike(String trackId) => check('unlike $trackId');
+  @override
+  List<String> likedTrackIds() => likedIds;
+  @override
+  int blockTrack(String trackId) {
+    check('block $trackId');
+    return 7;
+  }
+
+  @override
+  void unblock(int blockId) => check('unblock $blockId');
+  @override
+  String uiPrefsJson() => prefs;
+  @override
+  void setUiPref(String key, String? valueJson) {
+    check('pref $key $valueJson');
+    final m = jsonDecode(prefs) as Map<String, dynamic>;
+    valueJson == null ? m.remove(key) : m[key] = jsonDecode(valueJson);
+    prefs = jsonEncode(m);
+  }
+}
+
+class FakeBackend implements PlayerBackend {
+  final events$ = StreamController<BackendEvent>.broadcast();
+  double? volume;
+  @override
+  Stream<BackendEvent> get events => events$.stream;
+  @override
+  Future<void> setVolume(double v) async => volume = v;
+  @override
+  Future<void> open(
+    String url, {
+    Map<String, String> headers = const {},
+    Duration start = Duration.zero,
+    bool autoplay = true,
+  }) async {}
+  @override
+  Future<void> play() async {}
+  @override
+  Future<void> pause() async {}
+  @override
+  Future<void> seek(Duration position) async {}
+  @override
+  Future<void> stop() async {}
+  @override
+  Future<void> setFilters(String af) async {}
+  @override
+  Future<void> filterCommand(String label, String param, String value) async {}
+  @override
+  Future<void> dispose() async {}
+}
+
+SourceResultsDto page(
+  String source,
+  List<SearchItemDto> items, {
+  String? next,
+  BridgeError? error,
+}) => SourceResultsDto(
+  source: source,
+  items: items,
+  continuation: next,
+  error: error,
+);
+
+const blocked = BridgeError(
+  kind: 'blocked_by_provider',
+  message: 'bot check',
+  retryable: false,
+);
+
+void main() {
+  late FakePort port;
+  late FakeBackend backend;
+  late EngineAppApi api;
+
+  setUp(() {
+    port = FakePort();
+    backend = FakeBackend();
+    api = EngineAppApi(port, player: backend, now: () => 1000)..start();
+  });
+
+  Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+  test(
+    'search shows songs and albums, then plays the results in order',
+    () async {
+      port.results = {
+        SearchKindDto.tracks: [
+          page('ytmusic', [
+            SearchItemDto.track(t('a')),
+            SearchItemDto.track(t('b')),
+          ], next: 'p2'),
+        ],
+        SearchKindDto.albums: [
+          page('ytmusic', [
+            const SearchItemDto.album(
+              id: 'ytmusic:MPREb_x',
+              title: 'Premam',
+              artist: 'Various',
+              year: 2015,
+            ),
+          ]),
+        ],
+      };
+      expect(
+        await api.commands.search(commandId: '1', query: ' malare '),
+        isA<Ack>(),
+      );
+      final s = api.search.current;
+      expect(s.query, 'malare');
+      expect(s.loading, isFalse);
+      expect(s.hasMore, isTrue);
+      expect([for (final g in s.groups) g.primary.title], ['Song a', 'Song b']);
+      expect(s.groups.first.primary.sourceLabel, 'YouTube Music');
+      expect(s.items.single.kind, MediaKind.album);
+      expect(s.items.single.subtitle, 'Various · 2015');
+
+      await api.commands.play(commandId: '2', trackId: 'ytmusic:b');
+      expect(port.calls.last, 'playTracks ytmusic:a,ytmusic:b 1');
+    },
+  );
+
+  test('load more appends the next page without duplicates', () async {
+    port.results = {
+      SearchKindDto.tracks: [
+        page('ytmusic', [SearchItemDto.track(t('a'))], next: 'p2'),
+      ],
+    };
+    await api.commands.search(
+      commandId: '1',
+      query: 'q',
+      kind: SearchKind.songs,
+    );
+    port.results = {
+      SearchKindDto.tracks: [
+        page('ytmusic', [
+          SearchItemDto.track(t('a')),
+          SearchItemDto.track(t('c')),
+        ]),
+      ],
+    };
+    await api.commands.loadMore(commandId: '2', target: LoadTarget.search);
+    expect(port.calls.last, 'search q tracks ytmusic p2');
+    expect(
+      [for (final g in api.search.current.groups) g.trackId()],
+      ['ytmusic:a', 'ytmusic:c'],
+    );
+    expect(api.search.current.hasMore, isFalse);
+  });
+
+  test('a failing source shows its reason and the others still show', () async {
+    port.results = {
+      SearchKindDto.tracks: [
+        page('ytmusic', const [], error: blocked),
+        page('local', [SearchItemDto.track(t('x', source: 'local'))]),
+      ],
+    };
+    await api.commands.search(
+      commandId: '1',
+      query: 'q',
+      kind: SearchKind.songs,
+    );
+    final sources = {for (final s in api.sources.current) s.source: s};
+    expect(
+      sources['YouTube Music']!.reason,
+      SourceDownReason.blocked_by_provider,
+    );
+    expect(sources['YouTube Music']!.savedPlayable, isTrue);
+    expect(sources['On this device']!.reason, isNull);
+    expect(
+      api.search.current.groups.single.primary.sourceLabel,
+      'On this device',
+    );
+  });
+
+  test('an older search finishing late is dropped', () async {
+    port.searchGate = Completer();
+    port.results = {
+      SearchKindDto.tracks: [
+        page('ytmusic', [SearchItemDto.track(t('old'))]),
+      ],
+    };
+    final first = api.commands.search(
+      commandId: '1',
+      query: 'old',
+      kind: SearchKind.songs,
+    );
+    await settle();
+    expect(api.search.current.loading, isTrue);
+    port.searchGate!.complete();
+    port.searchGate = null;
+    port.results = {
+      SearchKindDto.tracks: [
+        page('ytmusic', [SearchItemDto.track(t('new'))]),
+      ],
+    };
+    await api.commands.search(
+      commandId: '2',
+      query: 'new',
+      kind: SearchKind.songs,
+    );
+    await first;
+    expect(api.search.current.query, 'new');
+    expect(api.search.current.groups.single.primary.title, 'Song new');
+  });
+
+  test('queue and playback follow engine events', () async {
+    port.queue = QueueDto(
+      revision: BigInt.from(4),
+      entries: [
+        QueueEntryDto(
+          entryId: BigInt.from(10),
+          track: t('a'),
+          origin: EntryOriginDto.manual,
+          pinned: false,
+        ),
+        QueueEntryDto(
+          entryId: BigInt.from(11),
+          track: t('b'),
+          origin: EntryOriginDto.radio,
+          pinned: true,
+        ),
+      ],
+      current: BigInt.from(11),
+      shuffled: false,
+      repeat: const RepeatDto.all(),
+      end: const EndBehaviourDto.radio(),
+      temporary: false,
+    );
+    port.events$.add(
+      EngineEventDto.queueUpdated(seq: BigInt.one, revision: BigInt.from(4)),
+    );
+    port.events$.add(
+      EngineEventDto.playbackStateChanged(
+        seq: BigInt.two,
+        state: PlaybackStateDto.playing,
+      ),
+    );
+    backend.events$.add(const BackendPosition(Duration(seconds: 42)));
+    await settle();
+    final q = api.queue.current;
+    expect(q.revision, 4);
+    expect(q.currentIndex, 1);
+    expect(q.entries[1].origin, Origin.radio);
+    expect(q.entries[1].pinned, isTrue);
+    expect(q.repeat.mode, RepeatMode.all);
+    expect(q.endBehaviour, EndBehaviour.continueRadio);
+    final p = api.playback.current;
+    expect(p.status, Status.playing);
+    expect(p.entryId, '11');
+    expect(p.track!.title, 'Song b');
+    expect(p.positionMs, 42000);
+    expect(p.durationMs, 200000);
+  });
+
+  test('a failed track shows the typed reason', () async {
+    port.events$.add(
+      EngineEventDto.playbackFailed(
+        seq: BigInt.one,
+        trackId: 'ytmusic:a',
+        error: blocked,
+      ),
+    );
+    await settle();
+    expect(api.playback.current.status, Status.error);
+    expect(api.playback.current.errorCode, ErrorCode.blocked_by_provider);
+    port.events$.add(
+      EngineEventDto.playbackStateChanged(
+        seq: BigInt.two,
+        state: PlaybackStateDto.loading,
+      ),
+    );
+    await settle();
+    expect(api.playback.current.errorCode, isNull);
+  });
+
+  test('engine refusals become typed rejections', () async {
+    port.fail = const BridgeError(
+      kind: 'stale_revision',
+      message: 'queue changed',
+      retryable: false,
+    );
+    final r = await api.commands.remove(
+      commandId: '1',
+      expectedRevision: 3,
+      entryId: '10',
+    );
+    expect(r, isA<Rejected>());
+    expect((r as Rejected).reason, ErrorCode.stale_revision);
+    expect(port.calls.last, 'remove 10 3');
+  });
+
+  test(
+    'volume is 0 to 100 in the contract and 0 to 1 for the player',
+    () async {
+      await api.commands.setVolume(commandId: '1', volume: 140);
+      expect(backend.volume, 1.0);
+      await api.commands.setVolume(commandId: '2', volume: 25);
+      expect(backend.volume, 0.25);
+      expect(api.playback.current.volume, 25);
+    },
+  );
+
+  test('UI preferences are saved and loaded again', () async {
+    await api.commands.setUiPref(
+      commandId: '1',
+      key: 'appearance.colourProfile',
+      value: 'rose',
+    );
+    expect(api.uiPrefs.current['appearance.colourProfile'], 'rose');
+    final again = EngineAppApi(port, player: backend)..start();
+    expect(again.uiPrefs.current['appearance.colourProfile'], 'rose');
+    await again.commands.removeUiPref(
+      commandId: '2',
+      key: 'appearance.colourProfile',
+    );
+    expect(again.uiPrefs.current, isEmpty);
+  });
+
+  test('likes and saves show up in the library and downloads', () async {
+    await api.commands.like(commandId: '1', trackId: 'ytmusic:a');
+    expect(api.library.current.likedSongs.single.liked, isTrue);
+    await api.commands.save(commandId: '2', trackId: 'ytmusic:a');
+    final tile = api.downloads.current.tiles.single;
+    expect(tile.playlistId, offlineLibraryId);
+    expect(tile.ready, 1);
+    expect(tile.items.single.track.offlineState, OfflineState.ready);
+    await api.commands.unlike(commandId: '3', trackId: 'ytmusic:a');
+    expect(api.library.current.likedSongs, isEmpty);
+  });
+
+  test('features not built yet say so', () async {
+    final r = await api.commands.setEq(commandId: '1', enabled: true);
+    expect((r as Rejected).reason, ErrorCode.unsupported);
+    expect(api.pulse.current, isA<Unsupported<Pulse>>());
+    expect(api.home.current, isEmpty);
+  });
+}
+
+extension on SearchGroup {
+  String trackId() => primary.trackId;
+}

@@ -11,6 +11,7 @@
 
 pub mod bus;
 pub mod cadence;
+mod commands;
 mod media;
 pub mod queue;
 pub mod registry;
@@ -26,6 +27,7 @@ use music_core::{
 use tokio::sync::mpsc;
 
 pub use bus::{EventBus, Subscription};
+pub use commands::{RESTART_THRESHOLD_MS, SEARCH_TIMEOUT, SourceResults};
 pub use media::HandleRole;
 pub use music_library::Library;
 pub use queue::{

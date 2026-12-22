@@ -150,7 +150,33 @@ class AndroidEnvironment {
     final toolTempDir =
         Platform.environment['CARGOKIT_TOOL_TEMP_DIR'] ?? targetTempDir;
 
+    // bindgen (used by rquickjs-sys on Android) parses C headers with
+    // libclang. Point it at the NDK's clang and sysroot so the bindings
+    // match the Android ABI rather than the build machine's headers.
+    final bindgenEnv = <String, String>{
+      'BINDGEN_EXTRA_CLANG_ARGS_${target.rust}':
+          '--sysroot=${path.join(toolchainPath, '..', 'sysroot')}',
+      'CLANG_PATH': ccValue,
+    };
+    if (Platform.environment['LIBCLANG_PATH'] == null) {
+      final libclangDir = [
+        path.join(toolchainPath, '..', 'lib'),
+        path.join(toolchainPath, '..', 'lib64'),
+        toolchainPath,
+      ].firstWhereOrNull((dir) {
+        final d = Directory(dir);
+        return d.existsSync() &&
+            d
+                .listSync()
+                .any((e) => path.basename(e.path).startsWith('libclang.'));
+      });
+      if (libclangDir != null) {
+        bindgenEnv['LIBCLANG_PATH'] = libclangDir;
+      }
+    }
+
     return {
+      ...bindgenEnv,
       arKey: arValue,
       ccKey: ccValue,
       cfFlagsKey: cFlagsValue,
