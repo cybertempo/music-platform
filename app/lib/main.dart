@@ -10,6 +10,7 @@ import 'package:ui/ui.dart';
 import 'api/engine_app_api.dart';
 import 'api/engine_port.dart' show FrbEnginePort;
 import 'artwork.dart';
+import 'platform/media_session.dart';
 import 'platform/newpipe_resolver.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
@@ -38,6 +39,12 @@ Future<void> main() async {
         ? null
         : () => getDirectoryPath(confirmButtonText: 'Add folder'),
   )..start();
+  // Notification, lock screen and background playback (Android). Playback
+  // still works in the app if the system refuses the service.
+  await MediaSession.start(api.playback, api.commands).catchError((Object e) {
+    debugPrint('media session not started: $e');
+    return null;
+  });
   runApp(MusicApp(api: api));
 }
 

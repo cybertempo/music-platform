@@ -1,11 +1,19 @@
 package dev.cybertempo.music_app
 
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 
-class MainActivity : FlutterActivity() {
+/**
+ * AudioServiceActivity keeps one Flutter engine alive for the media service,
+ * so leaving the app (Back, or swiping to another app) doesn't stop playback,
+ * and coming back reattaches to the same running app instead of starting a
+ * second copy beside the first.
+ */
+class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        NewPipeChannel.register(flutterEngine.dartExecutor.binaryMessenger)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        NewPipeChannel.register(messenger)
+        PlaybackLocks.register(applicationContext, messenger)
     }
 }
