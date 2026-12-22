@@ -174,23 +174,45 @@ async fn serve(
     };
     let body_len = if len == 0 { 0 } else { end - start + 1 };
     let chunk = asset.config().chunk_bytes;
+    let head = asset.head_len().await;
     let mime = HeaderValue::from_str(&asset.config().mime)
         .unwrap_or(HeaderValue::from_static("application/octet-stream"));
 
     // Stream one chunk-aligned piece at a time; the first piece is the seek target.
+    // A read from the very start first sends the small head piece, so playback can
+    // begin before chunk 0 has fully arrived.
+    // `epoch` is set once head bytes were sent; if it changes, those bytes were wrong.
     let stream = futures_util::stream::unfold(
-        (asset, start, end + 1),
-        move |(asset, pos, stop)| async move {
+        (asset, start, end + 1, None::<u64>),
+        move |(asset, pos, stop, epoch)| async move {
             if pos >= stop || body_len == 0 {
                 return None;
             }
-            let next = ((pos / chunk) + 1) * chunk;
+            let next = if pos < head {
+                head
+            } else {
+                ((pos / chunk) + 1) * chunk
+            };
             let piece_end = next.min(stop);
-            match asset.read(pos, piece_end - pos).await {
-                Ok(bytes) => Some((Ok::<Bytes, CacheError>(bytes), (asset, piece_end, stop))),
+            let (read, epoch) = if piece_end <= head {
+                let before = asset.head_epoch();
+                (asset.read_head(pos, piece_end - pos).await, Some(before))
+            } else {
+                let r = asset.read(pos, piece_end - pos).await;
+                let r = match (r, epoch) {
+                    (Ok(_), Some(e)) if asset.head_epoch() != e => Err(CacheError::IdentityChanged),
+                    (r, _) => r,
+                };
+                (r, epoch)
+            };
+            match read {
+                Ok(bytes) => Some((
+                    Ok::<Bytes, CacheError>(bytes),
+                    (asset, piece_end, stop, epoch),
+                )),
                 Err(e) => {
                     tracing::warn!(error = %e, "proxy read failed");
-                    Some((Err(e), (asset, stop, stop)))
+                    Some((Err(e), (asset, stop, stop, epoch)))
                 }
             }
         },

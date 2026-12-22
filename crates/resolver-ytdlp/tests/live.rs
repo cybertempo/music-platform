@@ -122,6 +122,7 @@ async fn real_youtube_through_cache_and_proxy() {
                 id: format!("{video}-{ext}"),
                 extension: ext.into(),
                 chunk_bytes: 1 << 20,
+                head_bytes: music_cache::HEAD_BYTES,
                 mime: mime.into(),
             },
             source,

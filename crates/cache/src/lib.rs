@@ -18,7 +18,7 @@ mod asset;
 mod fetch;
 mod proxy;
 
-pub use asset::{Asset, AssetConfig, CacheError, Progress};
+pub use asset::{Asset, AssetConfig, CacheError, HEAD_BYTES, Progress};
 pub use fetch::{
     AssetIdentity, ChunkFetcher, FetchError, HttpFetcher, RangeMode, Source, http_client,
 };

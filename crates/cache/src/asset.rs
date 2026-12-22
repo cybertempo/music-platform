@@ -38,9 +38,17 @@ pub struct AssetConfig {
     pub extension: String,
     /// Chunk size; 1 MiB is the YouTube default.
     pub chunk_bytes: u64,
+    /// Size of the small first piece fetched alongside chunk 0 when playback starts,
+    /// so the player gets its first bytes without waiting for the whole chunk. 0 turns
+    /// it off; it is also off when not smaller than `chunk_bytes`. See [`HEAD_BYTES`].
+    pub head_bytes: u64,
     /// MIME type the proxy reports.
     pub mime: String,
 }
+
+/// Default [`AssetConfig::head_bytes`]: 256 KiB. On a phone over mobile data a 1 MiB
+/// YouTube chunk took about 2.5 s; a quarter of it arrives in well under a second.
+pub const HEAD_BYTES: u64 = 256 * 1024;
 
 /// Ready chunks out of total, for "38 of 40 ready" style status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +93,12 @@ pub struct Asset {
     source: Arc<dyn Source>,
     state: Mutex<State>,
     chunk_locks: Vec<Mutex<()>>,
+    /// The first `head_bytes`, fetched once while chunk 0 is still on its way. The lock
+    /// is held during the fetch, so concurrent starts share one request.
+    head: Mutex<Option<Bytes>>,
+    /// Bumped when chunk 0 turns out not to match the head, so a stream that already
+    /// sent the head can tell and stop instead of splicing two files together.
+    head_epoch: std::sync::atomic::AtomicU64,
 }
 
 impl Asset {
@@ -166,6 +180,8 @@ impl Asset {
             source,
             state: Mutex::new(State { meta, fetcher }),
             chunk_locks,
+            head: Mutex::new(None),
+            head_epoch: std::sync::atomic::AtomicU64::new(0),
         }))
     }
 
@@ -219,6 +235,73 @@ impl Asset {
         let mut buf = vec![0u8; len as usize];
         f.read_exact(&mut buf).await?;
         Ok(Bytes::from(buf))
+    }
+
+    /// The size of the early first piece, or 0 when there is none for this asset.
+    pub async fn head_len(&self) -> u64 {
+        let (total, chunk) = {
+            let s = self.state.lock().await;
+            (s.meta.identity.content_length, s.meta.chunk_bytes)
+        };
+        let head = self.cfg.head_bytes;
+        if head == 0 || head >= chunk || head >= total {
+            0
+        } else {
+            head
+        }
+    }
+
+    /// Changes whenever early bytes already handed out turned out to be wrong. A stream
+    /// that served [`Asset::read_head`] bytes must stop if this differs from the value
+    /// it read before them.
+    pub fn head_epoch(&self) -> u64 {
+        self.head_epoch.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Like [`Asset::read`] for a range inside the first [`Asset::head_len`] bytes, but
+    /// when chunk 0 isn't cached yet it answers from a small separate request instead
+    /// of waiting for the whole chunk. Chunk 0 is fetched in the background at the same
+    /// time, and checked against the early bytes when it lands.
+    pub async fn read_head(self: &Arc<Self>, offset: u64, len: u64) -> Result<Bytes, CacheError> {
+        let head = self.head_len().await;
+        let end = offset.checked_add(len).ok_or(CacheError::OutOfRange)?;
+        let chunk0_done = self
+            .state
+            .lock()
+            .await
+            .meta
+            .done
+            .first()
+            .copied()
+            .unwrap_or(true);
+        if head == 0 || end > head || chunk0_done {
+            return self.read(offset, len).await;
+        }
+        if len == 0 {
+            return Ok(Bytes::new());
+        }
+        let this = Arc::clone(self);
+        tokio::spawn(async move {
+            if let Err(e) = this.ensure_chunk(0).await {
+                tracing::debug!(error = %e, "background chunk 0 failed; the next read retries");
+            }
+        });
+        let mut early = self.head.lock().await;
+        if early.is_none() {
+            let fetcher = self.state.lock().await.fetcher.clone();
+            match fetcher.fetch(0, head - 1).await {
+                Ok(b) if b.len() as u64 == head => *early = Some(b),
+                // Expired, failed or short: chunk 0's own path refreshes and retries.
+                _ => {
+                    drop(early);
+                    return self.read(offset, len).await;
+                }
+            }
+        }
+        match early.as_ref() {
+            Some(b) => Ok(b.slice(offset as usize..end as usize)),
+            None => Err(CacheError::OutOfRange),
+        }
     }
 
     /// Fills every missing chunk, verifies the length and publishes the file atomically.
@@ -301,6 +384,23 @@ impl Asset {
             )));
         }
         let digest = (i == 0).then(|| hex(&Sha256::digest(&bytes)));
+        if i == 0 {
+            let mut early = self.head.lock().await;
+            if early.as_ref().is_some_and(|e| !bytes.starts_with(e)) {
+                // A player may already have the early bytes; serving a different file
+                // now would splice two files together. Invalidate those streams (see
+                // `head_epoch`), forget the head and keep nothing, so the next attempt
+                // starts clean.
+                *early = None;
+                self.head_epoch
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                drop(early);
+                let mut s = self.state.lock().await;
+                s.meta = Meta::fresh(s.meta.identity.clone(), s.meta.chunk_bytes);
+                write_meta(&self.cfg, &s.meta).await?;
+                return Err(CacheError::IdentityChanged);
+            }
+        }
         if let Some(d) = &digest {
             let mut s = self.state.lock().await;
             if s.meta
