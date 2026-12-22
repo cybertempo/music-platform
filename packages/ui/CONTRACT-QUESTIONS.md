@@ -1,7 +1,7 @@
 # Contract proposals
 
-No pending changes for the v0.5 player, queue or grouped search.
+The v0.7 contract resolves the Offline Library ID, waveform reads and EQ ranges.
 
-Confirm the offline library identifier for aggregate downloads. The preview uses null.
-
-Which stream will supply aligned waveform samples for the future passage editor? EQ preset names come from the engine. Please confirm band centers and gain ranges.
+For adapter review, the UI treats SourceStatus.retryAfter as an absolute UTC
+epoch timestamp in milliseconds. The engine owns retry scheduling. If a provider
+supplies a delay, convert it once when publishing the status.

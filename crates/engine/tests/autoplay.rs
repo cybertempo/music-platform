@@ -132,7 +132,8 @@ fn engine(radio: bool) -> (Engine, PlayerCommands, Arc<Source>) {
         .unwrap()
         .with_source(source.clone())
         .unwrap();
-    let (e, c) = Engine::new(env(), reg);
+    let lib = music_engine::Library::open_in_memory("test").unwrap();
+    let (e, c) = Engine::with_library(env(), reg, lib);
     (e, c, source)
 }
 
@@ -368,4 +369,29 @@ async fn nothing_is_preloaded_before_playback_starts() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn radio_skips_blocked_tracks() {
+    let (engine, mut cmds, _source) = engine(true);
+    engine
+        .library()
+        .block(music_library::BlockTarget::Track(
+            "fake:r2".parse().unwrap(),
+        ))
+        .unwrap();
+    engine
+        .edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Radio))
+        .unwrap();
+    let ids = engine.enqueue(vec![track("a")]);
+    engine.play_entry(ids[0], 0).await.unwrap();
+    assert_eq!(loaded(next_load(&mut cmds).await), ids[0]);
+    wait_for(&engine, |s| s.entries.len() == 3).await;
+    let titles: Vec<_> = engine
+        .queue_snapshot()
+        .entries
+        .iter()
+        .map(|e| e.track.title.clone())
+        .collect();
+    assert_eq!(titles, ["a", "r1", "r3"]);
 }

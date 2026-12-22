@@ -55,7 +55,7 @@ Widget equalizer(BuildContext c, Luma l) => watch(
                         child: Column(
                           children: [
                             Text(
-                              g.toStringAsFixed(0),
+                              g.toStringAsFixed(1),
                               style: TextStyle(color: c.colors.primary),
                             ),
                             RotatedBox(
@@ -68,8 +68,8 @@ Widget equalizer(BuildContext c, Luma l) => watch(
                                     value: g.clamp(-12, 12),
                                     min: -12,
                                     max: 12,
-                                    divisions: 24,
-                                    format: (v) => '${v.round()} dB',
+                                    divisions: 48,
+                                    format: (v) => '${v.toStringAsFixed(1)} dB',
                                     commit: (v) => l.cmd.setEqBand(
                                       commandId: l.id,
                                       index: i,

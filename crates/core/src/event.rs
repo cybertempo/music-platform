@@ -57,6 +57,12 @@ pub enum EngineEvent {
         track: TrackId,
         error: Error,
     },
+    /// The track selected last couldn't be loaded. Playback is in `Error`; the UI
+    /// offers Retry or Skip.
+    PlaybackFailed {
+        track: TrackId,
+        error: Error,
+    },
     LibraryChanged,
     /// A non-fatal problem to surface in the UI.
     Warning {
