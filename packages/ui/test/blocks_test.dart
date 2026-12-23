@@ -96,6 +96,7 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'songDetails': (c, l) => songDetails(l, samples.first),
     'noCrashes': crashReports,
     'readyUpdate': appUpdates,
     'albumPane': (c, l) => albumPane(
@@ -146,8 +147,7 @@ void main() {
             api.setAppUpdate(
               'ready',
               version: '0.2.0',
-              reason:
-                  'Allow Luma to install unknown apps, then tap Update again.',
+              reason: 'Allow Xendale to install unknown apps, then tap Update again.',
             );
           if (name == 'crashReports')
             api.setCrashes([
@@ -155,6 +155,27 @@ void main() {
               'Closed unexpectedly · 2026-12-21 09:12',
             ]);
           if (name == 'noCrashes') api.setCrashes([]);
+          if (name == 'localFiles')
+            api.setLocalFolders([
+              (
+                folderId: 'f1',
+                displayLabel: 'Music',
+                trackCount: 153,
+                lastScan: null,
+                scanning: false,
+                progress: 1.0,
+                errors: <String>[],
+              ),
+              (
+                folderId: 'f2',
+                displayLabel: 'Recordings',
+                trackCount: 0,
+                lastScan: null,
+                scanning: false,
+                progress: 0.0,
+                errors: ['permission_needed'],
+              ),
+            ]);
           if (name == 'sources') api.setOffline(true);
           if (name == 'eq')
             await api.commands.selectEqPreset(
@@ -172,6 +193,7 @@ void main() {
               'assets/cover${(h as SampleArt).index}.jpg',
               fit: BoxFit.cover,
             ),
+            capabilities: {if (name == 'importLink') UiCapability.importLink},
           );
           tester.view.devicePixelRatio = 1;
           tester.view.physicalSize = Size(
@@ -433,7 +455,11 @@ void main() {
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: Luma(f, (_) => const SizedBox()).block(Slot.library),
+          body: Luma(
+            f,
+            (_) => const SizedBox(),
+            capabilities: const {UiCapability.createPlaylist},
+          ).block(Slot.library),
         ),
       ),
     );
@@ -464,7 +490,11 @@ void main() {
         home: MediaQuery(
           data: const MediaQueryData(disableAnimations: true),
           child: Scaffold(
-            body: Luma(f, (_) => const SizedBox()).block(Slot.lyrics),
+            body: Luma(
+              f,
+              (_) => const SizedBox(),
+              capabilities: const {UiCapability.lyricsOffset},
+            ).block(Slot.lyrics),
           ),
         ),
       ),

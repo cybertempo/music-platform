@@ -48,16 +48,17 @@ Widget queuePage(BuildContext c, Luma l) => watch(l.api.queue, (q) {
             ),
             color: q.repeat.mode != RepeatMode.off ? c.colors.primary : null,
           ),
-          TextButton(
-            onPressed: () => send(
-              c,
-              l.cmd.clearAutoplay(
-                commandId: l.id,
-                expectedRevision: q.revision,
+          if (l.supports(UiCapability.clearRadio))
+            TextButton(
+              onPressed: () => send(
+                c,
+                l.cmd.clearAutoplay(
+                  commandId: l.id,
+                  expectedRevision: q.revision,
+                ),
               ),
+              child: const Text('Clear radio'),
             ),
-            child: const Text('Clear radio'),
-          ),
         ],
       ),
       const Divider(),
