@@ -293,10 +293,10 @@ class Updater {
 /// The real host: HTTPS via dart:io, the installer through a platform channel.
 class IoUpdateHost implements UpdateHost {
   IoUpdateHost({HttpClient? client})
-    : _client = client ?? (HttpClient()..userAgent = 'Luma-updater');
+    : _client = client ?? (HttpClient()..userAgent = 'Xendale-updater');
 
   final HttpClient _client;
-  static const _channel = MethodChannel('dev.cybertempo.music_app/update');
+  static const _channel = MethodChannel('dev.cybertempo.xendale/update');
   static const _timeout = Duration(seconds: 20);
 
   Future<HttpClientResponse> _get(Uri url) async {

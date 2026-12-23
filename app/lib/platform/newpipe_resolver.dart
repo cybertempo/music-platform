@@ -8,7 +8,7 @@ import '../src/rust/api/host.dart';
 /// the Android side of the app (NewPipeChannel.kt). Other platforms use their
 /// own resolvers, so this does nothing there.
 class NewPipeResolver {
-  static const channel = MethodChannel('dev.cybertempo.music_app/newpipe');
+  static const channel = MethodChannel('dev.cybertempo.xendale/newpipe');
 
   /// Registers with the engine. Safe to call again after a hot restart.
   static Future<void> attach() async {

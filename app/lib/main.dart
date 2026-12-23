@@ -87,7 +87,7 @@ Future<bool> exportText(String text) async {
     await Clipboard.setData(ClipboardData(text: text));
     return true;
   }
-  final to = await getSaveLocation(suggestedName: 'luma-crash-report.txt');
+  final to = await getSaveLocation(suggestedName: 'xendale-crash-report.txt');
   if (to == null) return false;
   await File(to.path).writeAsString(text);
   return true;

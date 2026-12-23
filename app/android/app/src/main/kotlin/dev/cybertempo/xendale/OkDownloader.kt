@@ -1,4 +1,4 @@
-package dev.cybertempo.music_app
+package dev.cybertempo.xendale
 
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient

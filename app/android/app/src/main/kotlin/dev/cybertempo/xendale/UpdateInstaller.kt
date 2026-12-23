@@ -1,4 +1,4 @@
-package dev.cybertempo.music_app
+package dev.cybertempo.xendale
 
 import android.app.Activity
 import android.content.Intent
@@ -18,7 +18,7 @@ import java.io.File
  * replace the app.
  */
 object UpdateInstaller {
-    private const val CHANNEL = "dev.cybertempo.music_app/update"
+    private const val CHANNEL = "dev.cybertempo.xendale/update"
 
     fun register(activity: Activity, messenger: BinaryMessenger) {
         MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
