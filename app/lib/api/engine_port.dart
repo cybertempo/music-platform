@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../src/rust/api/browse.dart' as rust_browse;
 import '../src/rust/api/browse.dart'
     show AlbumDto, ArtistDto, HomeDto, PlaylistDto;
@@ -10,6 +12,8 @@ import '../src/rust/api/info.dart' as rust_info;
 import '../src/rust/api/info.dart' show CreditsDto, LyricsDto;
 import '../src/rust/api/local.dart' as rust_local;
 import '../src/rust/api/local.dart' show LocalFolderDto;
+import '../src/rust/api/tuning.dart' as rust_tuning;
+import '../src/rust/api/tuning.dart';
 
 export '../src/rust/api/browse.dart'
     show
@@ -41,6 +45,21 @@ export '../src/rust/api/commands.dart'
 export '../src/rust/api/dto.dart';
 export '../src/rust/api/info.dart' show CreditsDto, LyricLineDto, LyricsDto;
 export '../src/rust/api/local.dart' show LocalFolderDto;
+export '../src/rust/api/tuning.dart'
+    show
+        HeadphoneDto,
+        HeadphoneFormDto,
+        HeadphoneSuggestionDto,
+        HearingDto,
+        HearingProblemDto,
+        LoudnessDto,
+        LoudnessWarningDto,
+        SavedTuningDto,
+        TuningAnswerDto,
+        TuningDto,
+        TuningFocusDto,
+        TuningModeDto,
+        TuningTestDto;
 
 /// Everything [EngineAppApi] needs from the Rust engine. The production
 /// implementation is [FrbEnginePort]; tests use a fake, so the adapter's logic
@@ -107,6 +126,40 @@ abstract interface class EnginePort {
 
   /// Who sang, wrote and produced a song: stored, or looked up and then stored.
   Future<CreditsDto> songCredits(String trackId);
+
+  /// The current output's tuning now and after every change.
+  Stream<TuningDto> tuningEvents();
+  void tuningSetOutput(String id, String name, String kind);
+  Future<List<HeadphoneDto>> tuningSearch(String query);
+  Future<List<HeadphoneDto>> tuningGuess();
+  Future<List<HeadphoneSuggestionDto>> tuningSuggest(
+    String? device,
+    HeadphoneFormDto form,
+  );
+  Future<void> tuningApply(String? device, String? target, bool mine);
+  void tuningSetEnabled(bool on);
+  void tuningSetMode(TuningModeDto mode);
+  void tuningCompare(bool original);
+  void tuningRemove();
+  void tuningSetSpeaker(bool speaker);
+  Future<void> tuningTestStart();
+  void tuningTestPlay(bool sideB);
+  Future<void> tuningTestAnswer(TuningAnswerDto answer);
+  void tuningTestUndo();
+  void tuningTestCancel();
+  void hearingStart();
+
+  /// The current question's sound as a WAV file, or null when no check runs.
+  Uint8List? hearingBeep();
+  void hearingAnswer(bool heard);
+  void hearingCancel();
+  void hearingSetEnabled(bool on);
+  void hearingRemove();
+
+  /// Music played for the last [secs] this far below full volume; null: nothing did.
+  void loudnessPlayed(double secs, double? volumeDb);
+  void loudnessSetWarnings(bool on, double limitDb);
+  void loudnessDismiss();
 }
 
 class FrbEnginePort implements EnginePort {
@@ -250,4 +303,67 @@ class FrbEnginePort implements EnginePort {
   @override
   Future<CreditsDto> songCredits(String trackId) =>
       rust_info.songCredits(trackId: trackId);
+
+  @override
+  Stream<TuningDto> tuningEvents() => rust_tuning.tuningEvents();
+  @override
+  void tuningSetOutput(String id, String name, String kind) =>
+      rust_tuning.tuningSetOutput(id: id, name: name, kind: kind);
+  @override
+  Future<List<HeadphoneDto>> tuningSearch(String query) =>
+      rust_tuning.tuningSearch(query: query);
+  @override
+  Future<List<HeadphoneDto>> tuningGuess() => rust_tuning.tuningGuess();
+  @override
+  Future<List<HeadphoneSuggestionDto>> tuningSuggest(
+    String? device,
+    HeadphoneFormDto form,
+  ) => rust_tuning.tuningSuggest(device: device, form: form);
+  @override
+  Future<void> tuningApply(String? device, String? target, bool mine) =>
+      rust_tuning.tuningApply(device: device, target: target, mine: mine);
+  @override
+  void tuningSetEnabled(bool on) => rust_tuning.tuningSetEnabled(on_: on);
+  @override
+  void tuningSetMode(TuningModeDto mode) =>
+      rust_tuning.tuningSetMode(mode: mode);
+  @override
+  void tuningCompare(bool original) =>
+      rust_tuning.tuningCompare(original: original);
+  @override
+  void tuningRemove() => rust_tuning.tuningRemove();
+  @override
+  void tuningSetSpeaker(bool speaker) =>
+      rust_tuning.tuningSetSpeaker(speaker: speaker);
+  @override
+  Future<void> tuningTestStart() => rust_tuning.tuningTestStart();
+  @override
+  void tuningTestPlay(bool sideB) => rust_tuning.tuningTestPlay(sideB: sideB);
+  @override
+  Future<void> tuningTestAnswer(TuningAnswerDto answer) =>
+      rust_tuning.tuningTestAnswer(answer: answer);
+  @override
+  void tuningTestUndo() => rust_tuning.tuningTestUndo();
+  @override
+  void tuningTestCancel() => rust_tuning.tuningTestCancel();
+  @override
+  void hearingStart() => rust_tuning.hearingStart();
+  @override
+  Uint8List? hearingBeep() => rust_tuning.hearingBeep();
+  @override
+  void hearingAnswer(bool heard) => rust_tuning.hearingAnswer(heard: heard);
+  @override
+  void hearingCancel() => rust_tuning.hearingCancel();
+  @override
+  void hearingSetEnabled(bool on) => rust_tuning.hearingSetEnabled(on_: on);
+  @override
+  void hearingRemove() => rust_tuning.hearingRemove();
+  @override
+  void loudnessPlayed(double secs, double? volumeDb) =>
+      rust_tuning.loudnessPlayed(secs: secs, volumeDb: volumeDb);
+  @override
+  void loudnessSetWarnings(bool on, double limitDb) =>
+      rust_tuning.loudnessSetWarnings(on_: on, limitDb: limitDb);
+  @override
+  void loudnessDismiss() => rust_tuning.loudnessDismiss();
 }

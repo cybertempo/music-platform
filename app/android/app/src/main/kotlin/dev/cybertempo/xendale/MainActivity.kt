@@ -17,5 +17,6 @@ class MainActivity : AudioServiceActivity() {
         PlaybackLocks.register(applicationContext, messenger)
         UpdateInstaller.register(this, messenger)
         CrashChannel.register(applicationContext, messenger)
+        OutputChannel.register(applicationContext, messenger)
     }
 }

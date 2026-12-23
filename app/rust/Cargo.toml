@@ -19,6 +19,7 @@ source-ytmusic.workspace = true
 async-trait.workspace = true
 music-library.workspace = true
 music-enricher.workspace = true
+music-tuning.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"

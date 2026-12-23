@@ -819,6 +819,117 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
+  Future<Reply> searchHeadphones({
+    required String commandId,
+    required String query,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> loadTuningSuggestions({
+    required String commandId,
+    String? device,
+    HeadphoneForm form = HeadphoneForm.inEar,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> applyTuning({
+    required String commandId,
+    String? device,
+    String? target,
+    bool mine = false,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> setTuningEnabled({
+    required String commandId,
+    required bool on,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> setTuningMode({
+    required String commandId,
+    required TuningMode mode,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> compareTuning({
+    required String commandId,
+    required bool original,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> removeTuning({required String commandId}) async => unsupported;
+
+  @override
+  Future<Reply> startTuningTest({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> playTuningTestSide({
+    required String commandId,
+    required TuningSide side,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> answerTuningTest({
+    required String commandId,
+    required TuningAnswer answer,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> undoTuningTestAnswer({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> cancelTuningTest({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> setTuningSpeaker({
+    required String commandId,
+    required bool speaker,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> startHearingCheck({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> replayHearingBeep({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> answerHearingCheck({
+    required String commandId,
+    required bool heard,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> cancelHearingCheck({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> setHearingHelp({
+    required String commandId,
+    required bool on,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> removeHearingCheck({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> setLoudnessWarnings({
+    required String commandId,
+    required bool on,
+    required double limitDb,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> dismissLoudnessWarning({required String commandId}) async =>
+      unsupported;
+
+  @override
   Future<Reply> like({
     required String commandId,
     required String trackId,
