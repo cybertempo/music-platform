@@ -50,7 +50,8 @@ dependencies:
   ui:
     path: ../packages/ui
   audio_service: 0.18.19
-  permission_handler: ^13.1.1
+  # 13.x needs Android API 37 to compile; the app builds against 36.
+  permission_handler: ^12.0.3
 
 dev_dependencies:
   flutter_test:
