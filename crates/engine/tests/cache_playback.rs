@@ -292,3 +292,56 @@ async fn the_previous_handle_is_revoked_when_the_track_changes() {
     assert_eq!(player_get(&first, "bytes=0-9").await.0, 404);
     assert_eq!(player_get(&second, "bytes=0-9").await.0, 206);
 }
+
+fn cached_ids(dir: &std::path::Path) -> std::collections::BTreeSet<String> {
+    std::fs::read_dir(dir.join("cache/streams"))
+        .map(|rd| {
+            rd.flatten()
+                .filter_map(|e| {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    n.split_once('.').map(|(id, _)| id.to_owned())
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn clearing_the_cache_keeps_only_the_playing_song() {
+    let (dir, engine, mut cmds, _origin, _r) = setup(false).await;
+    let ids = engine.enqueue(vec![track("a"), track("b")]);
+    engine.play_entry(ids[0], 0).await.unwrap();
+    let a = proxied(next_load(&mut cmds).await);
+    assert_eq!(player_get(&a, "bytes=0-9").await.0, 206);
+    engine.play_entry(ids[1], 0).await.unwrap();
+    let b = proxied(next_load(&mut cmds).await);
+    assert_eq!(player_get(&b, "bytes=0-9").await.0, 206);
+    assert_eq!(cached_ids(dir.path()).len(), 2);
+
+    engine.clear_cache().await.unwrap();
+    assert_eq!(cached_ids(dir.path()).len(), 1, "the playing song stays");
+    assert_eq!(player_get(&b, "bytes=100-109").await.0, 206, "and still plays");
+}
+
+#[tokio::test]
+async fn the_cache_limit_is_kept_after_a_restart() {
+    let (dir, engine, mut cmds, _origin, _r) = setup(false).await;
+    let ids = engine.enqueue(vec![track("a")]);
+    engine.play_entry(ids[0], 0).await.unwrap();
+    let a = proxied(next_load(&mut cmds).await);
+    assert_eq!(player_get(&a, "bytes=0-9").await.0, 206);
+    engine.set_cache_limit(0).unwrap();
+    drop(engine);
+    drop(cmds);
+
+    // The next start trims what the last run left behind.
+    let reg = Registry::new();
+    let (_engine, _cmds) = Engine::new(env(dir.path()), reg);
+    for _ in 0..50 {
+        if cached_ids(dir.path()).is_empty() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("cache not trimmed: {:?}", cached_ids(dir.path()));
+}
