@@ -1,4 +1,4 @@
-package dev.cybertempo.music_app
+package dev.cybertempo.xendale
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
@@ -21,7 +21,7 @@ import java.io.StringWriter
  *   before Android's own handler runs.
  */
 internal object CrashChannel {
-    private const val CHANNEL = "dev.cybertempo.music_app/crash"
+    private const val CHANNEL = "dev.cybertempo.xendale/crash"
     private const val MAX_TRACE = 16 * 1024
     private var installed = false
 

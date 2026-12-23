@@ -66,6 +66,10 @@ List<String> savedTrackIds() =>
 String? libraryProblem() =>
     RustLib.instance.api.crateApiCommandsLibraryProblem();
 
+/// Empties the streamed-song cache, except what is playing or preloaded now.
+/// Saved songs are kept.
+Future<void> clearCache() => RustLib.instance.api.crateApiCommandsClearCache();
+
 /// "Play next": after the current entry. Returns the new entry's ID.
 Future<BigInt> queuePlayNext({
   required String trackId,

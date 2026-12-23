@@ -124,13 +124,13 @@ jobs:
         run: |
           flutter build macos $BUILD_ARGS
           mkdir -p ../dist
-          ditto -c -k --keepParent build/macos/Build/Products/Release/music_app.app "../dist/luma-v$VERSION-macos.zip"
+          ditto -c -k --keepParent build/macos/Build/Products/Release/music_app.app "../dist/xendale-v$VERSION-macos.zip"
       - name: Windows
         if: matrix.target == 'windows'
         run: |
           flutter build windows $BUILD_ARGS
           mkdir -p ../dist
-          (cd build/windows/x64/runner/Release && 7z a -tzip "$GITHUB_WORKSPACE/dist/luma-v$VERSION-windows.zip" . >/dev/null)
+          (cd build/windows/x64/runner/Release && 7z a -tzip "$GITHUB_WORKSPACE/dist/xendale-v$VERSION-windows.zip" . >/dev/null)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: build-${{ matrix.target }}
@@ -166,7 +166,7 @@ jobs:
           trap 'rm -f "$ks"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks"
           mkdir -p dist
-          out="dist/luma-v$VERSION-android.apk"
+          out="dist/xendale-v$VERSION-android.apk"
           "$tools/apksigner" sign --ks "$ks" --ks-type PKCS12 --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "$out" in/unsigned-android.apk
           rm -f "$out.idsig"
@@ -204,13 +204,13 @@ jobs:
         working-directory: dist
         run: |
           rm -f unsigned-android.apk
-          for f in luma-*; do sha256sum "$f" > "$f.sha256"; done
+          for f in xendale-*; do sha256sum "$f" > "$f.sha256"; done
           ls -l
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-path: "dist/luma-*"
+          subject-path: "dist/xendale-*"
       - name: Create the release
         run: |
           flags=(--repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes)
           [ "${{ needs.prepare.outputs.prerelease }}" = "true" ] && flags+=(--prerelease)
-          gh release create "v$VERSION" dist/luma-* "${flags[@]}"
+          gh release create "v$VERSION" dist/xendale-* "${flags[@]}"

@@ -260,7 +260,7 @@ mod tests {
     fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let music = dir.path().join("Music");
-        let downloads = music.join("Luma");
+        let downloads = music.join("Xendale");
         std::fs::create_dir_all(&downloads).unwrap();
         (dir, music, downloads)
     }

@@ -17,9 +17,11 @@
 mod asset;
 mod fetch;
 mod proxy;
+mod prune;
 
 pub use asset::{Asset, AssetConfig, CacheError, HEAD_BYTES, Progress};
 pub use fetch::{
     AssetIdentity, ChunkFetcher, FetchError, HttpFetcher, RangeMode, Source, http_client,
 };
 pub use proxy::{Handle, Proxy, ProxyError};
+pub use prune::{PruneReport, prune, touch};

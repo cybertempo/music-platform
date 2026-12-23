@@ -38,7 +38,14 @@ pub(crate) struct Media {
     /// share one asset instead of racing over its files.
     opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     handles: Mutex<HashMap<HandleRole, String>>,
+    /// Most bytes the stream cache may hold (audit M9).
+    limit: std::sync::atomic::AtomicU64,
+    /// Set while a prune runs, so opens don't stack them up.
+    pruning: Arc<std::sync::atomic::AtomicBool>,
 }
+
+/// Default stream cache limit: 2 GiB, about 200 hours of Opus 160.
+pub const DEFAULT_CACHE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -52,7 +59,65 @@ impl Media {
             assets: Mutex::new(HashMap::new()),
             opening: Mutex::new(HashMap::new()),
             handles: Mutex::new(HashMap::new()),
+            limit: std::sync::atomic::AtomicU64::new(DEFAULT_CACHE_LIMIT),
+            pruning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
+    }
+
+    pub(crate) fn set_limit(&self, bytes: u64) {
+        self.limit
+            .store(bytes, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// IDs of assets that are open right now (playing, preloaded or saving).
+    fn in_use(&self) -> std::collections::HashSet<String> {
+        lock(&self.assets)
+            .iter()
+            .filter(|(_, w)| w.strong_count() > 0)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Trims the cache to its limit in the background, oldest use first, never
+    /// touching an open asset. Runs at most one at a time.
+    pub(crate) fn prune_soon(&self) {
+        use std::sync::atomic::Ordering;
+        if self.pruning.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (dir, limit, keep, flag) = (
+            self.dir.clone(),
+            self.limit.load(Ordering::Relaxed),
+            self.in_use(),
+            self.pruning.clone(),
+        );
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            flag.store(false, Ordering::Release);
+            return;
+        };
+        rt.spawn_blocking(move || {
+            match music_cache::prune(&dir, limit, &keep) {
+                Ok(r) if r.removed_assets > 0 => tracing::info!(
+                    removed = r.removed_assets,
+                    freed = r.removed_bytes,
+                    kept = r.kept_bytes,
+                    "trimmed the stream cache"
+                ),
+                Ok(_) => {}
+                Err(e) => tracing::warn!(error = %e, "couldn't trim the stream cache"),
+            }
+            flag.store(false, Ordering::Release);
+        });
+    }
+
+    /// Removes every cached stream that isn't open right now.
+    pub(crate) async fn clear(&self) -> Result<()> {
+        let (dir, keep) = (self.dir.clone(), self.in_use());
+        tokio::task::spawn_blocking(move || music_cache::prune(&dir, 0, &keep))
+            .await
+            .map_err(|e| Error::internal(e.to_string()))?
+            .map_err(|e| Error::internal(format!("clearing the cache: {e}")))?;
+        Ok(())
     }
 
     /// Whether this stream should go through the cache.
@@ -97,7 +162,9 @@ impl Media {
             pref: pref.clone(),
             first: Mutex::new(Some(stream)),
         });
+        let dir = cfg.dir.clone();
         let asset = Asset::open(cfg, source).await.map_err(cache_error)?;
+        music_cache::touch(&dir, &id);
         {
             let mut assets = lock(&self.assets);
             assets.retain(|_, w| w.strong_count() > 0);
@@ -108,6 +175,8 @@ impl Media {
         if opening.get(&id).is_some_and(|g| Arc::strong_count(g) <= 2) {
             opening.remove(&id);
         }
+        drop(opening);
+        self.prune_soon();
         Ok(asset)
     }
 
