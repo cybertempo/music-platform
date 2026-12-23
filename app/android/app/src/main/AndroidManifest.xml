@@ -10,7 +10,12 @@
     <!-- In-app updates: the app downloads a signed release from GitHub and hands it to
          the system installer, which always asks the user to confirm. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- No Google backup or device-to-device copy: the library holds listening
+         history and crash notes, which stay on this phone. -->
     <application
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:networkSecurityConfig="@xml/network_security_config"
         android:label="music_app"
         android:name="${applicationName}"
