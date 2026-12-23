@@ -108,6 +108,8 @@ struct Inner {
     env: HostEnv,
     registry: Arc<Registry>,
     library: Arc<Library>,
+    /// Why the library on disk couldn't be opened, if it couldn't (audit M12).
+    library_problem: Mutex<Option<String>>,
     media: media::Media,
     bus: EventBus,
     queue: Mutex<Queue>,
@@ -158,6 +160,7 @@ impl Engine {
         let (engine, cmds) = Self::with_library(env, registry, library);
         engine.restore_session();
         if let Some(e) = problem {
+            *lock(&engine.inner.library_problem) = Some(e.to_string());
             engine.emit(EngineEvent::Warning {
                 message: format!("Your library couldn't be opened, so changes won't be kept: {e}"),
             });
@@ -178,6 +181,7 @@ impl Engine {
                 env,
                 registry: Arc::new(registry),
                 library: Arc::new(library),
+                library_problem: Mutex::new(None),
                 bus: EventBus::new(1024),
                 queue: Mutex::new(Queue::default()),
                 play: Mutex::new(PlayState {
@@ -496,6 +500,14 @@ impl Engine {
             },
         )?;
         Ok(dest)
+    }
+
+    /// Why the library on disk couldn't be opened, if it couldn't. The engine then
+    /// runs on an empty in-memory library and the file is left untouched, so
+    /// nothing in it is lost, but changes made now aren't kept. The warning event
+    /// is sent before anyone listens, so the app asks for this at start.
+    pub fn library_problem(&self) -> Option<String> {
+        lock(&self.inner.library_problem).clone()
     }
 
     /// Every saved song, newest first (for the offline list after a restart).

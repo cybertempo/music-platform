@@ -62,6 +62,10 @@ Future<void> saveTrack({required String id}) =>
 List<String> savedTrackIds() =>
     RustLib.instance.api.crateApiCommandsSavedTrackIds();
 
+/// Why the library couldn't be opened, if it couldn't (shown at start).
+String? libraryProblem() =>
+    RustLib.instance.api.crateApiCommandsLibraryProblem();
+
 /// "Play next": after the current entry. Returns the new entry's ID.
 Future<BigInt> queuePlayNext({
   required String trackId,

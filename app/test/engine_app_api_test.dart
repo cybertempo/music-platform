@@ -190,6 +190,9 @@ class FakePort implements EnginePort {
   final savedIds = <String>[];
   @override
   List<String> savedTrackIds() => savedIds;
+  String? problem;
+  @override
+  String? libraryProblem() => problem;
   @override
   Future<BigInt> queuePlayNext(String trackId, int expectedRevision) async {
     check('playNext $trackId $expectedRevision');
@@ -586,6 +589,18 @@ void main() {
     expect(tile.items.single.track.offlineState, OfflineState.ready);
     await api.commands.unlike(commandId: '3', trackId: 'ytmusic:a');
     expect(api.library.current.likedSongs, isEmpty);
+  });
+
+  test('a library that could not be opened is reported at start', () async {
+    port.problem = 'disk I/O error';
+    final again = EngineAppApi(port, player: backend)..start();
+    await settle();
+    expect(again.notices.current.single.textCode, contains('disk I/O error'));
+    final d =
+        again.diagnostics.current
+            as Supported<List<({bool pass, String detail})>>;
+    expect(d.value.first.pass, isFalse);
+    expect(d.value.first.detail, contains('disk I/O error'));
   });
 
   test('saved and liked songs are listed again after a restart', () async {
