@@ -1,4 +1,4 @@
-package dev.cybertempo.music_app
+package dev.cybertempo.xendale
 
 import android.content.Context
 import android.net.wifi.WifiManager
@@ -13,8 +13,8 @@ import io.flutter.plugin.common.MethodChannel
  * so it doesn't drain the battery when idle. Mobile data needs no lock.
  */
 object PlaybackLocks {
-    private const val CHANNEL = "dev.cybertempo.music_app/locks"
-    private const val TAG = "music_app:playback"
+    private const val CHANNEL = "dev.cybertempo.xendale/locks"
+    private const val TAG = "xendale:playback"
 
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null

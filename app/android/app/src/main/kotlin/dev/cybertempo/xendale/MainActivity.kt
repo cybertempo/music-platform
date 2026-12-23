@@ -1,4 +1,4 @@
-package dev.cybertempo.music_app
+package dev.cybertempo.xendale
 
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine

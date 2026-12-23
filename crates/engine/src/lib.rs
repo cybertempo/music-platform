@@ -75,6 +75,8 @@ struct PlayState {
 
 /// A resolved stream, not yet handed to the player.
 enum Prepared {
+    /// A saved copy on this device: plays with no network at all.
+    Saved(std::path::PathBuf),
     Remote(music_core::ResolvedStream),
     Cached(Arc<music_cache::Asset>, music_core::ResolvedStream),
 }
@@ -423,6 +425,9 @@ impl Engine {
     /// Resolves `id` without touching any live handle. Chunked streams go through the
     /// shared cache, so playback and Save share one transfer; others play directly.
     async fn prepare(&self, id: &TrackId) -> Result<Prepared> {
+        if let Some(path) = self.saved_file(id) {
+            return Ok(Prepared::Saved(path));
+        }
         let pref = lock(&self.inner.pref).clone();
         let stream = self.inner.registry.resolve(id, &pref).await?;
         if !media::Media::wants(&stream) {
@@ -444,6 +449,7 @@ impl Engine {
     /// Hands a prepared stream to `role`, revoking what that role served before.
     async fn serve(&self, role: HandleRole, p: Prepared) -> Result<StreamLocation> {
         Ok(match p {
+            Prepared::Saved(path) => StreamLocation::File { path },
             Prepared::Remote(stream) => StreamLocation::Remote { stream },
             Prepared::Cached(asset, stream) => StreamLocation::Proxied {
                 url: self.inner.media.serve(role, asset).await?,
@@ -452,24 +458,92 @@ impl Engine {
         })
     }
 
-    /// Saves `id` for offline use and returns the published file. Shares the transfer
-    /// with playback when the track is playing. The save keeps running in the background
-    /// if the caller stops waiting or playback moves on.
+    /// Saves `id` for offline use and returns the saved file. Shares the transfer
+    /// with playback when the track is playing. The save keeps running in the
+    /// background if the caller stops waiting or playback moves on.
+    ///
+    /// The verified file is copied out of the cache (which the system may clear)
+    /// into the app's own data folder, recorded in the library and pinned, so it
+    /// plays with no network and is still listed after a restart.
     pub async fn save(&self, id: &TrackId) -> Result<std::path::PathBuf> {
+        if let Some(path) = self.saved_file(id) {
+            return Ok(path);
+        }
+        let track = self.track(id).await?;
         let pref = lock(&self.inner.pref).clone();
         let stream = self.inner.registry.resolve(id, &pref).await?;
         if !media::Media::wants(&stream) {
             return Err(Error::unsupported("saving a stream of unknown length"));
         }
+        let format = format!("{:?}", stream.codec).to_lowercase();
         let asset = self
             .inner
             .media
             .asset(Arc::downgrade(&self.inner.registry), id, &pref, stream)
             .await?;
-        tokio::spawn(async move { asset.save().await })
+        let cached = tokio::spawn(async move { asset.save().await })
             .await
             .map_err(|e| Error::internal(e.to_string()))?
-            .map_err(media::cache_error)
+            .map_err(media::cache_error)?;
+        let dest = self.saved_path(id, &cached);
+        let bytes = copy_whole(&cached, &dest).await?;
+        let library = &self.inner.library;
+        library.pin(&track, &music_library::PinReason::Manual)?;
+        library.update_download(
+            id,
+            &music_library::DownloadUpdate {
+                state: music_library::DownloadState::Ready,
+                path: Some(dest.to_string_lossy().into_owned()),
+                bytes,
+                format: Some(format),
+                failure: None,
+                // The cache checked length and checksum before publishing, and the
+                // copy's length matches.
+                verified: true,
+            },
+        )?;
+        Ok(dest)
+    }
+
+    /// Every saved song, newest first (for the offline list after a restart).
+    pub fn saved_tracks(&self) -> Vec<TrackId> {
+        self.inner.library.offline_library().unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "couldn't list saved songs");
+            Vec::new()
+        })
+    }
+
+    /// The saved copy of `id`, if it is ready and still whole on disk.
+    fn saved_file(&self, id: &TrackId) -> Option<std::path::PathBuf> {
+        let d = self.inner.library.download(id).ok()??;
+        if d.state != music_library::DownloadState::Ready {
+            return None;
+        }
+        let path = std::path::PathBuf::from(d.path?);
+        match std::fs::metadata(&path) {
+            Ok(m) if m.is_file() && m.len() == d.bytes => Some(path),
+            _ => None,
+        }
+    }
+
+    /// `data_dir/offline/<id>.<ext>`, with the ID made safe for any file system.
+    fn saved_path(&self, id: &TrackId, cached: &std::path::Path) -> std::path::PathBuf {
+        let name: String = id
+            .to_string()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let mut file = self.inner.env.data_dir.join("offline").join(name);
+        if let Some(ext) = cached.extension() {
+            file.set_extension(ext);
+        }
+        file
     }
 
     pub fn pause(&self) {
@@ -1018,4 +1092,22 @@ impl Engine {
         }
         self.emit(EngineEvent::QueueUpdated { revision: rev });
     }
+}
+
+/// Copies `from` to `to` through a temporary file, so a half-written copy is
+/// never mistaken for a saved song. Returns the length.
+async fn copy_whole(from: &std::path::Path, to: &std::path::Path) -> Result<u64> {
+    let io = |e: std::io::Error| Error::internal(format!("saving the file: {e}"));
+    if let Some(dir) = to.parent() {
+        tokio::fs::create_dir_all(dir).await.map_err(io)?;
+    }
+    let part = to.with_extension("part");
+    let copied = tokio::fs::copy(from, &part).await.map_err(io)?;
+    let expected = tokio::fs::metadata(from).await.map_err(io)?.len();
+    if copied != expected {
+        let _ = tokio::fs::remove_file(&part).await;
+        return Err(Error::internal("the saved copy came out short"));
+    }
+    tokio::fs::rename(&part, to).await.map_err(io)?;
+    Ok(copied)
 }

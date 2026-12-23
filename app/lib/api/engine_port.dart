@@ -90,6 +90,7 @@ abstract interface class EnginePort {
   Future<void> next();
   Future<void> previous();
   Future<void> saveTrack(String id);
+  List<String> savedTrackIds();
 
   Future<BigInt> queuePlayNext(String trackId, int expectedRevision);
   Future<List<BigInt>> queueAdd(List<String> trackIds, int expectedRevision);
@@ -209,6 +210,8 @@ class FrbEnginePort implements EnginePort {
   Future<void> previous() => rust.previous();
   @override
   Future<void> saveTrack(String id) => rust.saveTrack(id: id);
+  @override
+  List<String> savedTrackIds() => rust.savedTrackIds();
 
   @override
   Future<BigInt> queuePlayNext(String trackId, int expectedRevision) => rust

@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'package:ui/ui.dart';
 
@@ -53,10 +54,8 @@ Future<void> main() async {
     beeps: MediaKitBeepPlayer(await getTemporaryDirectory()),
     appVersion: engineVersion(),
     osLabel: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
-    // Android needs the media permission flow first, so no picker there yet.
-    pickFolder: Platform.isAndroid
-        ? null
-        : () => getDirectoryPath(confirmButtonText: 'Add folder'),
+    pickFolder: pickFolder,
+    openSetting: Platform.isAndroid ? (_) => openAppSettings() : null,
   )..start();
   // Notification, lock screen and background playback (Android). Playback
   // still works in the app if the system refuses the service.
@@ -99,10 +98,27 @@ Future<bool> exportText(String text) async {
     await Clipboard.setData(ClipboardData(text: text));
     return true;
   }
-  final to = await getSaveLocation(suggestedName: 'luma-crash-report.txt');
+  final to = await getSaveLocation(suggestedName: 'xendale-crash-report.txt');
   if (to == null) return false;
   await File(to.path).writeAsString(text);
   return true;
+}
+
+/// The system folder picker. On Android it first asks to read music (Android
+/// 13+: "Music and audio"; older: storage), because the engine reads the files
+/// directly; the picker then returns a normal path such as
+/// /storage/emulated/0/Music.
+Future<String?> pickFolder() async {
+  if (Platform.isAndroid && !await musicAccess()) {
+    throw const MusicAccessDenied();
+  }
+  return getDirectoryPath(confirmButtonText: 'Add folder');
+}
+
+Future<bool> musicAccess() async {
+  if ((await Permission.audio.request()).isGranted) return true;
+  // Android 12 and older know only the storage permission.
+  return (await Permission.storage.request()).isGranted;
 }
 
 OsDto currentOs() => Platform.isAndroid

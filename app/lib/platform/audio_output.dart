@@ -26,7 +26,7 @@ class SystemOutputEvents implements OutputEvents {
     });
   }
 
-  static const channel = MethodChannel('dev.cybertempo.music_app/output');
+  static const channel = MethodChannel('dev.cybertempo.xendale/output');
   final _changes = StreamController<OutputDevice>.broadcast();
 
   @override

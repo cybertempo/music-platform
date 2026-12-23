@@ -15,7 +15,7 @@ abstract interface class PlaybackLocks {
 }
 
 class AndroidPlaybackLocks implements PlaybackLocks {
-  static const _channel = MethodChannel('dev.cybertempo.music_app/locks');
+  static const _channel = MethodChannel('dev.cybertempo.xendale/locks');
   bool? _held;
 
   @override
@@ -55,7 +55,7 @@ class MediaSession extends BaseAudioHandler with SeekHandler {
     return AudioService.init(
       builder: () => MediaSession(playback, c, locks: AndroidPlaybackLocks()),
       config: const AudioServiceConfig(
-        androidNotificationChannelId: 'dev.cybertempo.music_app.playback',
+        androidNotificationChannelId: 'dev.cybertempo.xendale.playback',
         androidNotificationChannelName: 'Playback',
         androidNotificationIcon: 'drawable/ic_stat_music',
         androidNotificationOngoing: true,

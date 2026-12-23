@@ -142,7 +142,7 @@ mod tests {
             device_name: "test".into(),
             data_dir: dir.join("data"),
             cache_dir: dir.join("cache"),
-            music_root: dir.join("Music/Luma"),
+            music_root: dir.join("Music/Xendale"),
             library_dirs: library,
         }
     }
@@ -156,8 +156,8 @@ mod tests {
         assert!(reg.resolvers().iter().any(|r| r.id() == "local"));
         local.set_roots(vec![dir.path().join("Music")]);
         // An empty file is unreadable, which is enough to see what the scan visits.
-        std::fs::create_dir_all(dir.path().join("Music/Luma")).unwrap();
-        std::fs::write(dir.path().join("Music/Luma/saved.mp3"), b"").unwrap();
+        std::fs::create_dir_all(dir.path().join("Music/Xendale")).unwrap();
+        std::fs::write(dir.path().join("Music/Xendale/saved.mp3"), b"").unwrap();
         std::fs::write(dir.path().join("Music/mine.mp3"), b"").unwrap();
         let report = local.rescan().await.unwrap();
         assert_eq!(report.unreadable, 1, "only Music/mine.mp3 is visited");

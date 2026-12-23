@@ -23,6 +23,7 @@ class EngineAppApi implements AppApi {
     required this.player,
     int Function()? now,
     this.pickFolder,
+    this.openSetting,
     this.searchPause = const Duration(milliseconds: 400),
     this.crashEntries,
     this.exportText,
@@ -41,6 +42,10 @@ class EngineAppApi implements AppApi {
   /// listener cancels. Null where there is no picker yet (Android), so
   /// `addLocalFolder` answers `unsupported`. The path goes to the engine only.
   final Future<String?> Function()? pickFolder;
+
+  /// Opens one of the phone's settings pages for the app (`localFiles`,
+  /// `notifications`, `batteryOptimisation`). Returns false if it can't.
+  final Future<bool> Function(String setting)? openSetting;
 
   /// How long typing must pause before a search goes out. The UI sends a search
   /// on every keystroke; without this pause, "gods plan" would ask YouTube nine
@@ -105,6 +110,7 @@ class EngineAppApi implements AppApi {
     );
     try {
       liked.addAll(port.likedTrackIds());
+      saved.addAll(port.savedTrackIds());
       final prefs = jsonDecode(port.uiPrefsJson());
       if (prefs is Map<String, dynamic>) {
         uiPrefsValue.set(
@@ -117,6 +123,23 @@ class EngineAppApi implements AppApi {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
     refreshQueue();
+    unawaited(loadTrackDetails([...liked, ...saved]));
+  }
+
+  /// Fetches details for tracks known only by ID (liked or saved before this
+  /// launch), so their lists aren't empty after a restart.
+  Future<void> loadTrackDetails(Iterable<String> ids) async {
+    var found = false;
+    for (final id in ids.toSet()) {
+      if (tracks.containsKey(id)) continue;
+      try {
+        tracks[id] = await port.track(id);
+        found = true;
+      } on Object catch (_) {
+        // Shown once details arrive another way; an unknown ID isn't an error.
+      }
+    }
+    if (found) republishTracks();
   }
 
   Future<void> dispose() async {
@@ -1432,4 +1455,13 @@ class EngineAppApi implements AppApi {
     sourceLabel: d.sourceLabel,
     offsetMs: 0,
   );
+}
+
+/// Thrown by a shell's folder picker when the listener hasn't allowed the app
+/// to read their music (Android). `addLocalFolder` answers `permission_needed`,
+/// and the UI can offer `openSystemSetting('localFiles')`.
+class MusicAccessDenied implements Exception {
+  const MusicAccessDenied();
+  @override
+  String toString() => 'Allow access to music to add a folder.';
 }

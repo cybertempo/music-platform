@@ -20,9 +20,9 @@ Map<String, Object?> release(
   'assets': [
     for (final a in assets)
       {
-        'name': 'luma-$tag$a',
+        'name': 'xendale-$tag$a',
         'browser_download_url':
-            'https://github.com/x/y/releases/download/$tag/luma-$tag$a',
+            'https://github.com/x/y/releases/download/$tag/xendale-$tag$a',
       },
   ],
 };
@@ -41,7 +41,7 @@ class FakeHost implements UpdateHost {
   Future<String> getText(Uri url) async {
     if (fail != null) throw fail!;
     if (url.path.endsWith('.sha256')) {
-      return checksumOverride ?? '${sha256.convert(apk)}  luma.apk\n';
+      return checksumOverride ?? '${sha256.convert(apk)}  xendale.apk\n';
     }
     return jsonEncode(releases);
   }
@@ -163,7 +163,7 @@ void main() {
     'a download that fails its checksum is deleted, never installed',
     () async {
       final host = FakeHost([release('v1.1.0')])
-        ..checksumOverride = '${'0' * 64}  luma.apk';
+        ..checksumOverride = '${'0' * 64}  xendale.apk';
       final u = make(host);
       await u.check();
       await u.open();

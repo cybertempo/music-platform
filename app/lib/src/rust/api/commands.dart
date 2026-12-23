@@ -57,6 +57,11 @@ Future<void> previous() => RustLib.instance.api.crateApiCommandsPrevious();
 Future<void> saveTrack({required String id}) =>
     RustLib.instance.api.crateApiCommandsSaveTrack(id: id);
 
+/// Every song saved on this device, newest first, so the offline list survives
+/// a restart.
+List<String> savedTrackIds() =>
+    RustLib.instance.api.crateApiCommandsSavedTrackIds();
+
 /// "Play next": after the current entry. Returns the new entry's ID.
 Future<BigInt> queuePlayNext({
   required String trackId,

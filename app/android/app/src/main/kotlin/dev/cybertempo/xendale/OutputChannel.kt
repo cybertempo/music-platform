@@ -1,4 +1,4 @@
-package dev.cybertempo.music_app
+package dev.cybertempo.xendale
 
 import android.content.Context
 import android.media.AudioAttributes
@@ -18,7 +18,7 @@ import io.flutter.plugin.common.MethodChannel
  * loudness warnings. Needs no permission. Sends the device's name, never its address.
  */
 object OutputChannel {
-    private const val CHANNEL = "dev.cybertempo.music_app/output"
+    private const val CHANNEL = "dev.cybertempo.xendale/output"
 
     /** The system announces a new device slightly before it moves the music there. */
     private const val SETTLE_MS = 700L
