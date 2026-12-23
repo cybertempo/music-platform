@@ -320,7 +320,11 @@ async fn clearing_the_cache_keeps_only_the_playing_song() {
 
     engine.clear_cache().await.unwrap();
     assert_eq!(cached_ids(dir.path()).len(), 1, "the playing song stays");
-    assert_eq!(player_get(&b, "bytes=100-109").await.0, 206, "and still plays");
+    assert_eq!(
+        player_get(&b, "bytes=100-109").await.0,
+        206,
+        "and still plays"
+    );
 }
 
 #[tokio::test]
