@@ -34,6 +34,20 @@ class FakePort implements EnginePort {
     return 'f1';
   }
 
+  CreditsDto? creditsReply;
+  @override
+  Future<CreditsDto> songCredits(String trackId) async {
+    check('songCredits $trackId');
+    return creditsReply ??
+        const CreditsDto(
+          singers: [],
+          composers: [],
+          lyricists: [],
+          credits: [],
+          sourceLabel: '',
+        );
+  }
+
   LyricsDto? lyricsReply;
   @override
   Future<LyricsDto> lyrics(String trackId) async {
@@ -762,6 +776,32 @@ void main() {
     expect(h[1].items.single.subtitle, 'Someone · 2026');
     expect(h[2].error, ErrorCode.blocked_by_provider);
     expect(h[2].items, isEmpty);
+  });
+
+  test('track details show the song at once and credits when found', () async {
+    port.creditsReply = const CreditsDto(
+      singers: ['Vijay Yesudas'],
+      composers: ['Rajesh Murugesan'],
+      lyricists: ['Shabareesh Varma'],
+      credits: ['Someone (producer)'],
+      year: 2015,
+      genre: 'film',
+      language: 'mal',
+      sourceLabel: 'MusicBrainz',
+    );
+    final read = api.trackDetails('ytmusic:a');
+    expect(read.current, isNull);
+    await settle();
+    final d = read.current!;
+    expect(d.title, isNotEmpty);
+    expect(d.singers, ['Vijay Yesudas']);
+    expect(d.composers, ['Rajesh Murugesan']);
+    expect(d.lyricists, ['Shabareesh Varma']);
+    expect(d.credits, ['Someone (producer)']);
+    expect(d.year, 2015);
+    expect(d.language, 'mal');
+    expect(api.trackDetails('ytmusic:a'), same(read));
+    expect(port.calls.where((c) => c == 'songCredits ytmusic:a'), hasLength(1));
   });
 
   test(

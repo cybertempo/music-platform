@@ -96,6 +96,8 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'noCrashes': crashReports,
+    'readyUpdate': appUpdates,
     'albumPane': (c, l) => albumPane(
       l,
       l.api
@@ -134,6 +136,25 @@ void main() {
         ) async {
           final api = FakeAppApi();
           addTearDown(api.dispose);
+          if (name == 'appUpdates')
+            api.setAppUpdate(
+              'available',
+              version: '0.2.0',
+              notes: 'Playback improvements',
+            );
+          if (name == 'readyUpdate')
+            api.setAppUpdate(
+              'ready',
+              version: '0.2.0',
+              reason:
+                  'Allow Luma to install unknown apps, then tap Update again.',
+            );
+          if (name == 'crashReports')
+            api.setCrashes([
+              'Closed unexpectedly (native crash) · 2026-12-22 17:31',
+              'Closed unexpectedly · 2026-12-21 09:12',
+            ]);
+          if (name == 'noCrashes') api.setCrashes([]);
           if (name == 'sources') api.setOffline(true);
           if (name == 'eq')
             await api.commands.selectEqPreset(
@@ -190,6 +211,10 @@ void main() {
           }
 
           await paint(1);
+          if (name == 'crashReports' || name == 'noCrashes') {
+            await tester.tap(find.text('Crash reports'));
+            await tester.pumpAndSettle();
+          }
           final label = const {
             'volume': 'Volume',
             'seekBar': 'Playback position',

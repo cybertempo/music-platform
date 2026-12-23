@@ -12,6 +12,11 @@ class PlayerBridge {
 
   final PlayerBackend backend;
   BigInt? _entry;
+
+  /// The entry an Ended was already reported for. media_kit reports "completed"
+  /// more than once per track end; a second Ended would replay repeat-one twice
+  /// or risk a double skip.
+  BigInt? _endedFor;
   Duration _lastReported = Duration.zero;
   final _subs = <StreamSubscription<Object?>>[];
 
@@ -24,6 +29,7 @@ class PlayerBridge {
     switch (c) {
       case PlayerCommandDto_Load(:final entryId, :final source, :final startMs, :final autoplay):
         _entry = entryId;
+        _endedFor = null;
         await backend.open(source.url,
             headers: {for (final (k, v) in source.headers) k: v},
             start: Duration(milliseconds: startMs.toInt()),
@@ -52,8 +58,13 @@ class PlayerBridge {
 
   Future<void> _report(BackendEvent e) async {
     final entry = _entry;
+    if (e is BackendStateChanged && e.completed) {
+      if (entry == null || _endedFor == entry) return;
+      _endedFor = entry;
+      await reportPlayerEvent(event: PlayerEventDto.ended(entryId: entry));
+      return;
+    }
     final PlayerEventDto? dto = switch (e) {
-      BackendStateChanged(completed: true) when entry != null => PlayerEventDto.ended(entryId: entry),
       BackendStateChanged(:final playing, :final buffering) => PlayerEventDto.state(
           entryId: entry,
           state: buffering

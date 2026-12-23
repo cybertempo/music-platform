@@ -41,7 +41,9 @@ Widget _desktop(
                         (page == Slot.appearance ? Slot.settings : page) ==
                         s.$1,
                     selectedTileColor: c.colors.surfaceContainer,
-                    leading: Icon(s.$3),
+                    leading: s.$1 == Slot.settings
+                        ? _settingsIcon(c, l, s.$3)
+                        : Icon(s.$3),
                     title: Text(s.$2),
                     onTap: () => open(s.$1),
                   ),

@@ -1,9 +1,12 @@
 import 'dart:io';
+import 'dart:async';
+import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -12,9 +15,11 @@ import 'package:ui/ui.dart';
 import 'api/engine_app_api.dart';
 import 'api/engine_port.dart' show FrbEnginePort;
 import 'artwork.dart';
+import 'platform/audio_focus.dart';
 import 'platform/media_session.dart';
 import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
+import 'update/updater.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
 import 'src/rust/api/dto.dart';
@@ -55,6 +60,23 @@ Future<void> main() async {
     debugPrint('media session not started: $e');
     return null;
   });
+  // Pause on unplugged headphones, calls and other players (Android).
+  if (Platform.isAndroid) {
+    try {
+      AudioFocus(await SystemFocusEvents.open(), api.playback, api.commands);
+    } on Object catch (e) {
+      debugPrint('audio focus not set up: $e');
+    }
+  }
+  // Release updates from GitHub: checks once at start; installs only on request.
+  final updater = Updater(
+    host: IoUpdateHost(),
+    platform: defaultTargetPlatform,
+    cacheDir: await getApplicationCacheDirectory(),
+    publish: api.appUpdateValue.set,
+  );
+  api.attachUpdater(updater);
+  unawaited(updater.check());
   runApp(MusicApp(api: api));
 }
 
@@ -105,7 +127,7 @@ Future<EngineConfig> engineConfig() async {
       : '${(await getDownloadsDirectory())?.parent.path ?? data.path}/Music/$appName';
   return EngineConfig(
     os: currentOs(),
-    deviceId: 'dev-${Platform.localHostname}', // Phase 2: random id persisted in settings
+    deviceId: installId(data),
     deviceName: Platform.localHostname,
     dataDir: data.path,
     cacheDir: cache.path,
@@ -117,6 +139,26 @@ Future<EngineConfig> engineConfig() async {
       Platform.isAndroid ? musicRoot : Directory(musicRoot).parent.path,
     ],
   );
+}
+
+/// A random ID for this install, made on first start and kept in the app's data
+/// folder. It names this device in history (and later sync) without revealing
+/// anything about the phone or computer.
+String installId(Directory data) {
+  final file = File('${data.path}/install_id');
+  try {
+    final saved = file.readAsStringSync().trim();
+    if (RegExp(r'^[0-9a-f]{32}$').hasMatch(saved)) return saved;
+  } on FileSystemException {
+    // First start.
+  }
+  final rnd = Random.secure();
+  final id = [
+    for (var i = 0; i < 16; i++)
+      rnd.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+  file.writeAsStringSync(id, flush: true);
+  return id;
 }
 
 class MusicApp extends StatelessWidget {

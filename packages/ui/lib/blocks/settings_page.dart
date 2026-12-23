@@ -5,6 +5,9 @@ Widget settingsPage(BuildContext c, Luma l) => ListView(
   children: [
     top(c, 'Settings'),
     c.gap,
+    l.block(Slot.appUpdates),
+    l.block(Slot.crashReports),
+    c.gap,
     Text('What to save with downloads', style: c.headline),
     Text(
       'Audio can play offline even if an extra is missing.',

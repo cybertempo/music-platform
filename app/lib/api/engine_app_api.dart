@@ -5,6 +5,7 @@ import 'package:app_api/app_api.dart';
 
 import '../platform/crash_log.dart';
 import '../player/player_backend.dart';
+import '../update/updater.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
 import 'value.dart';
@@ -148,6 +149,10 @@ class EngineAppApi implements AppApi {
   }
 
   void onPlayerEvent(BackendEvent e) {
+    // While the next song loads, the player still reports the previous one's
+    // position and length; showing them would put the old timeline under the
+    // new title.
+    if (status == Status.loading) return;
     switch (e) {
       case BackendPosition(:final position):
         positionMs = position.inMilliseconds;
@@ -251,6 +256,8 @@ class EngineAppApi implements AppApi {
   final _albums = <String, Value<Album?>>{};
   final _lyrics = <String, Value<Lyrics>>{};
   final _lyricsAsked = <String>{};
+  final _details = <String, Value<Details?>>{};
+  final _detailsAsked = <String>{};
   final _artists = <String, Value<Artist?>>{};
   final _playlists = <String, Value<Playlist?>>{};
   final _collectionTrackIds = <String, List<String>>{};
@@ -822,7 +829,45 @@ class EngineAppApi implements AppApi {
   Read<Playlist?> playlist(String playlistId) =>
       _playlists.putIfAbsent(playlistId, () => Value<Playlist?>(null));
   @override
-  Read<Details?> trackDetails(String trackId) => fixed(null);
+  Read<Details?> trackDetails(String trackId) {
+    final v = _details.putIfAbsent(trackId, () => Value<Details?>(null));
+    if (_detailsAsked.add(trackId)) unawaited(_loadDetails(trackId, v));
+    return v;
+  }
+
+  /// The source's own data first, then credits from the song info finder when
+  /// they arrive. A failure is retried the next time the details are read.
+  Future<void> _loadDetails(String trackId, Value<Details?> v) async {
+    try {
+      final t = view(await port.track(trackId));
+      v.set(detailsOf(t, null));
+      v.set(detailsOf(t, await port.songCredits(trackId)));
+    } on Object {
+      _detailsAsked.remove(trackId);
+    }
+  }
+
+  static Details detailsOf(TrackView t, CreditsDto? c) => (
+    title: t.title,
+    romanizedTitle: t.romanizedTitle,
+    artists: [for (final a in t.artists) a.name],
+    singers: List.unmodifiable(c?.singers ?? const <String>[]),
+    composers: List.unmodifiable(c?.composers ?? const <String>[]),
+    lyricists: List.unmodifiable(c?.lyricists ?? const <String>[]),
+    album: t.album.title,
+    year: c?.year,
+    language: c?.language,
+    genre: c?.genre,
+    credits: List.unmodifiable(c?.credits ?? const <String>[]),
+    versions: const [],
+    sources: [t.sourceLabel],
+    chosenVersion: t.versionLabel,
+    trim: null,
+    identityCorrection: null,
+    playCount: 0,
+    providerPopularity: null,
+    offlineState: t.offlineState,
+  );
   @override
   late final Read<({List<HistoryEvent> items, bool hasMore})> history = fixed((
     items: const [],
@@ -872,24 +917,29 @@ class EngineAppApi implements AppApi {
     language: 'system',
   ));
   @override
-  late final Read<
-    ({
-      String currentVersion,
-      String channel,
-      String? availableVersion,
-      String? notes,
-      String state,
-      String? reason,
-    })
-  >
-  appUpdate = fixed((
-    currentVersion: '0.1.0',
-    channel: 'beta',
+  Read<UpdateView> get appUpdate => appUpdateValue;
+  late final appUpdateValue = Value<UpdateView>((
+    currentVersion: 'test build',
+    channel: 'stable',
     availableVersion: null,
     notes: null,
     state: 'unsupported',
     reason: null,
   ));
+
+  /// Release updates; null until the shell attaches one (and in tests).
+  Updater? updater;
+
+  /// Uses [u] for the update commands, on the listener's saved channel.
+  void attachUpdater(Updater u) {
+    final saved = uiPrefs.current[updateChannelPref];
+    if (saved == 'beta' || saved == 'stable') u.channel = saved as String;
+    updater = u;
+    appUpdateValue.set(u.view);
+  }
+
+  /// The UI preference that remembers the update channel.
+  static const updateChannelPref = 'update.channel';
   @override
   late final Read<Map<String, Helper>> helpers = fixed(const {});
   @override

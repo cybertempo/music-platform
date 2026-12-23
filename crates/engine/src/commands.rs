@@ -9,12 +9,12 @@ use std::time::Duration;
 use std::sync::Arc;
 
 use music_core::{
-    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Continuation, Error, MusicSource, Page,
-    PlaybackState, Playlist, PlaylistId, Result, SearchItem, SearchQuery, Shelf, SourceId, Track,
-    TrackId,
+    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Continuation, EngineEvent, Error, MusicSource,
+    Page, PlaybackState, Playlist, PlaylistId, Result, SearchItem, SearchQuery, Shelf, SourceId,
+    Track, TrackId,
 };
 
-use crate::{Engine, lock};
+use crate::{Engine, ShuffleMode, lock};
 
 /// A slow source must not hold up the others' results.
 pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -158,17 +158,29 @@ impl Engine {
                 what: "any of these tracks".into(),
             });
         }
-        let entries = self.edit_queue(|q| {
+        // One queue edit that never restarts playback by itself: a separate
+        // "current changed, play it" here raced the explicit play below, and the
+        // first song could win over the one that was tapped.
+        let (first, rev) = {
+            let mut q = lock(&self.inner.queue);
+            let shuffle = q.snapshot().shuffle;
             q.clear(None)?;
-            Ok(q.append(tracks.clone()))
-        })?;
-        let first = tracks
-            .iter()
-            .position(|t| t.id == start_id)
-            .and_then(|i| entries.get(i))
-            .or(entries.first())
-            .copied()
-            .ok_or_else(|| Error::internal("queue is empty after adding tracks"))?;
+            let entries = q.append(tracks.clone());
+            let first = tracks
+                .iter()
+                .position(|t| t.id == start_id)
+                .and_then(|i| entries.get(i))
+                .or(entries.first())
+                .copied()
+                .ok_or_else(|| Error::internal("queue is empty after adding tracks"))?;
+            q.set_current(first)?;
+            // Shuffle stays on for the new collection; the tapped song plays first.
+            if shuffle != ShuffleMode::Off {
+                q.set_shuffle(None, shuffle, crate::now_unix_ms())?;
+            }
+            (first, q.revision())
+        };
+        self.emit(EngineEvent::QueueUpdated { revision: rev });
         self.play_entry(first, 0).await
     }
 

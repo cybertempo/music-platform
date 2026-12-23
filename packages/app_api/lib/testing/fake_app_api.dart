@@ -318,6 +318,38 @@ class FakeAppApi implements AppApi {
   ));
   @override
   Read<Settings> get settings => _settings;
+  void setAppUpdate(
+    String state, {
+    String? channel,
+    String? version,
+    String? notes,
+    String? reason,
+  }) {
+    final u = appUpdate.current;
+    _appUpdate.emit((
+      currentVersion: u.currentVersion,
+      channel: channel ?? u.channel,
+      availableVersion: version,
+      notes: notes,
+      state: state,
+      reason: reason,
+    ));
+  }
+
+  int updateChecks = 0,
+      updateOpens = 0,
+      diagnosticRuns = 0,
+      diagnosticExports = 0;
+  Reply diagnosticExportResult = ack;
+  void setCrashes(List<String> crashes) {
+    _diagnostics.emit(
+      Supported([
+        if (crashes.isEmpty) (pass: true, detail: 'No crashes recorded'),
+        for (final crash in crashes) (pass: false, detail: crash),
+      ]),
+    );
+  }
+
   late final _appUpdate =
       _value<
         ({
@@ -333,7 +365,7 @@ class FakeAppApi implements AppApi {
         channel: 'beta',
         availableVersion: null,
         notes: null,
-        state: 'up to date',
+        state: 'up_to_date',
         reason: null,
       ));
   @override
@@ -3425,17 +3457,37 @@ class _Commands implements Commands {
     required String commandId,
     required String channel,
   }) async {
-    return unsupported;
+    if (f.appUpdate.current.state == 'unsupported') return unsupported;
+    if (channel != 'stable' && channel != 'beta') return invalid;
+    f.setAppUpdate('up_to_date', channel: channel);
+    return ack;
   }
 
   @override
   Future<Reply> checkForUpdate({required String commandId}) async {
-    return unsupported;
+    if (f.appUpdate.current.state == 'unsupported') return unsupported;
+    f.updateChecks++;
+    f.setAppUpdate(
+      'available',
+      version: '0.2.0',
+      notes: 'Improved playback and search.',
+    );
+    return ack;
   }
 
   @override
   Future<Reply> openUpdate({required String commandId}) async {
-    return unsupported;
+    final u = f.appUpdate.current;
+    if (u.state == 'unsupported') return unsupported;
+    if (u.state != 'available' && u.state != 'ready') return invalid;
+    f.updateOpens++;
+    if (u.state == 'available')
+      f.setAppUpdate(
+        'downloading',
+        version: u.availableVersion,
+        notes: u.notes,
+      );
+    return ack;
   }
 
   @override
@@ -3463,12 +3515,16 @@ class _Commands implements Commands {
 
   @override
   Future<Reply> runDiagnostics({required String commandId}) async {
-    return unsupported;
+    if (f.diagnostics.current is Unsupported) return unsupported;
+    f.diagnosticRuns++;
+    return ack;
   }
 
   @override
   Future<Reply> exportDiagnostics({required String commandId}) async {
-    return unsupported;
+    if (f.diagnostics.current is Unsupported) return unsupported;
+    f.diagnosticExports++;
+    return f.diagnosticExportResult;
   }
 
   @override

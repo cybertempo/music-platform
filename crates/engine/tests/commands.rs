@@ -206,7 +206,7 @@ fn engine() -> (Engine, PlayerCommands) {
         os: Os::Linux,
         device_id: DeviceId("test".into()),
         device_name: "test".into(),
-        data_dir: "/tmp/d".into(),
+        data_dir: fresh_data_dir(),
         cache_dir: "/tmp/c".into(),
         music_root: "/tmp/m".into(),
         library_dirs: vec![],
@@ -223,6 +223,8 @@ fn query(text: &str) -> SearchQuery {
     }
 }
 
+/// The next command, skipping gapless preload traffic and the Pause that
+/// silences the old song when another is chosen.
 async fn next_load(cmds: &mut PlayerCommands) -> PlayerCommand {
     loop {
         let c = tokio::time::timeout(Duration::from_secs(5), cmds.0.recv())
@@ -230,7 +232,9 @@ async fn next_load(cmds: &mut PlayerCommands) -> PlayerCommand {
             .expect("no player command")
             .unwrap();
         match c {
-            PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload => continue,
+            PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload | PlayerCommand::Pause => {
+                continue;
+            }
             other => return other,
         }
     }
@@ -449,4 +453,19 @@ async fn thirty_seconds_of_play_counts_as_a_listen_once() {
     assert!(h[0].event.manual);
     let home = e.home().await;
     assert_eq!(home.shelves[0].id, "me:recent");
+}
+
+/// Each engine gets its own library, so a queue saved by one test is never
+/// restored into another.
+fn fresh_data_dir() -> std::path::PathBuf {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!(
+        "engine-test-{}-{}-{n}",
+        env!("CARGO_CRATE_NAME"),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
 }

@@ -21,7 +21,23 @@ const destinations = [
 class _ShellState extends State<LumaShell> {
   Slot page = Slot.home;
   AppApi? homeLoadedFor;
-  void open(Slot s) => setState(() => page = s);
+  void open(Slot s) {
+    if (s == Slot.settings) {
+      final l = widget.luma;
+      final version = _unseenVersion(l);
+      if (version != null)
+        send(
+          context,
+          l.cmd.setUiPref(
+            commandId: l.id,
+            key: _dismissedUpdate(version),
+            value: version,
+          ),
+        );
+    }
+    setState(() => page = s);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = widget.luma;
@@ -122,17 +138,19 @@ class _ShellState extends State<LumaShell> {
                       children: [
                         for (final s in destinations)
                           if (s.$1 != Slot.player && s.$1 != Slot.sources)
-                            action(
-                              s.$2,
-                              s.$3,
-                              () => open(s.$1),
+                            IconButton(
+                              tooltip: s.$2,
+                              onPressed: () => open(s.$1),
+                              icon: s.$1 == Slot.settings
+                                  ? _settingsIcon(c, l, s.$3)
+                                  : Icon(s.$3),
                               color:
                                   (page == Slot.appearance
                                           ? Slot.settings
                                           : page) ==
                                       s.$1
-                                  ? context.colors.primary
-                                  : context.colors.onSurfaceVariant,
+                                  ? c.colors.primary
+                                  : c.colors.onSurfaceVariant,
                             ),
                       ],
                     ),
