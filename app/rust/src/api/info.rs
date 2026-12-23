@@ -4,9 +4,9 @@
 
 use std::sync::OnceLock;
 
-use music_core::Track;
+use music_core::{Track, TrackId};
 use music_engine::Engine;
-use music_enricher::{Enricher, Lyrics, SongQuery};
+use music_enricher::{Credits, Enricher, Lyrics, SongQuery};
 
 use super::commands::{on_engine, track_id};
 use super::dto::BridgeError;
@@ -15,6 +15,7 @@ use super::engine::engine;
 /// Library setting: may the app look songs up online? On unless turned off.
 const ONLINE_KEY: &str = "info.online";
 const LYRICS: &str = "lyrics";
+const CREDITS: &str = "credits";
 /// A song with no lyrics found is asked about again after 30 days.
 const RETRY_MISS_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
@@ -75,6 +76,37 @@ impl LyricsDto {
     }
 }
 
+/// Credits for a song's details page. Empty lists when nothing is known.
+#[derive(Debug, Clone, Default)]
+pub struct CreditsDto {
+    pub singers: Vec<String>,
+    pub composers: Vec<String>,
+    pub lyricists: Vec<String>,
+    /// Everyone else, as "Name (role)".
+    pub credits: Vec<String>,
+    pub year: Option<u16>,
+    pub genre: Option<String>,
+    /// ISO 639-3, e.g. `eng`, `mal`.
+    pub language: Option<String>,
+    /// "MusicBrainz" when anything was found, for the credit line.
+    pub source_label: String,
+}
+
+impl From<Credits> for CreditsDto {
+    fn from(c: Credits) -> Self {
+        Self {
+            singers: c.singers,
+            composers: c.composers,
+            lyricists: c.lyricists,
+            credits: c.credits,
+            year: c.year,
+            genre: c.genre,
+            language: c.language,
+            source_label: "MusicBrainz".to_owned(),
+        }
+    }
+}
+
 fn enricher() -> music_core::Result<&'static Enricher> {
     static E: OnceLock<Enricher> = OnceLock::new();
     if let Some(e) = E.get() {
@@ -105,37 +137,68 @@ pub fn set_online_info_enabled(on: bool) -> Result<(), BridgeError> {
 /// Nothing found is not an error: it returns empty lyrics.
 pub async fn lyrics(track_id: String) -> Result<LyricsDto, BridgeError> {
     let id = self::track_id(&track_id)?;
-    on_engine(move |e| async move { lyrics_for(&e, &id.to_string(), || e.track(&id)).await }).await
+    on_engine(move |e| async move {
+        let found = cached(&e, LYRICS, &id, |t| async move {
+            let Some(q) = query(&t) else { return Ok(None) };
+            enricher()?.lyrics(&q).await.map_err(network)
+        })
+        .await?;
+        Ok(found.map_or_else(LyricsDto::none, LyricsDto::from_found))
+    })
+    .await
 }
 
-async fn lyrics_for<F, Fut>(e: &Engine, key: &str, track: F) -> music_core::Result<LyricsDto>
+/// Who sang, wrote and produced a song, its year, genre and language (from
+/// MusicBrainz). Stored like lyrics; nothing found returns empty credits.
+pub async fn song_credits(track_id: String) -> Result<CreditsDto, BridgeError> {
+    let id = self::track_id(&track_id)?;
+    on_engine(move |e| async move {
+        let found = cached(&e, CREDITS, &id, |t| async move {
+            let Some(q) = query(&t) else { return Ok(None) };
+            enricher()?
+                .credits(&q, t.isrc.as_deref())
+                .await
+                .map_err(network)
+        })
+        .await?;
+        Ok(found.map(CreditsDto::from).unwrap_or_default())
+    })
+    .await
+}
+
+fn network(e: music_enricher::Error) -> music_core::Error {
+    music_core::Error::Network {
+        message: e.to_string(),
+    }
+}
+
+/// The stored result if there is one (a miss counts for [`RETRY_MISS_MS`]);
+/// otherwise, if online lookups are allowed, `fetch` runs and its result is
+/// stored. Errors are never stored, so the next read tries again.
+async fn cached<T, F, Fut>(
+    e: &Engine,
+    kind: &str,
+    id: &TrackId,
+    fetch: F,
+) -> music_core::Result<Option<T>>
 where
-    F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = music_core::Result<Track>>,
+    T: serde::Serialize + serde::de::DeserializeOwned,
+    F: FnOnce(Track) -> Fut,
+    Fut: std::future::Future<Output = music_core::Result<Option<T>>>,
 {
     let lib = e.library();
-    let stored = lib.enrichment::<Lyrics>(LYRICS, key)?;
-    let fresh_miss = |at: i64| now_ms() - at < RETRY_MISS_MS;
-    match stored {
-        Some((Some(l), _)) => return Ok(LyricsDto::from_found(l)),
-        Some((None, at)) if fresh_miss(at) => return Ok(LyricsDto::none()),
+    let key = id.to_string();
+    match lib.enrichment::<T>(kind, &key)? {
+        Some((Some(v), _)) => return Ok(Some(v)),
+        Some((None, at)) if now_ms() - at < RETRY_MISS_MS => return Ok(None),
         _ => {}
     }
     if !lib.setting::<bool>(ONLINE_KEY)?.unwrap_or(true) {
-        return Ok(LyricsDto::none());
+        return Ok(None);
     }
-    let t = track().await?;
-    let Some(q) = query(&t) else {
-        return Ok(LyricsDto::none());
-    };
-    let found = enricher()?
-        .lyrics(&q)
-        .await
-        .map_err(|e| music_core::Error::Network {
-            message: e.to_string(),
-        })?;
-    lib.set_enrichment(LYRICS, key, found.as_ref())?;
-    Ok(found.map_or_else(LyricsDto::none, LyricsDto::from_found))
+    let found = fetch(e.track(id).await?).await?;
+    lib.set_enrichment(kind, &key, found.as_ref())?;
+    Ok(found)
 }
 
 /// Only what identifies the song: title, first artist, album, length.
@@ -194,6 +257,20 @@ mod tests {
             }
         );
         assert!(query(&track(&[])).is_none());
+    }
+
+    #[test]
+    fn credits_carry_their_source_and_empty_means_unknown() {
+        let d = CreditsDto::from(Credits {
+            recording_id: "r".into(),
+            singers: vec!["Ed Sheeran".into()],
+            year: Some(2017),
+            ..Credits::default()
+        });
+        assert_eq!(d.singers, ["Ed Sheeran"]);
+        assert_eq!(d.year, Some(2017));
+        assert_eq!(d.source_label, "MusicBrainz");
+        assert!(CreditsDto::default().source_label.is_empty());
     }
 
     #[test]

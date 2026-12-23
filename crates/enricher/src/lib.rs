@@ -10,6 +10,7 @@
 //!   once, not on every play.
 
 mod lrc;
+mod musicbrainz;
 
 use std::time::Duration;
 
@@ -18,9 +19,14 @@ use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 pub use lrc::{LyricLine, parse_lrc};
+pub use musicbrainz::Credits;
 
 /// LRCLIB's public API. Free, no account, no key.
 pub const LRCLIB: &str = "https://lrclib.net";
+
+/// MusicBrainz's public API. Free, no key; asks for at most one request a second
+/// and a User-Agent naming the app.
+pub const MUSICBRAINZ: &str = "https://musicbrainz.org";
 
 /// Names the app and where to find it, as LRCLIB and MusicBrainz ask of clients.
 pub const USER_AGENT: &str = concat!(
@@ -32,10 +38,10 @@ pub const USER_AGENT: &str = concat!(
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// Offline, timed out, or the service is down. Not cached: try again later.
-    #[error("couldn't reach the lyrics service: {0}")]
+    #[error("couldn't reach the song info service: {0}")]
     Network(String),
     /// The service answered something we can't read.
-    #[error("unexpected reply from the lyrics service: {0}")]
+    #[error("unexpected reply from the song info service: {0}")]
     Unexpected(String),
 }
 
@@ -66,8 +72,11 @@ pub enum Lyrics {
 pub struct Enricher {
     http: reqwest::Client,
     lrclib: String,
+    musicbrainz: String,
     gap: Duration,
-    last: Mutex<Option<Instant>>,
+    /// One gate per service: each gets its own one-at-a-time, gap-spaced line.
+    lrclib_gate: Mutex<Option<Instant>>,
+    musicbrainz_gate: Mutex<Option<Instant>>,
 }
 
 impl Enricher {
@@ -85,9 +94,17 @@ impl Enricher {
         Ok(Self {
             http,
             lrclib: lrclib.trim_end_matches('/').to_owned(),
+            musicbrainz: MUSICBRAINZ.to_owned(),
             gap,
-            last: Mutex::new(None),
+            lrclib_gate: Mutex::new(None),
+            musicbrainz_gate: Mutex::new(None),
         })
+    }
+
+    /// For tests: another MusicBrainz address.
+    pub fn with_musicbrainz(mut self, base: &str) -> Self {
+        self.musicbrainz = base.trim_end_matches('/').to_owned();
+        self
     }
 
     /// Lyrics for a song, or `None` if no service has them.
@@ -126,7 +143,7 @@ impl Enricher {
             params.push(("duration", ((ms + 500) / 1000).to_string()));
         }
         let url = format!("{}/api/get", self.lrclib);
-        match self.get_json(&url, &params).await? {
+        match self.get_json(&self.lrclib_gate, &url, &params).await? {
             Some(v) => serde_json::from_value(v)
                 .map(Some)
                 .map_err(|e| Error::Unexpected(e.to_string())),
@@ -140,7 +157,7 @@ impl Enricher {
             ("artist_name", artist.to_owned()),
         ];
         let url = format!("{}/api/search", self.lrclib);
-        match self.get_json(&url, &params).await? {
+        match self.get_json(&self.lrclib_gate, &url, &params).await? {
             Some(v) => serde_json::from_value(v).map_err(|e| Error::Unexpected(e.to_string())),
             None => Ok(Vec::new()),
         }
@@ -149,10 +166,11 @@ impl Enricher {
     /// One polite GET: waits for the gap, then returns the JSON body, or `None` on 404.
     async fn get_json(
         &self,
+        gate: &Mutex<Option<Instant>>,
         url: &str,
         params: &[(&str, String)],
     ) -> Result<Option<serde_json::Value>, Error> {
-        let mut last = self.last.lock().await;
+        let mut last = gate.lock().await;
         if let Some(t) = *last {
             tokio::time::sleep_until(t + self.gap).await;
         }

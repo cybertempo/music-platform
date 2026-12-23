@@ -52,6 +52,8 @@ dependencies:
   ui:
     path: ../packages/ui
   audio_service: 0.18.19
+  # Audio focus and "headphones unplugged" (Android). Already used by audio_service.
+  audio_session: 0.2.4
 
 dev_dependencies:
   flutter_test:
