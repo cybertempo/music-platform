@@ -96,6 +96,7 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'songDetails': (c, l) => songDetails(l, samples.first),
     'noCrashes': crashReports,
     'readyUpdate': appUpdates,
     'albumPane': (c, l) => albumPane(

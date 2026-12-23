@@ -13,6 +13,7 @@ part 'components/song_row.dart';
 part 'blocks/play_button.dart';
 part 'blocks/mini.dart';
 part 'blocks/player.dart';
+part 'blocks/song_details.dart';
 part 'blocks/position.dart';
 part 'blocks/transport.dart';
 part 'blocks/volume.dart';

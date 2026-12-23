@@ -41,6 +41,11 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
                   ),
                   SizedBox(width: c.tokens.spaceS),
                   Flexible(child: Text(p.outputRouteName, style: c.detail)),
+                  action(
+                    'Song details',
+                    Icons.info_outline,
+                    () => _sheet(c, songDetails(l, t)),
+                  ),
                   if (MediaQuery.sizeOf(c).width < c.tokens.desktop)
                     action(
                       'Lyrics',

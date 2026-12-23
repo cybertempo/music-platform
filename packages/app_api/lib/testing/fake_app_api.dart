@@ -278,6 +278,12 @@ class FakeAppApi implements AppApi {
           .firstOrNull,
     ),
   );
+  void publishDetails(String trackId, Details? details) {
+    _trackDetails
+        .putIfAbsent(trackId, () => _value<Details?>(null))
+        .emit(details);
+  }
+
   final _trackDetails = <String, _Value<Details?>>{};
   @override
   Read<Details?> trackDetails(String trackId) => _trackDetails.putIfAbsent(
@@ -1104,13 +1110,13 @@ class FakeAppApi implements AppApi {
       romanizedTitle: t.romanizedTitle,
       artists: t.artists.map((a) => a.name).toList(),
       singers: t.artists.map((a) => a.name).toList(),
-      composers: [],
-      lyricists: [],
+      composers: ['Nila Rue'],
+      lyricists: ['Arun Loam'],
       album: t.album.title,
       year: null,
       language: null,
       genre: null,
-      credits: [],
+      credits: ['Writer · Ira Vell', 'Producer · Mira Vale'],
       versions: samples.where((s) => s.title == t.title).toList(),
       sources: [t.sourceLabel],
       chosenVersion: id,
