@@ -442,6 +442,11 @@ class EngineCommands extends UnsupportedCommands {
 
   /// Saves the audio for offline play. Extras (lyrics, artwork files) come with
   /// the downloads work.
+  /// Empties the streamed-song cache; saved songs stay.
+  @override
+  Future<Reply> clearTemporaryCache({required String commandId}) =>
+      _run(_e.clearCache);
+
   @override
   Future<Reply> save({required String commandId, required String trackId}) =>
       _run(() async {

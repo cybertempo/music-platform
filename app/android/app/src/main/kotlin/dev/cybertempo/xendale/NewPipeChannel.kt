@@ -1,4 +1,4 @@
-package dev.cybertempo.music_app
+package dev.cybertempo.xendale
 
 import android.net.Uri
 import android.os.Handler
@@ -31,7 +31,7 @@ import org.schabi.newpipe.extractor.stream.StreamInfo
  * typed bridge DTOs. Stream URLs are returned to the engine only, never logged.
  */
 internal object NewPipeChannel {
-    const val CHANNEL = "dev.cybertempo.music_app/newpipe"
+    const val CHANNEL = "dev.cybertempo.xendale/newpipe"
     const val VERSION = "newpipe/0.27.1"
     /** Range chunk size: 1 MiB chunks ran unthrottled in the phone test. */
     private const val CHUNK_BYTES = 1L shl 20

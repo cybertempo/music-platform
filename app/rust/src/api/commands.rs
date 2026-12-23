@@ -235,6 +235,18 @@ pub fn saved_track_ids() -> Result<Vec<String>, BridgeError> {
         .collect())
 }
 
+/// Why the library couldn't be opened, if it couldn't (shown at start).
+#[flutter_rust_bridge::frb(sync)]
+pub fn library_problem() -> Result<Option<String>, BridgeError> {
+    Ok(engine()?.library_problem())
+}
+
+/// Empties the streamed-song cache, except what is playing or preloaded now.
+/// Saved songs are kept.
+pub async fn clear_cache() -> Result<(), BridgeError> {
+    on_engine(|e| async move { e.clear_cache().await }).await
+}
+
 // ---- queue --------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]

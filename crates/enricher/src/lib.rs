@@ -30,7 +30,7 @@ pub const MUSICBRAINZ: &str = "https://musicbrainz.org";
 
 /// Names the app and where to find it, as LRCLIB and MusicBrainz ask of clients.
 pub const USER_AGENT: &str = concat!(
-    "Luma/",
+    "Xendale/",
     env!("CARGO_PKG_VERSION"),
     " (+https://github.com/cybertempo/music-platform)"
 );
@@ -286,7 +286,7 @@ mod tests {
 
     #[test]
     fn user_agent_names_the_app_and_homepage() {
-        assert!(USER_AGENT.starts_with("Luma/"));
+        assert!(USER_AGENT.starts_with("Xendale/"));
         assert!(USER_AGENT.contains("github.com/cybertempo/music-platform"));
     }
 }
