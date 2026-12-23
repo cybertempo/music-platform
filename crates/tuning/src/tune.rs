@@ -16,6 +16,13 @@ const HOLD_ABOVE_HZ: f64 = 11_000.0;
 /// Spare room above the loudest filtered frequency.
 const HEADROOM_DB: f64 = 0.2;
 
+/// Filters for one ear only, on top of those for both.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ears {
+    pub left: Vec<Band>,
+    pub right: Vec<Band>,
+}
+
 /// Filters plus the levels that keep them clean and comparable.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tuning {
@@ -25,19 +32,43 @@ pub struct Tuning {
     /// How loud the filters alone sound, for playing the original at the same loudness
     /// in a comparison. (Louder always seems better, so an unmatched one is unfair.)
     pub loudness_db: f64,
+    #[serde(default)]
+    pub ears: Ears,
 }
 
 impl Tuning {
     pub fn from_bands(bands: Vec<Band>) -> Self {
-        if bands.is_empty() {
+        Self::new(bands, Ears::default())
+    }
+
+    /// The same with `ears` added.
+    pub fn with_ears(&self, ears: &Ears) -> Self {
+        Self::new(self.bands.clone(), ears.clone())
+    }
+
+    /// The same with `bands` added.
+    pub fn plus(&self, bands: &[Band]) -> Self {
+        Self::new([&self.bands, bands].concat(), self.ears.clone())
+    }
+
+    fn new(bands: Vec<Band>, ears: Ears) -> Self {
+        if bands.is_empty() && ears == Ears::default() {
             return Self::default();
         }
-        let r = response(&bands);
+        let both = response(&bands);
+        let left = both.zip(&response(&ears.left), |a, b| a + b);
+        let right = both.zip(&response(&ears.right), |a, b| a + b);
         Self {
-            preamp_db: round(-(r.max().max(0.0) + HEADROOM_DB)),
-            loudness_db: round(loudness(&r)),
+            preamp_db: round(-(left.max().max(right.max()).max(0.0) + HEADROOM_DB)),
+            loudness_db: round((loudness(&left) + loudness(&right)) / 2.0),
             bands,
+            ears,
         }
+    }
+
+    /// How loud it plays compared with the untouched sound, in dB.
+    pub fn level_db(&self) -> f64 {
+        self.preamp_db + self.loudness_db
     }
 
     pub fn response(&self) -> Curve {
@@ -51,13 +82,25 @@ impl Tuning {
         if level < 0.0 {
             out.push(FilterSegment::gain("tuning_level", level));
         }
-        if !self.bands.is_empty() {
+        // A mono track has neither ear's channel, so those filters pass it unchanged.
+        for (label, bands, channel) in [
+            ("tuning", &self.bands, ""),
+            ("tuning_left", &self.ears.left, ":c=FL"),
+            ("tuning_right", &self.ears.right, ":c=FR"),
+        ] {
+            if bands.is_empty() {
+                continue;
+            }
             out.push(FilterSegment {
-                label: "tuning".into(),
-                lavfi: self
-                    .bands
+                label: label.into(),
+                lavfi: bands
                     .iter()
-                    .map(|b| format!("equalizer=f={}:t=q:w={}:g={}", b.hz, b.q, b.gain_db))
+                    .map(|b| {
+                        format!(
+                            "equalizer=f={}:t=q:w={}:g={}{channel}",
+                            b.hz, b.q, b.gain_db
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(","),
             });
@@ -71,7 +114,7 @@ impl Tuning {
 
     /// The untouched sound, as loud as the tuned one.
     pub fn matched_original(&self) -> Vec<FilterSegment> {
-        let level = (self.preamp_db + self.loudness_db).min(0.0);
+        let level = self.level_db().min(0.0);
         if level == 0.0 {
             return Vec::new();
         }
@@ -80,11 +123,10 @@ impl Tuning {
 
     /// `self` and `other` at the same loudness, as loud as both can be.
     pub fn matched_pair(&self, other: &Self) -> (Vec<FilterSegment>, Vec<FilterSegment>) {
-        let loud = |t: &Self| t.preamp_db + t.loudness_db;
-        let common = loud(self).min(loud(other));
+        let common = self.level_db().min(other.level_db());
         (
-            self.at_level(common - loud(self)),
-            other.at_level(common - loud(other)),
+            self.at_level(common - self.level_db()),
+            other.at_level(common - other.level_db()),
         )
     }
 }
@@ -209,6 +251,24 @@ mod tests {
         let (t, _) = make_like(&a, &a);
         assert_eq!(t, Tuning::default());
         assert!(t.segments().is_empty() && t.matched_original().is_empty());
+    }
+
+    #[test]
+    fn one_ear_can_get_more_without_clipping() {
+        let b = |hz| Band {
+            hz,
+            q: 1.4,
+            gain_db: 4.0,
+        };
+        let t = Tuning::from_bands(vec![b(60.0)]).with_ears(&Ears {
+            left: vec![],
+            right: vec![b(60.0), b(4000.0)],
+        });
+        assert!(t.preamp_db <= -8.0);
+        let text: Vec<_> = t.segments().into_iter().map(|s| s.lavfi).collect();
+        assert_eq!(text.len(), 3);
+        assert!(!text[1].contains(":c="));
+        assert_eq!(text[2].matches(":c=FR").count(), 2);
     }
 
     #[test]

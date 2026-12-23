@@ -1,9 +1,12 @@
-//! Which tuning belongs to which output. Kept in the library, so it needs no network.
+//! Which tuning belongs to which output, and what is known about the listener. Kept in
+//! the library, so it needs no network.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::hearing::Hearing;
+use crate::listen::Gains;
 use crate::tune::{Match, Tuning};
 
 /// Noise cancelling changes how many earbuds sound, and the app can't see which mode
@@ -33,12 +36,41 @@ pub enum Basis {
     Estimate,
 }
 
+/// The sound a tuning aims for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Target {
+    /// The sound most people like in studies, without favouring anything.
+    Neutral,
+    /// Another headphone, by its name in the database.
+    Model(String),
+    /// What the listener chose in the listening test.
+    Mine,
+}
+
+/// What a listener likes, found on a measured device. That device's own faults were
+/// corrected first, so it holds for every other measured device too.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Taste {
+    /// The headphone they started from. `None`: neutral.
+    pub from: Option<String>,
+    /// What they changed.
+    pub gains: Gains,
+}
+
+/// What is known about the person, whatever they listen with.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Listener {
+    pub taste: Option<Taste>,
+    pub hearing: Option<Hearing>,
+    /// Whether the weaker ear is helped.
+    pub hearing_on: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Saved {
     pub basis: Basis,
-    /// The headphone it imitates. `None`: neutral if measured, the listener's own
-    /// taste if from the test.
-    pub target: Option<String>,
+    pub target: Target,
     pub tuning: Tuning,
     /// Unknown for an estimate: without a measurement there is nothing to compare.
     pub quality: Option<Match>,
@@ -53,6 +85,10 @@ pub struct OutputProfile {
     pub mode: Mode,
     /// Off keeps the tuning but plays the original sound.
     pub enabled: bool,
+    /// The listener said it is a speaker. Android can't always tell one from
+    /// headphones.
+    #[serde(default)]
+    pub speaker: bool,
     pub saved: BTreeMap<Mode, Saved>,
 }
 
@@ -66,20 +102,25 @@ impl OutputProfile {
     }
 }
 
-/// Every output's profile, by output ID.
+/// Everything the feature saves.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Profiles(BTreeMap<String, OutputProfile>);
+#[serde(default)]
+pub struct Profiles {
+    pub listener: Listener,
+    /// By output ID.
+    outputs: BTreeMap<String, OutputProfile>,
+}
 
 impl Profiles {
     pub fn get(&self, output: &str) -> OutputProfile {
-        self.0.get(output).cloned().unwrap_or_default()
+        self.outputs.get(output).cloned().unwrap_or_default()
     }
 
     pub fn update(&mut self, output: &str, f: impl FnOnce(&mut OutputProfile)) {
-        let p = self.0.entry(output.to_owned()).or_default();
+        let p = self.outputs.entry(output.to_owned()).or_default();
         f(p);
         if *p == OutputProfile::default() {
-            self.0.remove(output);
+            self.outputs.remove(output);
         }
     }
 }
@@ -92,7 +133,7 @@ mod tests {
     fn saved(target: &str) -> Saved {
         Saved {
             basis: Basis::Estimate,
-            target: Some(target.into()),
+            target: Target::Model(target.into()),
             tuning: Tuning::default(),
             quality: None,
             liked: None,
@@ -109,13 +150,13 @@ mod tests {
         });
         assert!(p.get("speaker").active().is_none());
         assert_eq!(
-            p.get("buds").current().unwrap().target.as_deref(),
-            Some("one")
+            p.get("buds").current().unwrap().target,
+            Target::Model("one".into())
         );
         p.update("buds", |o| o.mode = Mode::NoiseCancelling);
         assert_eq!(
-            p.get("buds").current().unwrap().target.as_deref(),
-            Some("two")
+            p.get("buds").current().unwrap().target,
+            Target::Model("two".into())
         );
         p.update("buds", |o| o.enabled = false);
         assert!(p.get("buds").active().is_none());

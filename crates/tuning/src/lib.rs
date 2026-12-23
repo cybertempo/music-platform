@@ -2,7 +2,9 @@
 //!
 //! - **Measured devices:** [`client`] gets both headphones' published curves from
 //!   AutoEq, and [`tune::make_like`] turns the difference into a few filters.
-//! - **Unmeasured devices:** [`listen::ListeningTest`] finds a tuning by ear.
+//! - **By ear:** [`listen::ListeningTest`] finds what a listener likes: their taste on a
+//!   measured device, or a whole tuning for one nobody measured.
+//! - [`hearing`] checks for a weaker ear, and [`safety`] warns about loud listening.
 //! - [`refs`] suggests which well-regarded headphone a device can get close to.
 //! - [`profiles`] remembers a tuning for each output and noise-cancelling mode.
 //! - [`service`] puts them together for the app.
@@ -13,10 +15,13 @@
 pub mod client;
 pub mod curve;
 pub mod db;
+pub mod hearing;
 pub mod listen;
 pub mod peq;
 pub mod profiles;
 pub mod refs;
+mod rng;
+pub mod safety;
 pub mod service;
 pub mod tune;
 

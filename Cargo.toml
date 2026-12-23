@@ -54,3 +54,7 @@ unwrap_used = "warn"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The listening test's statistics are slow enough unoptimised to be felt in tests.
+[profile.dev.package.music-tuning]
+opt-level = 2
