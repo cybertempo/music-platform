@@ -90,6 +90,165 @@ class EngineCommands extends UnsupportedCommands {
     required String folderId,
   }) => _run(() => _e.rescanLocalFolder(folderId));
 
+  // ---- headphone tuning -----------------------------------------------------------
+
+  int _headphoneSeq = 0;
+  int _suggestSeq = 0;
+
+  /// Lookups running now: the choices show as loading until none are.
+  int _lookups = 0;
+
+  Future<Reply> _lookup(Future<void> Function() f) async {
+    _lookups++;
+    _choices();
+    try {
+      return await _run(f);
+    } finally {
+      _lookups--;
+      _choices();
+    }
+  }
+
+  /// Replaces part of the choices shown.
+  void _choices({
+    String? query,
+    List<Headphone>? results,
+    List<Headphone>? guesses,
+    List<HeadphoneSuggestion>? suggestions,
+  }) {
+    final c = api.tuningChoices.current;
+    api.tuningChoicesValue.set((
+      query: query ?? c.query,
+      results: results ?? c.results,
+      guesses: guesses ?? c.guesses,
+      suggestions: suggestions ?? c.suggestions,
+      loading: _lookups > 0,
+    ));
+  }
+
+  /// An empty query loads the guesses for the connected device; the UI sends one when
+  /// its page opens.
+  @override
+  Future<Reply> searchHeadphones({
+    required String commandId,
+    required String query,
+  }) async {
+    final q = query.trim();
+    final seq = ++_headphoneSeq;
+    final output = api.outputs.current.selected;
+    // Typing on, or another device connecting, makes this lookup pointless.
+    bool stale() =>
+        seq != _headphoneSeq || output != api.outputs.current.selected;
+    _choices(query: q);
+    return _lookup(() async {
+      final found = q.isEmpty
+          ? await _e.tuningGuess()
+          : await _e.tuningSearch(q);
+      if (stale()) return;
+      final list = [for (final h in found) EngineAppApi.headphoneView(h)];
+      q.isEmpty
+          ? _choices(guesses: list, results: const [])
+          : _choices(results: list);
+    });
+  }
+
+  @override
+  Future<Reply> loadTuningSuggestions({
+    required String commandId,
+    String? device,
+    HeadphoneForm form = HeadphoneForm.inEar,
+  }) async {
+    final seq = ++_suggestSeq;
+    final output = api.outputs.current.selected;
+    bool stale() =>
+        seq != _suggestSeq || output != api.outputs.current.selected;
+    _choices(suggestions: const []);
+    return _lookup(() async {
+      final found = await _e.tuningSuggest(device, switch (form) {
+        HeadphoneForm.inEar => HeadphoneFormDto.inEar,
+        HeadphoneForm.earbud => HeadphoneFormDto.earbud,
+        HeadphoneForm.overEar => HeadphoneFormDto.overEar,
+      });
+      if (stale()) return;
+      _choices(
+        suggestions: [
+          for (final s in found)
+            (
+              name: s.name,
+              beforeDb: s.beforeDb,
+              afterDb: s.afterDb,
+              bassLimited: s.bassLimited,
+            ),
+        ],
+      );
+    });
+  }
+
+  @override
+  Future<Reply> applyTuning({
+    required String commandId,
+    String? device,
+    String? target,
+  }) => _run(() => _e.tuningApply(device, target));
+
+  @override
+  Future<Reply> setTuningEnabled({
+    required String commandId,
+    required bool on,
+  }) => _run(() => _e.tuningSetEnabled(on));
+
+  @override
+  Future<Reply> setTuningMode({
+    required String commandId,
+    required TuningMode mode,
+  }) => _run(
+    () => _e.tuningSetMode(switch (mode) {
+      TuningMode.normal => TuningModeDto.normal,
+      TuningMode.noiseCancelling => TuningModeDto.noiseCancelling,
+      TuningMode.transparency => TuningModeDto.transparency,
+    }),
+  );
+
+  @override
+  Future<Reply> compareTuning({
+    required String commandId,
+    required bool original,
+  }) => _run(() => _e.tuningCompare(original));
+
+  @override
+  Future<Reply> removeTuning({required String commandId}) =>
+      _run(_e.tuningRemove);
+
+  @override
+  Future<Reply> startTuningTest({required String commandId}) =>
+      _run(_e.tuningTestStart);
+
+  @override
+  Future<Reply> playTuningTestSide({
+    required String commandId,
+    required TuningSide side,
+  }) => _run(() => _e.tuningTestPlay(side == TuningSide.b));
+
+  @override
+  Future<Reply> answerTuningTest({
+    required String commandId,
+    required TuningAnswer answer,
+  }) => _run(
+    () => _e.tuningTestAnswer(switch (answer) {
+      TuningAnswer.a => TuningAnswerDto.a,
+      TuningAnswer.b => TuningAnswerDto.b,
+      TuningAnswer.same => TuningAnswerDto.same,
+    }),
+  );
+
+  @override
+  Future<Reply> undoTuningTestAnswer({required String commandId}) =>
+      _run(_e.tuningTestUndo);
+
+  @override
+  Future<Reply> cancelTuningTest({required String commandId}) =>
+      _run(_e.tuningTestCancel);
+
   // ---- playback ------------------------------------------------------------------
 
   /// A track from the search results plays with the rest of the results after

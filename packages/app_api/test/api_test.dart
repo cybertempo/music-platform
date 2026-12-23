@@ -257,4 +257,50 @@ void main() {
       );
     },
   );
+  test(
+    'a tuning belongs to its mode and can be compared and removed',
+    () async {
+      final c = f.commands;
+      expect(await c.applyTuning(commandId: '1'), isA<Rejected>());
+      await c.applyTuning(
+        commandId: '2',
+        device: 'Studio One',
+        target: 'Reference Open',
+      );
+      expect(f.tuning.current.enabled, isTrue);
+      expect(f.tuning.current.current?.target, 'Reference Open');
+      await c.compareTuning(commandId: '3', original: true);
+      expect(f.tuning.current.comparing, isTrue);
+      await c.setTuningMode(commandId: '4', mode: TuningMode.noiseCancelling);
+      expect(f.tuning.current.current, isNull);
+      expect(f.tuning.current.comparing, isFalse);
+      await c.setTuningMode(commandId: '5', mode: TuningMode.normal);
+      await c.removeTuning(commandId: '6');
+      expect(f.tuning.current.savedModes, isEmpty);
+      expect(f.tuning.current.enabled, isFalse);
+    },
+  );
+  test(
+    'the listening test ends with an estimate, or changes nothing',
+    () async {
+      final c = f.commands;
+      Future<void> take(TuningAnswer last) async {
+        await c.startTuningTest(commandId: 's');
+        while (f.tuning.current.test != null) {
+          final t = f.tuning.current.test!;
+          await c.answerTuningTest(
+            commandId: 'a',
+            answer: t.round + 1 == t.rounds ? last : TuningAnswer.a,
+          );
+        }
+      }
+
+      await take(TuningAnswer.a);
+      expect(f.tuning.current.lastTestApplied, isFalse);
+      expect(f.tuning.current.current, isNull);
+      await take(TuningAnswer.b);
+      expect(f.tuning.current.lastTestApplied, isTrue);
+      expect(f.tuning.current.current?.estimate, isTrue);
+    },
+  );
 }

@@ -13,6 +13,7 @@ import 'api/engine.dart';
 import 'api/host.dart';
 import 'api/info.dart';
 import 'api/local.dart';
+import 'api/tuning.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -56,6 +57,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<TuningDto> dco_decode_StreamSink_tuning_dto_Sse(dynamic raw);
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
@@ -74,6 +78,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  bool dco_decode_box_autoadd_bool(dynamic raw);
+
+  @protected
   BridgeError dco_decode_box_autoadd_bridge_error(dynamic raw);
 
   @protected
@@ -81,6 +88,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EngineConfig dco_decode_box_autoadd_engine_config(dynamic raw);
+
+  @protected
+  double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
   HostStreamDto dco_decode_box_autoadd_host_stream_dto(dynamic raw);
@@ -98,7 +108,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepeatDto dco_decode_box_autoadd_repeat_dto(dynamic raw);
 
   @protected
+  SavedTuningDto dco_decode_box_autoadd_saved_tuning_dto(dynamic raw);
+
+  @protected
   TrackDto dco_decode_box_autoadd_track_dto(dynamic raw);
+
+  @protected
+  TuningTestDto dco_decode_box_autoadd_tuning_test_dto(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_16(dynamic raw);
@@ -132,6 +148,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double dco_decode_f_64(dynamic raw);
+
+  @protected
+  HeadphoneDto dco_decode_headphone_dto(dynamic raw);
+
+  @protected
+  HeadphoneFormDto dco_decode_headphone_form_dto(dynamic raw);
+
+  @protected
+  HeadphoneSuggestionDto dco_decode_headphone_suggestion_dto(dynamic raw);
 
   @protected
   HomeDto dco_decode_home_dto(dynamic raw);
@@ -173,6 +198,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ArtistRefDto> dco_decode_list_artist_ref_dto(dynamic raw);
 
   @protected
+  List<HeadphoneDto> dco_decode_list_headphone_dto(dynamic raw);
+
+  @protected
+  List<HeadphoneSuggestionDto> dco_decode_list_headphone_suggestion_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<HostCodecDto> dco_decode_list_host_codec_dto(dynamic raw);
 
   @protected
@@ -209,6 +242,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TrackDto> dco_decode_list_track_dto(dynamic raw);
 
   @protected
+  List<TuningModeDto> dco_decode_list_tuning_mode_dto(dynamic raw);
+
+  @protected
   LocalFolderDto dco_decode_local_folder_dto(dynamic raw);
 
   @protected
@@ -224,10 +260,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  bool? dco_decode_opt_box_autoadd_bool(dynamic raw);
+
+  @protected
   BridgeError? dco_decode_opt_box_autoadd_bridge_error(dynamic raw);
 
   @protected
+  double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
+
+  @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  SavedTuningDto? dco_decode_opt_box_autoadd_saved_tuning_dto(dynamic raw);
+
+  @protected
+  TuningTestDto? dco_decode_opt_box_autoadd_tuning_test_dto(dynamic raw);
 
   @protected
   int? dco_decode_opt_box_autoadd_u_16(dynamic raw);
@@ -269,6 +317,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepeatDto dco_decode_repeat_dto(dynamic raw);
 
   @protected
+  SavedTuningDto dco_decode_saved_tuning_dto(dynamic raw);
+
+  @protected
   SearchItemDto dco_decode_search_item_dto(dynamic raw);
 
   @protected
@@ -285,6 +336,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TrackDto dco_decode_track_dto(dynamic raw);
+
+  @protected
+  TuningAnswerDto dco_decode_tuning_answer_dto(dynamic raw);
+
+  @protected
+  TuningDto dco_decode_tuning_dto(dynamic raw);
+
+  @protected
+  TuningFocusDto dco_decode_tuning_focus_dto(dynamic raw);
+
+  @protected
+  TuningModeDto dco_decode_tuning_mode_dto(dynamic raw);
+
+  @protected
+  TuningTestDto dco_decode_tuning_test_dto(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -325,6 +391,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<TuningDto> sse_decode_StreamSink_tuning_dto_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
@@ -343,6 +414,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  bool sse_decode_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
   BridgeError sse_decode_box_autoadd_bridge_error(SseDeserializer deserializer);
 
   @protected
@@ -354,6 +428,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EngineConfig sse_decode_box_autoadd_engine_config(
     SseDeserializer deserializer,
   );
+
+  @protected
+  double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
   HostStreamDto sse_decode_box_autoadd_host_stream_dto(
@@ -377,7 +454,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepeatDto sse_decode_box_autoadd_repeat_dto(SseDeserializer deserializer);
 
   @protected
+  SavedTuningDto sse_decode_box_autoadd_saved_tuning_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TrackDto sse_decode_box_autoadd_track_dto(SseDeserializer deserializer);
+
+  @protected
+  TuningTestDto sse_decode_box_autoadd_tuning_test_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_box_autoadd_u_16(SseDeserializer deserializer);
@@ -411,6 +498,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  HeadphoneDto sse_decode_headphone_dto(SseDeserializer deserializer);
+
+  @protected
+  HeadphoneFormDto sse_decode_headphone_form_dto(SseDeserializer deserializer);
+
+  @protected
+  HeadphoneSuggestionDto sse_decode_headphone_suggestion_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   HomeDto sse_decode_home_dto(SseDeserializer deserializer);
@@ -456,6 +554,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ArtistRefDto> sse_decode_list_artist_ref_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<HeadphoneDto> sse_decode_list_headphone_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<HeadphoneSuggestionDto> sse_decode_list_headphone_suggestion_dto(
     SseDeserializer deserializer,
   );
 
@@ -512,6 +620,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TrackDto> sse_decode_list_track_dto(SseDeserializer deserializer);
 
   @protected
+  List<TuningModeDto> sse_decode_list_tuning_mode_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LocalFolderDto sse_decode_local_folder_dto(SseDeserializer deserializer);
 
   @protected
@@ -527,12 +640,28 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  bool? sse_decode_opt_box_autoadd_bool(SseDeserializer deserializer);
+
+  @protected
   BridgeError? sse_decode_opt_box_autoadd_bridge_error(
     SseDeserializer deserializer,
   );
 
   @protected
+  double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  SavedTuningDto? sse_decode_opt_box_autoadd_saved_tuning_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TuningTestDto? sse_decode_opt_box_autoadd_tuning_test_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer);
@@ -578,6 +707,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RepeatDto sse_decode_repeat_dto(SseDeserializer deserializer);
 
   @protected
+  SavedTuningDto sse_decode_saved_tuning_dto(SseDeserializer deserializer);
+
+  @protected
   SearchItemDto sse_decode_search_item_dto(SseDeserializer deserializer);
 
   @protected
@@ -594,6 +726,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TrackDto sse_decode_track_dto(SseDeserializer deserializer);
+
+  @protected
+  TuningAnswerDto sse_decode_tuning_answer_dto(SseDeserializer deserializer);
+
+  @protected
+  TuningDto sse_decode_tuning_dto(SseDeserializer deserializer);
+
+  @protected
+  TuningFocusDto sse_decode_tuning_focus_dto(SseDeserializer deserializer);
+
+  @protected
+  TuningModeDto sse_decode_tuning_mode_dto(SseDeserializer deserializer);
+
+  @protected
+  TuningTestDto sse_decode_tuning_test_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -648,6 +795,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_tuning_dto_Sse(
+    RustStreamSink<TuningDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
@@ -669,6 +822,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_bool(bool self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_bridge_error(
     BridgeError self,
     SseSerializer serializer,
@@ -685,6 +841,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     EngineConfig self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_host_stream_dto(
@@ -717,8 +876,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_saved_tuning_dto(
+    SavedTuningDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_track_dto(
     TrackDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_tuning_test_dto(
+    TuningTestDto self,
     SseSerializer serializer,
   );
 
@@ -763,6 +934,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_headphone_dto(HeadphoneDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_headphone_form_dto(
+    HeadphoneFormDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_headphone_suggestion_dto(
+    HeadphoneSuggestionDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_home_dto(HomeDto self, SseSerializer serializer);
@@ -818,6 +1004,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_artist_ref_dto(
     List<ArtistRefDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_headphone_dto(
+    List<HeadphoneDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_headphone_suggestion_dto(
+    List<HeadphoneSuggestionDto> self,
     SseSerializer serializer,
   );
 
@@ -888,6 +1086,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_track_dto(List<TrackDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_tuning_mode_dto(
+    List<TuningModeDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_local_folder_dto(
     LocalFolderDto self,
     SseSerializer serializer,
@@ -909,14 +1113,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_bool(bool? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_bridge_error(
     BridgeError? self,
     SseSerializer serializer,
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_saved_tuning_dto(
+    SavedTuningDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_tuning_test_dto(
+    TuningTestDto? self,
     SseSerializer serializer,
   );
 
@@ -975,6 +1197,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_repeat_dto(RepeatDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_saved_tuning_dto(
+    SavedTuningDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_search_item_dto(SearchItemDto self, SseSerializer serializer);
 
   @protected
@@ -997,6 +1225,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_track_dto(TrackDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tuning_answer_dto(
+    TuningAnswerDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_tuning_dto(TuningDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tuning_focus_dto(
+    TuningFocusDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_tuning_mode_dto(TuningModeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tuning_test_dto(TuningTestDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_16(int self, SseSerializer serializer);

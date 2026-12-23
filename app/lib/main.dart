@@ -15,6 +15,7 @@ import 'api/engine_app_api.dart';
 import 'api/engine_port.dart' show FrbEnginePort;
 import 'artwork.dart';
 import 'platform/audio_focus.dart';
+import 'platform/audio_output.dart';
 import 'platform/media_session.dart';
 import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
@@ -68,6 +69,18 @@ Future<void> main() async {
     } on Object catch (e) {
       debugPrint('audio focus not set up: $e');
     }
+  }
+  // Each output has its own headphone tuning. Desktop counts as one output for now.
+  if (Platform.isAndroid) {
+    unawaited(
+      OutputWatcher(
+        SystemOutputEvents(),
+        api.playback,
+        api.setOutput,
+      ).refresh(),
+    );
+  } else {
+    api.setOutput((id: 'device', name: 'This device', kind: 'speaker'));
   }
   // Release updates from GitHub: checks once at start; installs only on request.
   final updater = Updater(

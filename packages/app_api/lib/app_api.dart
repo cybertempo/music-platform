@@ -350,6 +350,70 @@ typedef LocalFolder = ({
   List<String> errors,
 });
 typedef Output = ({String id, String name, String kind, String eqProfile});
+
+/// Noise cancelling changes how earbuds sound, so each mode has its own tuning. The
+/// app can't tell which mode is on; the listener picks it.
+enum TuningMode { normal, noiseCancelling, transparency }
+
+/// What to listen for in a round of the listening test.
+enum TuningFocus { bass, voices, treble, warmth, finalCheck }
+
+enum TuningSide { a, b }
+
+enum TuningAnswer { a, b, same }
+
+enum HeadphoneForm { inEar, earbud, overEar }
+
+/// `estimate`: made from the listening test, so never call it a match. `target` null:
+/// neutral, or for an estimate the listener's own taste. `beforeDb` and `afterDb`: how
+/// far the device is from the target without and with the tuning, on paper.
+typedef SavedTuning = ({
+  bool estimate,
+  String? device,
+  String? target,
+  List<String> sources,
+  double? beforeDb,
+  double? afterDb,
+  bool bassLimited,
+});
+
+/// `round` counts from 0 and can skip ahead; `side` is what is playing.
+typedef TuningTest = ({
+  int round,
+  int rounds,
+  TuningFocus focus,
+  TuningSide side,
+});
+
+/// The tuning of the selected output. `comparing`: the original is playing at matched
+/// loudness. `lastTestApplied`: false when the original sound won the listening test.
+typedef Tuning = ({
+  TuningMode mode,
+  bool enabled,
+  bool comparing,
+  SavedTuning? current,
+  List<TuningMode> savedModes,
+  TuningTest? test,
+  bool? lastTestApplied,
+});
+typedef Headphone = ({String name, HeadphoneForm form, String source});
+
+/// Null numbers: the device isn't measured, so how close it gets isn't known.
+typedef HeadphoneSuggestion = ({
+  String name,
+  double? beforeDb,
+  double? afterDb,
+  bool bassLimited,
+});
+
+/// What the listener can pick from. `guesses`: what the selected output probably is.
+typedef TuningChoices = ({
+  String query,
+  List<Headphone> results,
+  List<Headphone> guesses,
+  List<HeadphoneSuggestion> suggestions,
+  bool loading,
+});
 typedef LinkRule = ({String ruleId, TrackView trackA, TrackView trackB});
 typedef Notice = ({
   String noticeId,
@@ -738,6 +802,8 @@ abstract interface class AppApi {
   Read<List<Extra>> offlineExtras(String trackId);
   Read<ImportPreview?> get importPreview;
   Read<Eq> get eq;
+  Read<Tuning> get tuning;
+  Read<TuningChoices> get tuningChoices;
   Read<List<SourceStatus>> get sources;
   Read<Session> get session;
   Read<Connectivity> get connectivity;
@@ -1281,6 +1347,41 @@ abstract interface class Commands {
     required String commandId,
     required String profileId,
   });
+  Future<Reply> searchHeadphones({
+    required String commandId,
+    required String query,
+  });
+  Future<Reply> loadTuningSuggestions({
+    required String commandId,
+    String? device,
+    HeadphoneForm form = HeadphoneForm.inEar,
+  });
+  Future<Reply> applyTuning({
+    required String commandId,
+    String? device,
+    String? target,
+  });
+  Future<Reply> setTuningEnabled({required String commandId, required bool on});
+  Future<Reply> setTuningMode({
+    required String commandId,
+    required TuningMode mode,
+  });
+  Future<Reply> compareTuning({
+    required String commandId,
+    required bool original,
+  });
+  Future<Reply> removeTuning({required String commandId});
+  Future<Reply> startTuningTest({required String commandId});
+  Future<Reply> playTuningTestSide({
+    required String commandId,
+    required TuningSide side,
+  });
+  Future<Reply> answerTuningTest({
+    required String commandId,
+    required TuningAnswer answer,
+  });
+  Future<Reply> undoTuningTestAnswer({required String commandId});
+  Future<Reply> cancelTuningTest({required String commandId});
   Future<Reply> like({required String commandId, required String trackId});
   Future<Reply> unlike({required String commandId, required String trackId});
   Future<Reply> likeAspect({

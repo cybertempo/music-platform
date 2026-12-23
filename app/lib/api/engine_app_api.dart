@@ -91,6 +91,13 @@ class EngineAppApi implements AppApi {
         onError: (Object e) => noticeWarning('Music folders unavailable: $e'),
       ),
     );
+    _subs.add(
+      port.tuningEvents().listen(
+        (t) => tuningValue.set(tuningView(t)),
+        onError: (Object e) =>
+            noticeWarning('Headphone tuning unavailable: $e'),
+      ),
+    );
     try {
       liked.addAll(port.likedTrackIds());
       final prefs = jsonDecode(port.uiPrefsJson());
@@ -777,13 +784,109 @@ class EngineAppApi implements AppApi {
   Read<AvailabilityResult<Waveform>> waveform(String trackId) => later();
   @override
   late final Read<AvailabilityResult<WaveformDetail>> waveformDetail = later();
-  @override
-  late final Read<({List<Output> available, String selected})> outputs = fixed((
+
+  /// The one output the system plays to. Choosing another is done in the system's own
+  /// output switcher.
+  late final outputsValue = Value<({List<Output> available, String selected})>((
     available: const [
       (id: 'device', name: 'This device', kind: 'speaker', eqProfile: 'Flat'),
     ],
     selected: 'device',
   ));
+  @override
+  Read<({List<Output> available, String selected})> get outputs => outputsValue;
+
+  // ---- headphone tuning ------------------------------------------------------------
+
+  late final tuningValue = Value<Tuning>((
+    mode: TuningMode.normal,
+    enabled: false,
+    comparing: false,
+    current: null,
+    savedModes: const [],
+    test: null,
+    lastTestApplied: null,
+  ));
+  @override
+  Read<Tuning> get tuning => tuningValue;
+  static const noTuningChoices = (
+    query: '',
+    results: <Headphone>[],
+    guesses: <Headphone>[],
+    suggestions: <HeadphoneSuggestion>[],
+    loading: false,
+  );
+  late final tuningChoicesValue = Value<TuningChoices>(noTuningChoices);
+  @override
+  Read<TuningChoices> get tuningChoices => tuningChoicesValue;
+
+  /// The shell found out where sound comes out: that output's tuning applies, and
+  /// choices made for the previous one no longer do.
+  void setOutput(({String id, String name, String kind}) o) {
+    try {
+      port.tuningSetOutput(o.id, o.name, o.kind);
+    } on BridgeError catch (e) {
+      noticeWarning('Headphone tuning unavailable: ${e.message}');
+    }
+    if (o.id != outputs.current.selected) {
+      tuningChoicesValue.set(noTuningChoices);
+    }
+    outputsValue.set((
+      available: [(id: o.id, name: o.name, kind: o.kind, eqProfile: 'Flat')],
+      selected: o.id,
+    ));
+  }
+
+  static Tuning tuningView(TuningDto t) => (
+    mode: _mode(t.mode),
+    enabled: t.enabled,
+    comparing: t.comparing,
+    current: switch (t.current) {
+      null => null,
+      final c => (
+        estimate: c.estimate,
+        device: c.device,
+        target: c.target,
+        sources: c.sources,
+        beforeDb: c.beforeDb,
+        afterDb: c.afterDb,
+        bassLimited: c.bassLimited,
+      ),
+    },
+    savedModes: [for (final m in t.savedModes) _mode(m)],
+    test: switch (t.test) {
+      null => null,
+      final x => (
+        round: x.round,
+        rounds: x.rounds,
+        focus: switch (x.focus) {
+          TuningFocusDto.bass => TuningFocus.bass,
+          TuningFocusDto.voices => TuningFocus.voices,
+          TuningFocusDto.treble => TuningFocus.treble,
+          TuningFocusDto.warmth => TuningFocus.warmth,
+          TuningFocusDto.finalCheck => TuningFocus.finalCheck,
+        },
+        side: x.sideB ? TuningSide.b : TuningSide.a,
+      ),
+    },
+    lastTestApplied: t.lastTestApplied,
+  );
+
+  static TuningMode _mode(TuningModeDto m) => switch (m) {
+    TuningModeDto.normal => TuningMode.normal,
+    TuningModeDto.noiseCancelling => TuningMode.noiseCancelling,
+    TuningModeDto.transparency => TuningMode.transparency,
+  };
+
+  static Headphone headphoneView(HeadphoneDto h) => (
+    name: h.name,
+    form: switch (h.form) {
+      HeadphoneFormDto.inEar => HeadphoneForm.inEar,
+      HeadphoneFormDto.earbud => HeadphoneForm.earbud,
+      HeadphoneFormDto.overEar => HeadphoneForm.overEar,
+    },
+    source: h.source,
+  );
   @override
   late final Read<
     ({

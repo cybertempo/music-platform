@@ -10,6 +10,8 @@ import '../src/rust/api/info.dart' as rust_info;
 import '../src/rust/api/info.dart' show CreditsDto, LyricsDto;
 import '../src/rust/api/local.dart' as rust_local;
 import '../src/rust/api/local.dart' show LocalFolderDto;
+import '../src/rust/api/tuning.dart' as rust_tuning;
+import '../src/rust/api/tuning.dart';
 
 export '../src/rust/api/browse.dart'
     show
@@ -41,6 +43,17 @@ export '../src/rust/api/commands.dart'
 export '../src/rust/api/dto.dart';
 export '../src/rust/api/info.dart' show CreditsDto, LyricLineDto, LyricsDto;
 export '../src/rust/api/local.dart' show LocalFolderDto;
+export '../src/rust/api/tuning.dart'
+    show
+        HeadphoneDto,
+        HeadphoneFormDto,
+        HeadphoneSuggestionDto,
+        SavedTuningDto,
+        TuningAnswerDto,
+        TuningDto,
+        TuningFocusDto,
+        TuningModeDto,
+        TuningTestDto;
 
 /// Everything [EngineAppApi] needs from the Rust engine. The production
 /// implementation is [FrbEnginePort]; tests use a fake, so the adapter's logic
@@ -104,6 +117,26 @@ abstract interface class EnginePort {
 
   /// Who sang, wrote and produced a song: stored, or looked up and then stored.
   Future<CreditsDto> songCredits(String trackId);
+
+  /// The current output's tuning now and after every change.
+  Stream<TuningDto> tuningEvents();
+  void tuningSetOutput(String id, String name, String kind);
+  Future<List<HeadphoneDto>> tuningSearch(String query);
+  Future<List<HeadphoneDto>> tuningGuess();
+  Future<List<HeadphoneSuggestionDto>> tuningSuggest(
+    String? device,
+    HeadphoneFormDto form,
+  );
+  Future<void> tuningApply(String? device, String? target);
+  void tuningSetEnabled(bool on);
+  void tuningSetMode(TuningModeDto mode);
+  void tuningCompare(bool original);
+  void tuningRemove();
+  void tuningTestStart();
+  void tuningTestPlay(bool sideB);
+  void tuningTestAnswer(TuningAnswerDto answer);
+  void tuningTestUndo();
+  void tuningTestCancel();
 }
 
 class FrbEnginePort implements EnginePort {
@@ -241,4 +274,44 @@ class FrbEnginePort implements EnginePort {
   @override
   Future<CreditsDto> songCredits(String trackId) =>
       rust_info.songCredits(trackId: trackId);
+
+  @override
+  Stream<TuningDto> tuningEvents() => rust_tuning.tuningEvents();
+  @override
+  void tuningSetOutput(String id, String name, String kind) =>
+      rust_tuning.tuningSetOutput(id: id, name: name, kind: kind);
+  @override
+  Future<List<HeadphoneDto>> tuningSearch(String query) =>
+      rust_tuning.tuningSearch(query: query);
+  @override
+  Future<List<HeadphoneDto>> tuningGuess() => rust_tuning.tuningGuess();
+  @override
+  Future<List<HeadphoneSuggestionDto>> tuningSuggest(
+    String? device,
+    HeadphoneFormDto form,
+  ) => rust_tuning.tuningSuggest(device: device, form: form);
+  @override
+  Future<void> tuningApply(String? device, String? target) =>
+      rust_tuning.tuningApply(device: device, target: target);
+  @override
+  void tuningSetEnabled(bool on) => rust_tuning.tuningSetEnabled(on_: on);
+  @override
+  void tuningSetMode(TuningModeDto mode) =>
+      rust_tuning.tuningSetMode(mode: mode);
+  @override
+  void tuningCompare(bool original) =>
+      rust_tuning.tuningCompare(original: original);
+  @override
+  void tuningRemove() => rust_tuning.tuningRemove();
+  @override
+  void tuningTestStart() => rust_tuning.tuningTestStart();
+  @override
+  void tuningTestPlay(bool sideB) => rust_tuning.tuningTestPlay(sideB: sideB);
+  @override
+  void tuningTestAnswer(TuningAnswerDto answer) =>
+      rust_tuning.tuningTestAnswer(answer: answer);
+  @override
+  void tuningTestUndo() => rust_tuning.tuningTestUndo();
+  @override
+  void tuningTestCancel() => rust_tuning.tuningTestCancel();
 }

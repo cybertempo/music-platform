@@ -1960,6 +1960,7 @@ dependencies = [
  "music-engine",
  "music-enricher",
  "music-library",
+ "music-tuning",
  "resolver-host",
  "resolver-ytdlp",
  "serde",
