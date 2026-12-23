@@ -178,6 +178,30 @@ impl LocalSource {
         index.entries.get(id).map(|e| e.path.clone())
     }
 
+    /// Every indexed song, sorted by title then artist, for the Local files list.
+    pub fn tracks(&self) -> Vec<Track> {
+        let Ok(index) = self.index.read() else {
+            return Vec::new();
+        };
+        let mut out: Vec<Track> = index
+            .order
+            .iter()
+            .filter_map(|id| index.entries.get(id).map(|e| e.track.clone()))
+            .collect();
+        drop(index);
+        let key = |t: &Track| {
+            (
+                t.title.to_lowercase(),
+                t.artists
+                    .first()
+                    .map(|a| a.name.to_lowercase())
+                    .unwrap_or_default(),
+            )
+        };
+        out.sort_by_cached_key(key);
+        out
+    }
+
     pub fn track_count(&self) -> usize {
         self.index.read().map(|i| i.order.len()).unwrap_or(0)
     }

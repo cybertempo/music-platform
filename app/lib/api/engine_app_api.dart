@@ -72,6 +72,13 @@ class EngineAppApi implements AppApi {
   final tracks = <String, TrackDto>{};
   final liked = <String>{};
   final saved = <String>{};
+
+  /// The Local files list, in the engine's order (by title).
+  List<String> localTrackIds = const [];
+
+  /// Song count and scan state the list was last read at, so scan progress
+  /// ticks don't re-read it.
+  (int, bool)? _localSeen;
   final blocked = <String, int>{};
   QueueDto? queueDto;
   Status status = Status.idle;
@@ -91,10 +98,10 @@ class EngineAppApi implements AppApi {
     _subs.add(player.events.listen(onPlayerEvent));
     unawaited(refreshDiagnostics());
     _subs.add(
-      port.localFolderEvents().listen(
-        (list) => localFoldersValue.set([for (final f in list) folderView(f)]),
-        onError: (Object e) => noticeWarning('Music folders unavailable: $e'),
-      ),
+      port.localFolderEvents().listen((list) {
+        localFoldersValue.set([for (final f in list) folderView(f)]);
+        refreshLocalFiles(list);
+      }, onError: (Object e) => noticeWarning('Music folders unavailable: $e')),
     );
     try {
       liked.addAll(port.likedTrackIds());
@@ -112,6 +119,28 @@ class EngineAppApi implements AppApi {
     }
     refreshQueue();
     unawaited(loadTrackDetails([...liked, ...saved]));
+  }
+
+  /// Re-reads the Local files list when a scan finishes or the song count
+  /// changes (a folder added or removed).
+  void refreshLocalFiles(List<LocalFolderDto> folders) {
+    final seen = (
+      folders.fold<int>(0, (n, f) => n + f.trackCount),
+      folders.any((f) => f.scanning),
+    );
+    if (seen == _localSeen || seen.$2) return;
+    _localSeen = seen;
+    try {
+      final list = port.localTracks();
+      for (final t in list) {
+        tracks[t.id] = t;
+      }
+      localTrackIds = [for (final t in list) t.id];
+    } on Object catch (e) {
+      noticeWarning('Couldn\'t list your music files: $e');
+      return;
+    }
+    publishLibrary();
   }
 
   /// Fetches details for tracks known only by ID (liked or saved before this
@@ -710,7 +739,10 @@ class EngineAppApi implements AppApi {
         for (final id in liked)
           if (tracks[id] case final t?) view(t),
       ],
-      localFiles: l.localFiles,
+      localFiles: [
+        for (final id in localTrackIds)
+          if (tracks[id] case final t?) view(t),
+      ],
       serverLibraries: l.serverLibraries,
     ));
     publishDownloads();

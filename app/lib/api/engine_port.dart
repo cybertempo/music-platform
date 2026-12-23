@@ -94,6 +94,7 @@ abstract interface class EnginePort {
 
   /// The music folders now and after every change (scan progress included).
   Stream<List<LocalFolderDto>> localFolderEvents();
+  List<TrackDto> localTracks();
 
   /// Adds a folder by path (from the shell's picker) and returns its ID.
   Future<String> addLocalFolder(String path);
@@ -228,6 +229,8 @@ class FrbEnginePort implements EnginePort {
   @override
   Stream<List<LocalFolderDto>> localFolderEvents() =>
       rust_local.localFoldersEvents();
+  @override
+  List<TrackDto> localTracks() => rust_local.localTracks();
   @override
   Future<String> addLocalFolder(String path) =>
       rust_local.addLocalFolder(path: path);
