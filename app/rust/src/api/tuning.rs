@@ -3,7 +3,7 @@
 
 use std::sync::OnceLock;
 
-use music_core::FilterSegment;
+use music_core::{Feature, FilterSegment};
 use music_engine::{Engine, runtime};
 use music_tuning::client::{Client, Error as ClientError};
 use music_tuning::db::{Form, Model};
@@ -303,6 +303,10 @@ impl Host for AppHost {
         }
     }
     fn save(&self, profiles: &Profiles) {
+        // Off: the saved tunings were never loaded, so don't replace them.
+        if !self.engine.has(Feature::HeadphoneTuning) {
+            return;
+        }
         if let Err(e) = self.engine.library().set_setting(PROFILES_KEY, profiles) {
             tracing::error!("tuning not saved: {e}");
         }
@@ -328,7 +332,12 @@ fn tuning() -> Result<&'static Tuning, BridgeError> {
         return Ok(t);
     }
     let engine = engine()?.clone();
-    let profiles: Profiles = saved(&engine, PROFILES_KEY);
+    // Off: nothing changes the sound. The service still runs for loudness warnings.
+    let profiles = if engine.has(Feature::HeadphoneTuning) {
+        saved(&engine, PROFILES_KEY)
+    } else {
+        Profiles::default()
+    };
     let listening: Listening = saved(&engine, LISTENING_KEY);
     let client = Client::new(engine.env().cache_dir.join("tuning")).map_err(Error::from)?;
     let (tx, rx) = watch::channel(0);
@@ -340,6 +349,14 @@ fn tuning() -> Result<&'static Tuning, BridgeError> {
         service: Service::new(client, host, profiles, listening),
         changed: rx,
     }))
+}
+
+/// The service for one feature's commands: `unsupported` when that feature is off.
+fn service_for(f: Feature) -> Result<&'static Service<AppHost>, BridgeError> {
+    if !engine()?.has(f) {
+        return Err(music_core::Error::unsupported(f.id()).into());
+    }
+    Ok(&tuning()?.service)
 }
 
 /// Unreadable settings must not keep the app from playing: start with none.
@@ -368,7 +385,10 @@ where
     T: Send + 'static,
     Fut: std::future::Future<Output = Result<T, Error>> + Send + 'static,
 {
-    let work = f(&tuning()?.service, online_info_enabled()?);
+    let work = f(
+        service_for(Feature::HeadphoneTuning)?,
+        online_info_enabled()?,
+    );
     runtime::spawn(work)
         .await
         .map_err(|e| BridgeError {
@@ -463,12 +483,12 @@ pub async fn tuning_apply(
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn tuning_set_enabled(on: bool) -> Result<(), BridgeError> {
-    Ok(tuning()?.service.set_enabled(on)?)
+    Ok(service_for(Feature::HeadphoneTuning)?.set_enabled(on)?)
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn tuning_set_mode(mode: TuningModeDto) -> Result<(), BridgeError> {
-    Ok(tuning()?.service.set_mode(match mode {
+    Ok(service_for(Feature::HeadphoneTuning)?.set_mode(match mode {
         TuningModeDto::Normal => Mode::Normal,
         TuningModeDto::NoiseCancelling => Mode::NoiseCancelling,
         TuningModeDto::Transparency => Mode::Transparency,
@@ -478,18 +498,18 @@ pub fn tuning_set_mode(mode: TuningModeDto) -> Result<(), BridgeError> {
 /// Plays the original sound, as loud as the tuned one, until called with `false`.
 #[flutter_rust_bridge::frb(sync)]
 pub fn tuning_compare(original: bool) -> Result<(), BridgeError> {
-    Ok(tuning()?.service.compare(original)?)
+    Ok(service_for(Feature::HeadphoneTuning)?.compare(original)?)
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn tuning_remove() -> Result<(), BridgeError> {
-    Ok(tuning()?.service.remove()?)
+    Ok(service_for(Feature::HeadphoneTuning)?.remove()?)
 }
 
 /// The output is a speaker: no hearing help and no loudness warnings.
 #[flutter_rust_bridge::frb(sync)]
 pub fn tuning_set_speaker(speaker: bool) -> Result<(), BridgeError> {
-    Ok(tuning()?.service.set_speaker(speaker)?)
+    Ok(service_for(Feature::HeadphoneTuning)?.set_speaker(speaker)?)
 }
 
 pub async fn tuning_test_start() -> Result<(), BridgeError> {
@@ -499,12 +519,12 @@ pub async fn tuning_test_start() -> Result<(), BridgeError> {
 #[flutter_rust_bridge::frb(sync)]
 pub fn tuning_test_play(side_b: bool) -> Result<(), BridgeError> {
     let side = if side_b { Side::B } else { Side::A };
-    Ok(tuning()?.service.play_side(side)?)
+    Ok(service_for(Feature::HeadphoneTuning)?.play_side(side)?)
 }
 
 /// Not sync: choosing the next question takes long enough to skip a frame.
 pub fn tuning_test_answer(answer: TuningAnswerDto) -> Result<(), BridgeError> {
-    Ok(tuning()?.service.answer(match answer {
+    Ok(service_for(Feature::HeadphoneTuning)?.answer(match answer {
         TuningAnswerDto::A => Answer::A,
         TuningAnswerDto::B => Answer::B,
         TuningAnswerDto::Same => Answer::Same,
@@ -513,47 +533,47 @@ pub fn tuning_test_answer(answer: TuningAnswerDto) -> Result<(), BridgeError> {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn tuning_test_undo() -> Result<(), BridgeError> {
-    Ok(tuning()?.service.undo_answer()?)
+    Ok(service_for(Feature::HeadphoneTuning)?.undo_answer()?)
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn tuning_test_cancel() -> Result<(), BridgeError> {
-    Ok(tuning()?.service.cancel_test()?)
+    Ok(service_for(Feature::HeadphoneTuning)?.cancel_test()?)
 }
 
 // ---- hearing check -------------------------------------------------------------------
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn hearing_start() -> Result<(), BridgeError> {
-    Ok(tuning()?.service.start_check(seed())?)
+    Ok(service_for(Feature::HeadphoneTuning)?.start_check(seed())?)
 }
 
 /// The sound for the current question as a WAV file, or `None` when no check runs. It
 /// must play without filters, at the phone's volume.
 #[flutter_rust_bridge::frb(sync)]
 pub fn hearing_beep() -> Result<Option<Vec<u8>>, BridgeError> {
-    let check = tuning()?.service.view().check;
+    let check = service_for(Feature::HeadphoneTuning)?.view().check;
     Ok(check.map(|c| hearing::wav(&c.beep)))
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn hearing_answer(heard: bool) -> Result<(), BridgeError> {
-    Ok(tuning()?.service.answer_check(heard)?)
+    Ok(service_for(Feature::HeadphoneTuning)?.answer_check(heard)?)
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn hearing_cancel() -> Result<(), BridgeError> {
-    Ok(tuning()?.service.cancel_check()?)
+    Ok(service_for(Feature::HeadphoneTuning)?.cancel_check()?)
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn hearing_set_enabled(on: bool) -> Result<(), BridgeError> {
-    Ok(tuning()?.service.set_hearing_enabled(on)?)
+    Ok(service_for(Feature::HeadphoneTuning)?.set_hearing_enabled(on)?)
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn hearing_remove() -> Result<(), BridgeError> {
-    Ok(tuning()?.service.remove_hearing()?)
+    Ok(service_for(Feature::HeadphoneTuning)?.remove_hearing()?)
 }
 
 // ---- loudness --------------------------------------------------------------------------
@@ -562,7 +582,7 @@ pub fn hearing_remove() -> Result<(), BridgeError> {
 /// did (`None`). The shell reports it every few seconds.
 #[flutter_rust_bridge::frb(sync)]
 pub fn loudness_played(secs: f64, volume_db: Option<f64>) -> Result<(), BridgeError> {
-    let service = &tuning()?.service;
+    let service = service_for(Feature::LoudnessWarning)?;
     match volume_db {
         Some(db) => {
             let now = std::time::SystemTime::now()
@@ -577,12 +597,12 @@ pub fn loudness_played(secs: f64, volume_db: Option<f64>) -> Result<(), BridgeEr
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn loudness_set_warnings(on: bool, limit_db: f64) -> Result<(), BridgeError> {
-    tuning()?.service.set_warnings(on, limit_db);
+    service_for(Feature::LoudnessWarning)?.set_warnings(on, limit_db);
     Ok(())
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn loudness_dismiss() -> Result<(), BridgeError> {
-    tuning()?.service.dismiss_warning();
+    service_for(Feature::LoudnessWarning)?.dismiss_warning();
     Ok(())
 }

@@ -20,9 +20,9 @@ pub mod runtime;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use music_core::{
-    AudioFilter, AudioPreference, Availability, Continuation, EngineEvent, Error, FilterContext,
-    HostEnv, Origin, PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent, PlaylistEntry,
-    PlaylistId, QueueEntryId, Result, StreamLocation, Track, TrackId, compose_af,
+    AudioFilter, AudioPreference, Availability, Continuation, EngineEvent, Error, Feature,
+    FilterContext, HostEnv, Origin, PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent,
+    PlaylistEntry, PlaylistId, QueueEntryId, Result, StreamLocation, Track, TrackId, compose_af,
 };
 use tokio::sync::mpsc;
 
@@ -161,7 +161,9 @@ impl Engine {
             }
         };
         let (engine, cmds) = Self::with_library(env, registry, library);
-        engine.restore_session();
+        if engine.has(Feature::ResumeQueue) {
+            engine.restore_session();
+        }
         if let Ok(Some(limit)) = engine.inner.library.setting::<u64>(CACHE_LIMIT_KEY) {
             engine.inner.media.set_limit(limit);
         }
@@ -221,6 +223,10 @@ impl Engine {
     }
     pub fn registry(&self) -> &Registry {
         &self.inner.registry
+    }
+    /// Whether this build includes `f`.
+    pub fn has(&self, f: Feature) -> bool {
+        self.inner.registry.has(f)
     }
     pub fn library(&self) -> &Library {
         &self.inner.library
@@ -481,6 +487,9 @@ impl Engine {
         if let Some(path) = self.saved_file(id) {
             return Ok(path);
         }
+        if !self.has(Feature::Downloads) {
+            return Err(Error::unsupported("saving songs"));
+        }
         let track = self.track(id).await?;
         let pref = lock(&self.inner.pref).clone();
         let stream = self.inner.registry.resolve(id, &pref).await?;
@@ -702,6 +711,9 @@ impl Engine {
     /// are left, and returns how many tracks it added. Radio continues from the last track the listener chose; when that seed's
     /// radio runs out it reseeds from the last track. Tracks already queued are skipped.
     async fn fetch_radio(&self, low_water: usize) -> Result<usize> {
+        if !self.has(Feature::Radio) {
+            return Ok(0);
+        }
         let mut cursor = self.inner.radio.lock().await;
         let (seed, last) = {
             let q = lock(&self.inner.queue);
@@ -822,7 +834,7 @@ impl Engine {
     /// Tops up radio in the background when it is running low, and preloads whatever
     /// plays next.
     fn after_queue_change(&self) {
-        if lock(&self.inner.queue).wants_radio(RADIO_LOW_WATER) {
+        if self.has(Feature::Radio) && lock(&self.inner.queue).wants_radio(RADIO_LOW_WATER) {
             let me = self.clone();
             runtime::spawn(async move {
                 match me.fetch_radio(RADIO_LOW_WATER).await {

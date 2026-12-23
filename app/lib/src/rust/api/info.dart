@@ -19,6 +19,13 @@ bool onlineInfoEnabled() =>
 void setOnlineInfoEnabled({required bool on_}) =>
     RustLib.instance.api.crateApiInfoSetOnlineInfoEnabled(on_: on_);
 
+/// Whether the listener wants lyrics.
+bool lyricsEnabled() => RustLib.instance.api.crateApiInfoLyricsEnabled();
+
+/// Shows or hides lyrics. Off also stops looking them up; stored ones are kept.
+void setLyricsEnabled({required bool on_}) =>
+    RustLib.instance.api.crateApiInfoSetLyricsEnabled(on_: on_);
+
 /// A song's lyrics: stored ones at once, otherwise looked up (if allowed) and stored.
 /// Nothing found is not an error: it returns empty lyrics.
 Future<LyricsDto> lyrics({required String trackId}) =>

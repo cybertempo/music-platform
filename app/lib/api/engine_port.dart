@@ -67,6 +67,11 @@ export '../src/rust/api/tuning.dart'
 ///
 /// Calls throw [BridgeError] on failure.
 abstract interface class EnginePort {
+  /// IDs of the features in this build (`crates/core/src/feature.rs`).
+  Set<String> enabledFeatures();
+  bool lyricsEnabled();
+  void setLyricsEnabled(bool on);
+
   Stream<EngineEventDto> events();
   QueueDto queueSnapshot();
 
@@ -166,6 +171,13 @@ class FrbEnginePort implements EnginePort {
   const FrbEnginePort();
 
   static BigInt _b(int v) => BigInt.from(v);
+
+  @override
+  Set<String> enabledFeatures() => rust_engine.enabledFeatures().toSet();
+  @override
+  bool lyricsEnabled() => rust_info.lyricsEnabled();
+  @override
+  void setLyricsEnabled(bool on) => rust_info.setLyricsEnabled(on_: on);
 
   @override
   Stream<EngineEventDto> events() => rust_engine.engineEvents();

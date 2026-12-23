@@ -78,11 +78,11 @@ pub fn start(dirs: &Dirs, source: Arc<LocalSource>) {
 }
 
 fn folders() -> Result<&'static Arc<Folders>, BridgeError> {
-    FOLDERS.get().ok_or_else(|| BridgeError {
-        kind: "not_started".into(),
-        message: "call startEngine first".into(),
-        retryable: false,
-    })
+    super::engine::engine()?;
+    // Started without a local source: the feature is off in this build.
+    FOLDERS
+        .get()
+        .ok_or_else(|| music_core::Error::unsupported("music folders").into())
 }
 
 fn rejected(kind: &str, message: &str) -> BridgeError {

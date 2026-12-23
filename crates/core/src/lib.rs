@@ -6,8 +6,7 @@
 //! * **No I/O, no async runtime, no platform code, no FRB.** Everything here is
 //!   plain data plus traits. Platform differences arrive through [`HostEnv`].
 //! * **Plugins are compiled in, not loaded.** A plugin is a crate that implements
-//!   one or more traits below and is registered in `music-engine` behind a Cargo
-//!   feature.
+//!   one or more traits below and is registered at start, if its [`Feature`] is on.
 //! * **Nothing panics across the bridge.** Every fallible call returns
 //!   [`Result`] with a typed [`Error`].
 //!
@@ -29,6 +28,7 @@
 
 pub mod error;
 pub mod event;
+pub mod feature;
 pub mod filter;
 pub mod host;
 pub mod ids;
@@ -40,6 +40,7 @@ pub mod stream;
 
 pub use error::{Error, Result, UnavailableReason};
 pub use event::{EngineEvent, EventEnvelope, Origin};
+pub use feature::{Feature, Features};
 pub use filter::{AudioFilter, FilterContext, FilterSegment, compose_af};
 pub use host::{HostEnv, Os};
 pub use ids::{AlbumId, ArtistId, DeviceId, PlaylistId, QueueEntryId, SourceId, TrackId};

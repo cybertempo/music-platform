@@ -116,6 +116,12 @@ class EngineAppApi implements AppApi {
       ),
     );
     try {
+      enabled = port.enabledFeatures();
+      publishFeatures();
+    } on Object catch (e) {
+      noticeWarning('Couldn\'t load saved settings: $e');
+    }
+    try {
       libraryProblem = port.libraryProblem();
       if (libraryProblem case final p?) {
         noticeWarning(
@@ -1177,8 +1183,39 @@ class EngineAppApi implements AppApi {
     ({bool batteryOptimisation, bool notifications, bool localFiles})?
   >
   deviceHealth = fixed(null);
+  /// Which features this build has. Internal: listeners never see this list.
+  var enabled = const <String>{};
+  bool has(String feature) => enabled.contains(feature);
+
+  /// The features a listener may turn on or off themselves. Only lyrics so far;
+  /// headphone tuning and loudness warnings have their own streams.
+  late final featuresValue = Value<List<Feature>>(const []);
   @override
-  late final Read<List<Feature>> features = fixed(const []);
+  Read<List<Feature>> get features => featuresValue;
+
+  void publishFeatures() => featuresValue.set([
+    if (has('lyrics'))
+      (
+        id: 'lyrics',
+        name: 'Lyrics',
+        on: port.lyricsEnabled(),
+        milestone: 'M1',
+        description: 'Show the words while a song plays.',
+      ),
+  ]);
+
+  void setLyrics(bool on) {
+    port.setLyricsEnabled(on);
+    publishFeatures();
+    _lyricsAsked.clear();
+    for (final MapEntry(key: id, value: v) in _lyrics.entries) {
+      if (on) {
+        lyrics(id);
+      } else {
+        v.set(noLyrics);
+      }
+    }
+  }
   @override
   late final Read<List<Plugin>> plugins = fixed(const []);
   @override
@@ -1480,7 +1517,8 @@ class EngineAppApi implements AppApi {
       port
           .lyrics(trackId)
           .then(
-            (d) => v.set(lyricsView(d)),
+            // Lyrics may have been turned off while this was being looked up.
+            (d) => _lyricsAsked.contains(trackId) ? v.set(lyricsView(d)) : null,
             onError: (Object _) => _lyricsAsked.remove(trackId),
           );
     }

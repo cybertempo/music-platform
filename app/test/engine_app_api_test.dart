@@ -32,6 +32,15 @@ TrackDto t(String id, {String source = 'ytmusic'}) => TrackDto(
 );
 
 class FakePort implements EnginePort {
+  var features = {'lyrics', 'downloads'};
+  var lyricsOn = true;
+  @override
+  Set<String> enabledFeatures() => features;
+  @override
+  bool lyricsEnabled() => lyricsOn;
+  @override
+  void setLyricsEnabled(bool on) => lyricsOn = on;
+
   final events$ = StreamController<EngineEventDto>.broadcast();
   final folders$ = StreamController<List<LocalFolderDto>>.broadcast();
   final addedPaths = <String>[];
@@ -1225,6 +1234,44 @@ void main() {
       ) as Rejected).reason,
       ErrorCode.invalid,
     );
+  });
+
+  test('lyrics can be turned off and on again', () async {
+    port.lyricsReply = const LyricsDto(
+      plain: 'la la',
+      lines: [],
+      sourceLabel: 'LRCLIB',
+      instrumental: false,
+    );
+    final words = api.lyrics('ytmusic:a');
+    await pumpEventQueue();
+    expect(words.current.plain, 'la la');
+    expect(api.features.current.single.on, isTrue);
+
+    expect(
+      await api.commands.setFeature(commandId: '1', id: 'lyrics', on: false),
+      isA<Ack>(),
+    );
+    expect(port.lyricsOn, isFalse);
+    expect(api.features.current.single.on, isFalse);
+    expect(words.current.plain, isNull);
+
+    await api.commands.setFeature(commandId: '2', id: 'lyrics', on: true);
+    await pumpEventQueue();
+    expect(words.current.plain, 'la la');
+  });
+
+  test('internal switches are not listed or changeable', () async {
+    expect(api.features.current.map((f) => f.id), ['lyrics']);
+    final r = await api.commands.setFeature(
+      commandId: '1',
+      id: 'downloads',
+      on: false,
+    );
+    expect((r as Rejected).reason, ErrorCode.unsupported);
+    final without = FakePort()..features = {};
+    final bare = EngineAppApi(without, player: backend)..start();
+    expect(bare.features.current, isEmpty);
   });
 
   test('features not built yet say so', () async {
