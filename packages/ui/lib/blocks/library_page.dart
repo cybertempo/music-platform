@@ -55,31 +55,17 @@ Widget libraryPage(BuildContext c, Luma l) => watch(
             label: const Text('Import from link'),
           ),
         c.gap,
-        Text('Playlists', style: c.detail),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.folder_outlined),
+          title: const Text('Local files'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _sheet(c, l.block(Slot.localFiles)),
+        ),
+        if (s.playlists.isNotEmpty) Text('Playlists', style: c.detail),
       ],
-      count: s.playlists.length + 1 + s.localFiles.length,
+      count: s.playlists.length,
       row: (c, i) {
-        if (i == s.playlists.length)
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              c.gap,
-              Text('Local music', style: c.detail),
-            ],
-          );
-        if (i > s.playlists.length) {
-          final t = s.localFiles[i - s.playlists.length - 1];
-          return KeyedSubtree(
-            key: ValueKey(('local', t.trackId)),
-            child: songRow(
-              c,
-              l,
-              t,
-              onTap: () =>
-                  send(c, l.cmd.play(commandId: l.id, trackId: t.trackId)),
-            ),
-          );
-        }
         final p = s.playlists[i];
         final pin = pins.contains(p.playlistId);
         return ListTile(

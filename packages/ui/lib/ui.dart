@@ -34,6 +34,7 @@ part 'blocks/downloads_page.dart';
 part 'blocks/sheet.dart';
 part 'blocks/download_items.dart';
 part 'blocks/library_page.dart';
+part 'blocks/local_files.dart';
 part 'blocks/playlist_pane.dart';
 part 'blocks/artist_pane.dart';
 part 'blocks/album_grid.dart';
@@ -74,6 +75,7 @@ enum Slot {
   workout,
   downloads,
   library,
+  localFiles,
   importLink,
   mini,
   player,
@@ -125,6 +127,7 @@ final class Luma {
          Slot.workout: futureModes,
          Slot.downloads: downloadsPage,
          Slot.library: libraryPage,
+         Slot.localFiles: localFilesPage,
          Slot.importLink: importPage,
          Slot.mini: mini,
          Slot.player: player,

@@ -154,6 +154,27 @@ void main() {
               'Closed unexpectedly · 2026-12-21 09:12',
             ]);
           if (name == 'noCrashes') api.setCrashes([]);
+          if (name == 'localFiles')
+            api.setLocalFolders([
+              (
+                folderId: 'f1',
+                displayLabel: 'Music',
+                trackCount: 153,
+                lastScan: null,
+                scanning: false,
+                progress: 1.0,
+                errors: <String>[],
+              ),
+              (
+                folderId: 'f2',
+                displayLabel: 'Recordings',
+                trackCount: 0,
+                lastScan: null,
+                scanning: false,
+                progress: 0.0,
+                errors: ['permission_needed'],
+              ),
+            ]);
           if (name == 'sources') api.setOffline(true);
           if (name == 'eq')
             await api.commands.selectEqPreset(

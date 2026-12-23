@@ -290,6 +290,11 @@ class FakeAppApi implements AppApi {
   ));
   @override
   Read<({List<HistoryEvent> items, bool hasMore})> get history => _history;
+  void setLocalFolders(List<LocalFolder> folders) =>
+      _localFolders.emit(List.unmodifiable(folders));
+  Reply folderPickerResult = ack;
+  String? openedSetting;
+  String? rescannedFolder;
   late final _localFolders = _value<List<LocalFolder>>(<LocalFolder>[]);
   @override
   Read<List<LocalFolder>> get localFolders => _localFolders;
@@ -2678,7 +2683,21 @@ class _Commands implements Commands {
 
   @override
   Future<Reply> addLocalFolder({required String commandId}) async {
-    return unsupported;
+    final result = f.folderPickerResult;
+    if (result is Rejected) return result;
+    f.setLocalFolders([
+      ...f.localFolders.current,
+      (
+        folderId: 'folder-${f._serial++}',
+        displayLabel: 'Music',
+        trackCount: 1,
+        lastScan: null,
+        scanning: false,
+        progress: 1.0,
+        errors: <String>[],
+      ),
+    ]);
+    return ack;
   }
 
   @override
@@ -2686,7 +2705,10 @@ class _Commands implements Commands {
     required String commandId,
     required String folderId,
   }) async {
-    return unsupported;
+    f.setLocalFolders(
+      f.localFolders.current.where((x) => x.folderId != folderId).toList(),
+    );
+    return ack;
   }
 
   @override
@@ -2694,7 +2716,8 @@ class _Commands implements Commands {
     required String commandId,
     required String folderId,
   }) async {
-    return unsupported;
+    f.rescannedFolder = folderId;
+    return ack;
   }
 
   @override
@@ -3502,7 +3525,9 @@ class _Commands implements Commands {
     required String commandId,
     required String setting,
   }) async {
-    return unsupported;
+    if (setting != 'localFiles') return unsupported;
+    f.openedSetting = setting;
+    return ack;
   }
 
   @override
