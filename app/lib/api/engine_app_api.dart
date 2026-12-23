@@ -22,6 +22,7 @@ class EngineAppApi implements AppApi {
     required this.player,
     int Function()? now,
     this.pickFolder,
+    this.openSetting,
     this.searchPause = const Duration(milliseconds: 400),
     this.crashEntries,
     this.exportText,
@@ -39,6 +40,10 @@ class EngineAppApi implements AppApi {
   /// listener cancels. Null where there is no picker yet (Android), so
   /// `addLocalFolder` answers `unsupported`. The path goes to the engine only.
   final Future<String?> Function()? pickFolder;
+
+  /// Opens one of the phone's settings pages for the app (`localFiles`,
+  /// `notifications`, `batteryOptimisation`). Returns false if it can't.
+  final Future<bool> Function(String setting)? openSetting;
 
   /// How long typing must pause before a search goes out. The UI sends a search
   /// on every keystroke; without this pause, "gods plan" would ask YouTube nine
@@ -1274,4 +1279,13 @@ class EngineAppApi implements AppApi {
     sourceLabel: d.sourceLabel,
     offsetMs: 0,
   );
+}
+
+/// Thrown by a shell's folder picker when the listener hasn't allowed the app
+/// to read their music (Android). `addLocalFolder` answers `permission_needed`,
+/// and the UI can offer `openSystemSetting('localFiles')`.
+class MusicAccessDenied implements Exception {
+  const MusicAccessDenied();
+  @override
+  String toString() => 'Allow access to music to add a folder.';
 }
