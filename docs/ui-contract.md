@@ -136,8 +136,10 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `intervals` | schedules (ID, name, steps: kind work/rest, duration s, target spm or energy), running schedule, current step, remaining s (M4) |
 | `eq` | enabled, active profile (preset name, custom or AutoEQ profile), preset names (from the engine), 10 band gains, preamp dB, auto headroom, bypass, per-output profile. Bands are fixed peaking filters at 31, 62, 125, 250, 500, 1k, 2k, 4k, 8k and 16k Hz, Q about 1.41; gain −12 to +12 dB in 0.5 dB steps; preamp −12 to 0 dB |
 | `autoEqResults` | replaced by `tuningChoices` in v0.8; stays `unsupported` |
-| `tuning` | the selected output's headphone tuning: noise-cancelling mode (normal, noise cancelling, transparency), enabled, comparing (the original is playing, equally loud), the saved tuning for this mode (estimate or measured, device, target, who measured them, difference in dB before and after, bass limited), modes that have one, the running listening test (round, rounds, what to listen for, side playing), whether the last test was applied |
+| `tuning` | the selected output's headphone tuning: noise-cancelling mode (normal, noise cancelling, transparency), enabled, comparing (the original is playing, equally loud), the saved tuning for this mode (estimate or measured, device, target or the listener's own sound, who measured them, difference in dB before and after, bass limited), modes that have one, the running listening test (round, rounds, what to listen for, side playing), whether the last test was applied, whether the listener's own sound is known, whether this output is marked as a speaker |
 | `tuningChoices` | search text, matching headphones (name, form, who measured it), guesses for the connected output, headphones worth imitating (name, expected difference before and after, bass limited), loading |
+| `hearing` | the hearing check (not a medical test): saved, helping the weaker ear, the running check (step of steps, which ear), how the last one ended (changes the sound or not, large difference between the ears, or the problem: volume too loud, too quiet, guessing) |
+| `loudness` | estimated listening level: warnings on, limit in dB, level now, share of a week's safe listening used, the warning to show (too loud, week used up). Always an estimate: never call a level safe |
 | `lyrics(trackId)` | none, plain text, or synced lines (start ms, text, optional second line for romanization or translation); source label; offset ms |
 
 ### Recommendations
@@ -206,7 +208,9 @@ liked (true/false), in Listen Later (from M2a).
 | Lift (M4) | `setLift(on)`, `setLiftLevels(baselineReductionDb, rampS)` (ceiling is your chosen volume; system volume never changes) |
 | Cadence and intervals (M4) | `setCadence(off or match, spm?, source manual or sensor)`, `setTempoMultiplier(half, normal, double)`, `saveIntervalSchedule(schedule)`, `deleteIntervalSchedule(id)`, `startIntervals(scheduleId)`, `stopIntervals`, `planWorkoutQueue(scheduleId)` |
 | EQ | `setEq(enabled)`, `selectEqPreset(name)`, `setEqBand(index, gainDb)`, `saveCustomEq`, `setPreamp(db)`, `setAutoHeadroom(on)`, `setEqBypass(on)`, `assignEqToOutput(outputId, profile)`, `searchAutoEq` and `applyAutoEq` (replaced by Tuning in v0.8) |
-| Tuning | `searchHeadphones(query)` (empty: loads the guesses; send it when the page opens), `loadTuningSuggestions(device?, form)`, `applyTuning(device?, target?)`, `setTuningEnabled(on)`, `setTuningMode(mode)`, `compareTuning(original)`, `removeTuning`, `startTuningTest`, `playTuningTestSide(a, b)`, `answerTuningTest(a, b, same)`, `undoTuningTestAnswer`, `cancelTuningTest` |
+| Tuning | `searchHeadphones(query)` (empty: loads the guesses; send it when the page opens), `loadTuningSuggestions(device?, form)`, `applyTuning(device?, target?, mine)` (`mine`: the listener's own sound), `setTuningEnabled(on)`, `setTuningMode(mode)`, `compareTuning(original)`, `removeTuning`, `startTuningTest`, `playTuningTestSide(a, b)`, `answerTuningTest(a, b, same)`, `undoTuningTestAnswer`, `cancelTuningTest`, `setTuningSpeaker(speaker)` |
+| Hearing check | `startHearingCheck` (pauses the music and plays the first beep), `answerHearingCheck(heard)` (plays the next), `replayHearingBeep`, `cancelHearingCheck`, `setHearingHelp(on)`, `removeHearingCheck` |
+| Loudness | `setLoudnessWarnings(on, limitDb)` (75 to 100), `dismissLoudnessWarning` |
 | Feedback | `like(trackId)`, `unlike(trackId)`, `likeAspect(trackId or passageId, melody, voice, rhythm, feeling)` (M3), `notNow(trackId)`, `blockArtist(artistId)`, `blockTrack(trackId)`, `unblock(blockId)`, `undoFeedback(feedbackId)` |
 | Recommendations (M3) | `setRecommendationSource(sourceId, on)`, `pauseLearning(on)`, `resetLearning(scope: session, all)` |
 | Lyrics | `setLyricsOffset(trackId, ms)`, `setLyricsSecondLine(none, romanized, translation)` |
@@ -300,6 +304,8 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Two-line lyrics | M2b | `lyrics` | `setLyricsSecondLine` |
 | Trims | M2b | `trackDetails` | `setTrim`, `clearTrim` |
 | Headphone tuning ("sound like…", suggestions, listening test, per output) | M2b | `tuning`, `tuningChoices`, `outputs` | Tuning |
+| Hearing check | M2b | `hearing` | Hearing check |
+| Loud-volume warning | M2b | `loudness` | Loudness |
 | Scrobbling (off by default) | M2b | `scrobbling` | Scrobbling |
 | Stats | M2b | `stats` | none |
 | Backup, export and restore | M2b | `backups` | Backup |

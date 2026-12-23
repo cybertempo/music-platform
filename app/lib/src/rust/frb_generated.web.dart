@@ -93,10 +93,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
+  HearingProblemDto dco_decode_box_autoadd_hearing_problem_dto(dynamic raw);
+
+  @protected
   HostStreamDto dco_decode_box_autoadd_host_stream_dto(dynamic raw);
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  LoudnessWarningDto dco_decode_box_autoadd_loudness_warning_dto(dynamic raw);
 
   @protected
   MediaSourceDto dco_decode_box_autoadd_media_source_dto(dynamic raw);
@@ -157,6 +163,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HeadphoneSuggestionDto dco_decode_headphone_suggestion_dto(dynamic raw);
+
+  @protected
+  HearingDto dco_decode_hearing_dto(dynamic raw);
+
+  @protected
+  HearingProblemDto dco_decode_hearing_problem_dto(dynamic raw);
 
   @protected
   HomeDto dco_decode_home_dto(dynamic raw);
@@ -248,6 +260,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalFolderDto dco_decode_local_folder_dto(dynamic raw);
 
   @protected
+  LoudnessDto dco_decode_loudness_dto(dynamic raw);
+
+  @protected
+  LoudnessWarningDto dco_decode_loudness_warning_dto(dynamic raw);
+
+  @protected
   LyricLineDto dco_decode_lyric_line_dto(dynamic raw);
 
   @protected
@@ -269,7 +287,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
 
   @protected
+  HearingProblemDto? dco_decode_opt_box_autoadd_hearing_problem_dto(
+    dynamic raw,
+  );
+
+  @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  LoudnessWarningDto? dco_decode_opt_box_autoadd_loudness_warning_dto(
+    dynamic raw,
+  );
 
   @protected
   SavedTuningDto? dco_decode_opt_box_autoadd_saved_tuning_dto(dynamic raw);
@@ -285,6 +313,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
+
+  @protected
+  Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
   OsDto dco_decode_os_dto(dynamic raw);
@@ -433,12 +464,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  HearingProblemDto sse_decode_box_autoadd_hearing_problem_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   HostStreamDto sse_decode_box_autoadd_host_stream_dto(
     SseDeserializer deserializer,
   );
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  LoudnessWarningDto sse_decode_box_autoadd_loudness_warning_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   MediaSourceDto sse_decode_box_autoadd_media_source_dto(
@@ -507,6 +548,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HeadphoneSuggestionDto sse_decode_headphone_suggestion_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  HearingDto sse_decode_hearing_dto(SseDeserializer deserializer);
+
+  @protected
+  HearingProblemDto sse_decode_hearing_problem_dto(
     SseDeserializer deserializer,
   );
 
@@ -628,6 +677,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalFolderDto sse_decode_local_folder_dto(SseDeserializer deserializer);
 
   @protected
+  LoudnessDto sse_decode_loudness_dto(SseDeserializer deserializer);
+
+  @protected
+  LoudnessWarningDto sse_decode_loudness_warning_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LyricLineDto sse_decode_lyric_line_dto(SseDeserializer deserializer);
 
   @protected
@@ -651,7 +708,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  HearingProblemDto? sse_decode_opt_box_autoadd_hearing_problem_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  LoudnessWarningDto? sse_decode_opt_box_autoadd_loudness_warning_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   SavedTuningDto? sse_decode_opt_box_autoadd_saved_tuning_dto(
@@ -671,6 +738,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
+
+  @protected
+  Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
   OsDto sse_decode_os_dto(SseDeserializer deserializer);
@@ -846,6 +916,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_hearing_problem_dto(
+    HearingProblemDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_host_stream_dto(
     HostStreamDto self,
     SseSerializer serializer,
@@ -854,6 +930,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_loudness_warning_dto(
+    LoudnessWarningDto self,
     SseSerializer serializer,
   );
 
@@ -947,6 +1029,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_headphone_suggestion_dto(
     HeadphoneSuggestionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_hearing_dto(HearingDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_hearing_problem_dto(
+    HearingProblemDto self,
     SseSerializer serializer,
   );
 
@@ -1098,6 +1189,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_loudness_dto(LoudnessDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_loudness_warning_dto(
+    LoudnessWarningDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_lyric_line_dto(LyricLineDto self, SseSerializer serializer);
 
   @protected
@@ -1125,8 +1225,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_hearing_problem_dto(
+    HearingProblemDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_i_64(
     PlatformInt64? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_loudness_warning_dto(
+    LoudnessWarningDto? self,
     SseSerializer serializer,
   );
 
@@ -1150,6 +1262,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_prim_u_8_strict(
+    Uint8List? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_os_dto(OsDto self, SseSerializer serializer);

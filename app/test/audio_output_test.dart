@@ -14,6 +14,10 @@ class FakeOutputs implements OutputEvents {
   bool broken = false;
   @override
   Stream<OutputDevice> get changes => changes$.stream;
+  double? volume = -12;
+  @override
+  Future<double?> volumeDb() async =>
+      broken ? throw PlatformException(code: 'x') : volume;
   @override
   Future<OutputDevice?> current() async =>
       broken ? throw PlatformException(code: 'x') : now;
@@ -56,6 +60,33 @@ void main() {
     events.broken = true;
     await watcher.refresh();
     expect(seen, [speaker]);
+  });
+
+  test('reports the volume while music plays, and when it stops', () async {
+    final heard = <(double, double?)>[];
+    final w = LoudnessWatcher(
+      events,
+      api.playback,
+      (secs, db) => heard.add((secs, db)),
+      every: const Duration(milliseconds: 50),
+    );
+    addTearDown(w.dispose);
+    await api.commands.setVolume(commandId: 'v', volume: 100);
+    await api.commands.play(commandId: 'p', trackId: samples.first.trackId);
+    await api.commands.resume(commandId: 'r');
+    await settle();
+    expect(heard.last, (0.05, -12.0));
+    await api.commands.setVolume(commandId: 'v', volume: 50);
+    await settle();
+    expect(heard.last.$2, closeTo(-30.1, 0.1));
+    events.broken = true;
+    await settle();
+    final before = heard.length;
+    await settle();
+    expect(heard, hasLength(before));
+    await api.commands.pause(commandId: 's');
+    await settle();
+    expect(heard.last, (0.0, null));
   });
 
   test('malformed messages are ignored', () {

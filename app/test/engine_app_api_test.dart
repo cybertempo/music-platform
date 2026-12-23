@@ -1,12 +1,23 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:app_api/app_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_app/api/engine_app_api.dart';
 import 'package:music_app/api/engine_port.dart';
+import 'package:music_app/platform/beep_player.dart';
 import 'package:music_app/platform/crash_log.dart';
 import 'package:music_app/player/player_backend.dart';
+
+class FakeBeeps implements BeepPlayer {
+  final heard = <int>[];
+  int stops = 0;
+  @override
+  Future<void> play(Uint8List wav) async => heard.add(wav.length);
+  @override
+  Future<void> stop() async => stops++;
+}
 
 TrackDto t(String id, {String source = 'ytmusic'}) => TrackDto(
   id: '$source:$id',
@@ -70,8 +81,8 @@ class FakePort implements EnginePort {
   }
 
   @override
-  Future<void> tuningApply(String? device, String? target) async =>
-      check('tuningApply $device $target');
+  Future<void> tuningApply(String? device, String? target, bool mine) async =>
+      check('tuningApply $device $target $mine');
   @override
   void tuningSetEnabled(bool on) => check('tuningSetEnabled $on');
   @override
@@ -81,16 +92,43 @@ class FakePort implements EnginePort {
   @override
   void tuningRemove() => check('tuningRemove');
   @override
-  void tuningTestStart() => check('tuningTestStart');
+  void tuningSetSpeaker(bool speaker) => check('tuningSetSpeaker $speaker');
+  @override
+  Future<void> tuningTestStart() async => check('tuningTestStart');
   @override
   void tuningTestPlay(bool sideB) => check('tuningTestPlay $sideB');
   @override
-  void tuningTestAnswer(TuningAnswerDto answer) =>
+  Future<void> tuningTestAnswer(TuningAnswerDto answer) async =>
       check('tuningTestAnswer ${answer.name}');
   @override
   void tuningTestUndo() => check('tuningTestUndo');
   @override
   void tuningTestCancel() => check('tuningTestCancel');
+  @override
+  void hearingStart() => check('hearingStart');
+  int beepsLeft = 2;
+  @override
+  Uint8List? hearingBeep() => beepsLeft == 0 ? null : Uint8List(beepsLeft);
+  @override
+  void hearingAnswer(bool heard) {
+    check('hearingAnswer $heard');
+    beepsLeft--;
+  }
+
+  @override
+  void hearingCancel() => check('hearingCancel');
+  @override
+  void hearingSetEnabled(bool on) => check('hearingSetEnabled $on');
+  @override
+  void hearingRemove() => check('hearingRemove');
+  @override
+  void loudnessPlayed(double secs, double? volumeDb) =>
+      check('loudnessPlayed $secs $volumeDb');
+  @override
+  void loudnessSetWarnings(bool on, double limitDb) =>
+      check('loudnessSetWarnings $on $limitDb');
+  @override
+  void loudnessDismiss() => check('loudnessDismiss');
 
   CreditsDto? creditsReply;
   @override
@@ -301,6 +339,7 @@ class FakePort implements EnginePort {
 class FakeBackend implements PlayerBackend {
   final events$ = StreamController<BackendEvent>.broadcast();
   double? volume;
+  int pauses = 0;
   @override
   Stream<BackendEvent> get events => events$.stream;
   @override
@@ -315,7 +354,7 @@ class FakeBackend implements PlayerBackend {
   @override
   Future<void> play() async {}
   @override
-  Future<void> pause() async {}
+  Future<void> pause() async => pauses++;
   @override
   Future<void> seek(Duration position) async {}
   @override
@@ -930,6 +969,7 @@ void main() {
           estimate: false,
           device: 'Buds',
           target: 'Ref',
+          mine: false,
           sources: ['x'],
           beforeDb: 3,
           afterDb: 1,
@@ -942,6 +982,23 @@ void main() {
           focus: TuningFocusDto.finalCheck,
           sideB: true,
         ),
+        hasTaste: true,
+        speaker: false,
+        hearing: HearingDto(
+          saved: true,
+          enabled: true,
+          steps: 8,
+          rightEar: false,
+          largeDifference: false,
+          problem: HearingProblemDto.tooQuiet,
+        ),
+        loudness: LoudnessDto(
+          on_: true,
+          limitDb: 85,
+          levelDb: 91,
+          weekShare: 0.5,
+          warning: LoudnessWarningDto.tooLoud,
+        ),
       ),
     );
     await settle();
@@ -950,6 +1007,50 @@ void main() {
     expect(t.current?.target, 'Ref');
     expect(t.test?.focus, TuningFocus.finalCheck);
     expect(t.test?.side, TuningSide.b);
+    expect(t.hasTaste, isTrue);
+    expect(api.hearing.current.problem, HearingProblem.tooQuiet);
+    expect(api.loudness.current.levelDb, 91);
+    expect(api.loudness.current.warning, LoudnessWarning.tooLoud);
+  });
+
+  test('a hearing check pauses the music and plays each beep', () async {
+    final beeps = FakeBeeps();
+    final api = EngineAppApi(port, player: backend, beeps: beeps);
+    final c = api.commands;
+    await c.startHearingCheck(commandId: '1');
+    await c.answerHearingCheck(commandId: '2', heard: true);
+    await c.replayHearingBeep(commandId: '3');
+    await c.answerHearingCheck(commandId: '4', heard: false);
+    // The check ended with the last answer: nothing more to play.
+    expect(beeps.heard, [2, 1, 1]);
+    expect(beeps.stops, 1);
+    expect(backend.pauses, 1);
+    expect(
+      port.calls,
+      containsAllInOrder([
+        'hearingStart',
+        'hearingAnswer true',
+        'hearingAnswer false',
+      ]),
+    );
+  });
+
+  test('loudness reaches the engine and its warnings can be set', () async {
+    api.onLoudness(10, -12);
+    await api.commands.setLoudnessWarnings(
+      commandId: '1',
+      on: true,
+      limitDb: 80,
+    );
+    await api.commands.dismissLoudnessWarning(commandId: '2');
+    expect(
+      port.calls,
+      containsAllInOrder([
+        'loudnessPlayed 10.0 -12.0',
+        'loudnessSetWarnings true 80.0',
+        'loudnessDismiss',
+      ]),
+    );
   });
 
   test('an empty headphone search guesses the connected device', () async {
@@ -985,7 +1086,7 @@ void main() {
       port.calls,
       containsAllInOrder([
         'tuningSuggest Buds inEar',
-        'tuningApply Buds Ref',
+        'tuningApply Buds Ref false',
         'tuningSetMode transparency',
         'tuningTestPlay true',
         'tuningTestAnswer same',

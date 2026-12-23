@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:app_api/app_api.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,9 @@ abstract interface class OutputEvents {
 
   /// After a device connects or disconnects.
   Stream<OutputDevice> get changes;
+
+  /// How far the phone's music volume is below full, in dB. Null if unknown.
+  Future<double?> volumeDb();
 }
 
 /// The Android side (OutputChannel.kt).
@@ -30,6 +34,9 @@ class SystemOutputEvents implements OutputEvents {
   @override
   Future<OutputDevice?> current() async =>
       parse(await channel.invokeMethod<Object?>('current'));
+
+  @override
+  Future<double?> volumeDb() => channel.invokeMethod<double>('volumeDb');
 
   static OutputDevice? parse(Object? v) => switch (v) {
     {
@@ -84,5 +91,57 @@ class OutputWatcher {
     for (final s in _subs) {
       await s.cancel();
     }
+  }
+}
+
+/// Reports how loud the phone is set while music plays, for the loudness warnings.
+/// `volumeDb` is null when it stops.
+class LoudnessWatcher {
+  LoudnessWatcher(
+    this._events,
+    Read<Playback> playback,
+    this._report, {
+    this.every = const Duration(seconds: 10),
+  }) {
+    _sub = playback.changes.listen(_onPlayback);
+  }
+
+  final OutputEvents _events;
+  final void Function(double secs, double? volumeDb) _report;
+  final Duration every;
+  late final StreamSubscription<Object?> _sub;
+  Timer? _timer;
+  int _volume = 100;
+
+  void _onPlayback(Playback p) {
+    _volume = p.volume;
+    final playing = p.status == Status.playing;
+    if (playing == (_timer != null)) return;
+    _timer?.cancel();
+    _timer = playing
+        ? Timer.periodic(every, (_) => unawaited(_sample()))
+        : null;
+    if (!playing) _report(0, null);
+  }
+
+  Future<void> _sample() async {
+    final double? phone;
+    try {
+      phone = await _events.volumeDb();
+    } on PlatformException {
+      return; // Try again at the next one.
+    }
+    if (_timer == null) return;
+    // The player's own volume is a cubic curve (mpv's).
+    final app = _volume > 0 ? 60 * log(_volume / 100) / ln10 : null;
+    _report(
+      every.inMilliseconds / 1000,
+      phone == null || app == null ? null : phone + app,
+    );
+  }
+
+  Future<void> dispose() {
+    _timer?.cancel();
+    return _sub.cancel();
   }
 }

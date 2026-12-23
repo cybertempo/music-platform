@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../src/rust/api/browse.dart' as rust_browse;
 import '../src/rust/api/browse.dart'
     show AlbumDto, ArtistDto, HomeDto, PlaylistDto;
@@ -48,6 +50,10 @@ export '../src/rust/api/tuning.dart'
         HeadphoneDto,
         HeadphoneFormDto,
         HeadphoneSuggestionDto,
+        HearingDto,
+        HearingProblemDto,
+        LoudnessDto,
+        LoudnessWarningDto,
         SavedTuningDto,
         TuningAnswerDto,
         TuningDto,
@@ -127,16 +133,30 @@ abstract interface class EnginePort {
     String? device,
     HeadphoneFormDto form,
   );
-  Future<void> tuningApply(String? device, String? target);
+  Future<void> tuningApply(String? device, String? target, bool mine);
   void tuningSetEnabled(bool on);
   void tuningSetMode(TuningModeDto mode);
   void tuningCompare(bool original);
   void tuningRemove();
-  void tuningTestStart();
+  void tuningSetSpeaker(bool speaker);
+  Future<void> tuningTestStart();
   void tuningTestPlay(bool sideB);
-  void tuningTestAnswer(TuningAnswerDto answer);
+  Future<void> tuningTestAnswer(TuningAnswerDto answer);
   void tuningTestUndo();
   void tuningTestCancel();
+  void hearingStart();
+
+  /// The current question's sound as a WAV file, or null when no check runs.
+  Uint8List? hearingBeep();
+  void hearingAnswer(bool heard);
+  void hearingCancel();
+  void hearingSetEnabled(bool on);
+  void hearingRemove();
+
+  /// Music played for the last [secs] this far below full volume; null: nothing did.
+  void loudnessPlayed(double secs, double? volumeDb);
+  void loudnessSetWarnings(bool on, double limitDb);
+  void loudnessDismiss();
 }
 
 class FrbEnginePort implements EnginePort {
@@ -291,8 +311,8 @@ class FrbEnginePort implements EnginePort {
     HeadphoneFormDto form,
   ) => rust_tuning.tuningSuggest(device: device, form: form);
   @override
-  Future<void> tuningApply(String? device, String? target) =>
-      rust_tuning.tuningApply(device: device, target: target);
+  Future<void> tuningApply(String? device, String? target, bool mine) =>
+      rust_tuning.tuningApply(device: device, target: target, mine: mine);
   @override
   void tuningSetEnabled(bool on) => rust_tuning.tuningSetEnabled(on_: on);
   @override
@@ -304,14 +324,37 @@ class FrbEnginePort implements EnginePort {
   @override
   void tuningRemove() => rust_tuning.tuningRemove();
   @override
-  void tuningTestStart() => rust_tuning.tuningTestStart();
+  void tuningSetSpeaker(bool speaker) =>
+      rust_tuning.tuningSetSpeaker(speaker: speaker);
+  @override
+  Future<void> tuningTestStart() => rust_tuning.tuningTestStart();
   @override
   void tuningTestPlay(bool sideB) => rust_tuning.tuningTestPlay(sideB: sideB);
   @override
-  void tuningTestAnswer(TuningAnswerDto answer) =>
+  Future<void> tuningTestAnswer(TuningAnswerDto answer) =>
       rust_tuning.tuningTestAnswer(answer: answer);
   @override
   void tuningTestUndo() => rust_tuning.tuningTestUndo();
   @override
   void tuningTestCancel() => rust_tuning.tuningTestCancel();
+  @override
+  void hearingStart() => rust_tuning.hearingStart();
+  @override
+  Uint8List? hearingBeep() => rust_tuning.hearingBeep();
+  @override
+  void hearingAnswer(bool heard) => rust_tuning.hearingAnswer(heard: heard);
+  @override
+  void hearingCancel() => rust_tuning.hearingCancel();
+  @override
+  void hearingSetEnabled(bool on) => rust_tuning.hearingSetEnabled(on_: on);
+  @override
+  void hearingRemove() => rust_tuning.hearingRemove();
+  @override
+  void loudnessPlayed(double secs, double? volumeDb) =>
+      rust_tuning.loudnessPlayed(secs: secs, volumeDb: volumeDb);
+  @override
+  void loudnessSetWarnings(bool on, double limitDb) =>
+      rust_tuning.loudnessSetWarnings(on_: on, limitDb: limitDb);
+  @override
+  void loudnessDismiss() => rust_tuning.loudnessDismiss();
 }

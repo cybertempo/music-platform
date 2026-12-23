@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:app_api/app_api.dart';
 
+import '../platform/beep_player.dart';
 import '../platform/crash_log.dart';
 import 'engine_app_api.dart';
 import 'engine_port.dart';
@@ -189,7 +190,8 @@ class EngineCommands extends UnsupportedCommands {
     required String commandId,
     String? device,
     String? target,
-  }) => _run(() => _e.tuningApply(device, target));
+    bool mine = false,
+  }) => _run(() => _e.tuningApply(device, target, mine));
 
   @override
   Future<Reply> setTuningEnabled({
@@ -248,6 +250,79 @@ class EngineCommands extends UnsupportedCommands {
   @override
   Future<Reply> cancelTuningTest({required String commandId}) =>
       _run(_e.tuningTestCancel);
+
+  @override
+  Future<Reply> setTuningSpeaker({
+    required String commandId,
+    required bool speaker,
+  }) => _run(() => _e.tuningSetSpeaker(speaker));
+
+  // ---- hearing check ---------------------------------------------------------------
+
+  /// Plays the current question's beep; when the check just ended, stops the last one.
+  Future<void> _beep(BeepPlayer beeps) async {
+    final wav = _e.hearingBeep();
+    await (wav == null ? beeps.stop() : beeps.play(wav));
+  }
+
+  /// Pauses the music first: it would cover the beeps.
+  @override
+  Future<Reply> startHearingCheck({required String commandId}) async {
+    final beeps = api.beeps;
+    if (beeps == null) return unsupported;
+    return _run(() async {
+      _e.hearingStart();
+      await api.player.pause();
+      await _beep(beeps);
+    });
+  }
+
+  @override
+  Future<Reply> replayHearingBeep({required String commandId}) async {
+    final beeps = api.beeps;
+    return beeps == null ? unsupported : _run(() => _beep(beeps));
+  }
+
+  @override
+  Future<Reply> answerHearingCheck({
+    required String commandId,
+    required bool heard,
+  }) async {
+    final beeps = api.beeps;
+    if (beeps == null) return unsupported;
+    return _run(() async {
+      _e.hearingAnswer(heard);
+      await _beep(beeps);
+    });
+  }
+
+  @override
+  Future<Reply> cancelHearingCheck({required String commandId}) =>
+      _run(() async {
+        _e.hearingCancel();
+        await api.beeps?.stop();
+      });
+
+  @override
+  Future<Reply> setHearingHelp({required String commandId, required bool on}) =>
+      _run(() => _e.hearingSetEnabled(on));
+
+  @override
+  Future<Reply> removeHearingCheck({required String commandId}) =>
+      _run(_e.hearingRemove);
+
+  // ---- loudness --------------------------------------------------------------------
+
+  @override
+  Future<Reply> setLoudnessWarnings({
+    required String commandId,
+    required bool on,
+    required double limitDb,
+  }) => _run(() => _e.loudnessSetWarnings(on, limitDb));
+
+  @override
+  Future<Reply> dismissLoudnessWarning({required String commandId}) =>
+      _run(_e.loudnessDismiss);
 
   // ---- playback ------------------------------------------------------------------
 

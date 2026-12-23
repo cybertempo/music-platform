@@ -364,20 +364,23 @@ enum TuningAnswer { a, b, same }
 
 enum HeadphoneForm { inEar, earbud, overEar }
 
-/// `estimate`: made from the listening test, so never call it a match. `target` null:
-/// neutral, or for an estimate the listener's own taste. `beforeDb` and `afterDb`: how
+/// `estimate`: made from the listening test on a device nobody measured, so never call
+/// it a match. `mine`: aims for the listener's own sound. `target` null and not `mine`:
+/// neutral. `beforeDb` and `afterDb`: how
 /// far the device is from the target without and with the tuning, on paper.
 typedef SavedTuning = ({
   bool estimate,
   String? device,
   String? target,
+  bool mine,
   List<String> sources,
   double? beforeDb,
   double? afterDb,
   bool bassLimited,
 });
 
-/// `round` counts from 0 and can skip ahead; `side` is what is playing.
+/// `round` counts from 0. `rounds` is the most there can be; the test often ends
+/// sooner. `side` is what is playing.
 typedef TuningTest = ({
   int round,
   int rounds,
@@ -387,6 +390,8 @@ typedef TuningTest = ({
 
 /// The tuning of the selected output. `comparing`: the original is playing at matched
 /// loudness. `lastTestApplied`: false when the original sound won the listening test.
+/// `hasTaste`: the listener's own sound is known and can go on any measured device.
+/// `speaker`: they said this output is a speaker, not headphones.
 typedef Tuning = ({
   TuningMode mode,
   bool enabled,
@@ -395,6 +400,41 @@ typedef Tuning = ({
   List<TuningMode> savedModes,
   TuningTest? test,
   bool? lastTestApplied,
+  bool hasTaste,
+  bool speaker,
+});
+
+/// Why a hearing check gave no result. `tooLoud` and `tooQuiet`: change the phone's
+/// volume and start again. `guessing`: beeps were "heard" that never played.
+enum HearingProblem { tooLoud, tooQuiet, guessing }
+
+/// The hearing check. Not a medical test. `step` is null when none is running;
+/// `rightEar` is the ear being tested. `helps`: how the last one ended: whether the
+/// ears differ enough to change the sound. `largeDifference`: suggest checking the
+/// fit, repeating it, and an audiologist if it stays.
+typedef HearingCheck = ({
+  bool saved,
+  bool enabled,
+  int? step,
+  int steps,
+  bool rightEar,
+  bool? helps,
+  bool largeDifference,
+  HearingProblem? problem,
+});
+
+enum LoudnessWarning { tooLoud, weekUsedUp }
+
+/// How loud the listening is, as an estimate: never call a level safe. `levelDb` null:
+/// nothing plays into the listener's ears. `weekShare`: the part of a week's safe
+/// listening used in the last seven days, over 1 when it is used up. `warning` stays
+/// until dismissed.
+typedef Loudness = ({
+  bool on,
+  double limitDb,
+  double? levelDb,
+  double weekShare,
+  LoudnessWarning? warning,
 });
 typedef Headphone = ({String name, HeadphoneForm form, String source});
 
@@ -804,6 +844,8 @@ abstract interface class AppApi {
   Read<Eq> get eq;
   Read<Tuning> get tuning;
   Read<TuningChoices> get tuningChoices;
+  Read<HearingCheck> get hearing;
+  Read<Loudness> get loudness;
   Read<List<SourceStatus>> get sources;
   Read<Session> get session;
   Read<Connectivity> get connectivity;
@@ -1360,6 +1402,7 @@ abstract interface class Commands {
     required String commandId,
     String? device,
     String? target,
+    bool mine = false,
   });
   Future<Reply> setTuningEnabled({required String commandId, required bool on});
   Future<Reply> setTuningMode({
@@ -1382,6 +1425,25 @@ abstract interface class Commands {
   });
   Future<Reply> undoTuningTestAnswer({required String commandId});
   Future<Reply> cancelTuningTest({required String commandId});
+  Future<Reply> setTuningSpeaker({
+    required String commandId,
+    required bool speaker,
+  });
+  Future<Reply> startHearingCheck({required String commandId});
+  Future<Reply> replayHearingBeep({required String commandId});
+  Future<Reply> answerHearingCheck({
+    required String commandId,
+    required bool heard,
+  });
+  Future<Reply> cancelHearingCheck({required String commandId});
+  Future<Reply> setHearingHelp({required String commandId, required bool on});
+  Future<Reply> removeHearingCheck({required String commandId});
+  Future<Reply> setLoudnessWarnings({
+    required String commandId,
+    required bool on,
+    required double limitDb,
+  });
+  Future<Reply> dismissLoudnessWarning({required String commandId});
   Future<Reply> like({required String commandId, required String trackId});
   Future<Reply> unlike({required String commandId, required String trackId});
   Future<Reply> likeAspect({

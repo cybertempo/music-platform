@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:app_api/app_api.dart';
 
+import '../platform/beep_player.dart';
 import '../platform/crash_log.dart';
 import '../player/player_backend.dart';
 import '../update/updater.dart';
@@ -25,6 +26,7 @@ class EngineAppApi implements AppApi {
     this.searchPause = const Duration(milliseconds: 400),
     this.crashEntries,
     this.exportText,
+    this.beeps,
     this.appVersion = '',
     this.osLabel = '',
   }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
@@ -53,6 +55,9 @@ class EngineAppApi implements AppApi {
   /// desktop. Returns false if they cancel. The report never leaves the device
   /// by itself.
   final Future<bool> Function(String text)? exportText;
+
+  /// Plays the hearing check's beeps. Null: the check is unsupported.
+  final BeepPlayer? beeps;
   final String appVersion;
   final String osLabel;
   @override
@@ -93,7 +98,7 @@ class EngineAppApi implements AppApi {
     );
     _subs.add(
       port.tuningEvents().listen(
-        (t) => tuningValue.set(tuningView(t)),
+        onTuning,
         onError: (Object e) =>
             noticeWarning('Headphone tuning unavailable: $e'),
       ),
@@ -806,6 +811,8 @@ class EngineAppApi implements AppApi {
     savedModes: const [],
     test: null,
     lastTestApplied: null,
+    hasTaste: false,
+    speaker: false,
   ));
   @override
   Read<Tuning> get tuning => tuningValue;
@@ -837,6 +844,69 @@ class EngineAppApi implements AppApi {
     ));
   }
 
+  late final hearingValue = Value<HearingCheck>((
+    saved: false,
+    enabled: false,
+    step: null,
+    steps: 0,
+    rightEar: false,
+    helps: null,
+    largeDifference: false,
+    problem: null,
+  ));
+  @override
+  Read<HearingCheck> get hearing => hearingValue;
+  late final loudnessValue = Value<Loudness>((
+    on: true,
+    limitDb: 85,
+    levelDb: null,
+    weekShare: 0,
+    warning: null,
+  ));
+  @override
+  Read<Loudness> get loudness => loudnessValue;
+
+  void onTuning(TuningDto t) {
+    tuningValue.set(tuningView(t));
+    hearingValue.set(hearingView(t.hearing));
+    loudnessValue.set((
+      on: t.loudness.on_,
+      limitDb: t.loudness.limitDb,
+      levelDb: t.loudness.levelDb,
+      weekShare: t.loudness.weekShare,
+      warning: switch (t.loudness.warning) {
+        null => null,
+        LoudnessWarningDto.tooLoud => LoudnessWarning.tooLoud,
+        LoudnessWarningDto.weekUsedUp => LoudnessWarning.weekUsedUp,
+      },
+    ));
+  }
+
+  /// The shell reports how loud the phone was set while music played.
+  void onLoudness(double secs, double? volumeDb) {
+    try {
+      port.loudnessPlayed(secs, volumeDb);
+    } on BridgeError catch (e) {
+      noticeWarning('Loudness warnings unavailable: ${e.message}');
+    }
+  }
+
+  static HearingCheck hearingView(HearingDto h) => (
+    saved: h.saved,
+    enabled: h.enabled,
+    step: h.step,
+    steps: h.steps,
+    rightEar: h.rightEar,
+    helps: h.lastHelps,
+    largeDifference: h.largeDifference,
+    problem: switch (h.problem) {
+      null => null,
+      HearingProblemDto.tooLoud => HearingProblem.tooLoud,
+      HearingProblemDto.tooQuiet => HearingProblem.tooQuiet,
+      HearingProblemDto.guessing => HearingProblem.guessing,
+    },
+  );
+
   static Tuning tuningView(TuningDto t) => (
     mode: _mode(t.mode),
     enabled: t.enabled,
@@ -847,6 +917,7 @@ class EngineAppApi implements AppApi {
         estimate: c.estimate,
         device: c.device,
         target: c.target,
+        mine: c.mine,
         sources: c.sources,
         beforeDb: c.beforeDb,
         afterDb: c.afterDb,
@@ -870,6 +941,8 @@ class EngineAppApi implements AppApi {
       ),
     },
     lastTestApplied: t.lastTestApplied,
+    hasTaste: t.hasTaste,
+    speaker: t.speaker,
   );
 
   static TuningMode _mode(TuningModeDto m) => switch (m) {

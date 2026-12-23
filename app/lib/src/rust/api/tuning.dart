@@ -8,9 +8,9 @@ import 'dto.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `run`, `tuning`
+// These functions are ignored because they are not marked as `pub`: `run`, `saved`, `seed`, `tuning`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppHost`, `Tuning`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `changed`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `play_through`, `save`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `changed`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `play_through`, `save_listening`, `save`
 
 /// The tuning now and after every change. A new listener means a new player (the app's
 /// screens can restart while the engine lives on), so the filters are sent again. If
@@ -47,12 +47,17 @@ Future<List<HeadphoneSuggestionDto>> tuningSuggest({
   form: form,
 );
 
-/// Tunes the current output and mode. No `target` means neutral (or the plain
-/// listening-test result); no `device` means it isn't in the database.
-Future<void> tuningApply({String? device, String? target}) => RustLib
-    .instance
-    .api
-    .crateApiTuningTuningApply(device: device, target: target);
+/// Tunes the current output and mode. `mine` aims for the listener's own sound; without
+/// it, no `target` means neutral. No `device` means it isn't in the database.
+Future<void> tuningApply({
+  String? device,
+  String? target,
+  required bool mine,
+}) => RustLib.instance.api.crateApiTuningTuningApply(
+  device: device,
+  target: target,
+  mine: mine,
+);
 
 void tuningSetEnabled({required bool on_}) =>
     RustLib.instance.api.crateApiTuningTuningSetEnabled(on_: on_);
@@ -66,18 +71,55 @@ void tuningCompare({required bool original}) =>
 
 void tuningRemove() => RustLib.instance.api.crateApiTuningTuningRemove();
 
-void tuningTestStart() => RustLib.instance.api.crateApiTuningTuningTestStart();
+/// The output is a speaker: no hearing help and no loudness warnings.
+void tuningSetSpeaker({required bool speaker}) =>
+    RustLib.instance.api.crateApiTuningTuningSetSpeaker(speaker: speaker);
+
+Future<void> tuningTestStart() =>
+    RustLib.instance.api.crateApiTuningTuningTestStart();
 
 void tuningTestPlay({required bool sideB}) =>
     RustLib.instance.api.crateApiTuningTuningTestPlay(sideB: sideB);
 
-void tuningTestAnswer({required TuningAnswerDto answer}) =>
+/// Not sync: choosing the next question takes long enough to skip a frame.
+Future<void> tuningTestAnswer({required TuningAnswerDto answer}) =>
     RustLib.instance.api.crateApiTuningTuningTestAnswer(answer: answer);
 
 void tuningTestUndo() => RustLib.instance.api.crateApiTuningTuningTestUndo();
 
 void tuningTestCancel() =>
     RustLib.instance.api.crateApiTuningTuningTestCancel();
+
+void hearingStart() => RustLib.instance.api.crateApiTuningHearingStart();
+
+/// The sound for the current question as a WAV file, or `None` when no check runs. It
+/// must play without filters, at the phone's volume.
+Uint8List? hearingBeep() => RustLib.instance.api.crateApiTuningHearingBeep();
+
+void hearingAnswer({required bool heard}) =>
+    RustLib.instance.api.crateApiTuningHearingAnswer(heard: heard);
+
+void hearingCancel() => RustLib.instance.api.crateApiTuningHearingCancel();
+
+void hearingSetEnabled({required bool on_}) =>
+    RustLib.instance.api.crateApiTuningHearingSetEnabled(on_: on_);
+
+void hearingRemove() => RustLib.instance.api.crateApiTuningHearingRemove();
+
+/// Music played for the last `secs` with the volume this far below full, or nothing
+/// did (`None`). The shell reports it every few seconds.
+void loudnessPlayed({required double secs, double? volumeDb}) => RustLib
+    .instance
+    .api
+    .crateApiTuningLoudnessPlayed(secs: secs, volumeDb: volumeDb);
+
+void loudnessSetWarnings({required bool on_, required double limitDb}) =>
+    RustLib.instance.api.crateApiTuningLoudnessSetWarnings(
+      on_: on_,
+      limitDb: limitDb,
+    );
+
+void loudnessDismiss() => RustLib.instance.api.crateApiTuningLoudnessDismiss();
 
 class HeadphoneDto {
   final String name;
@@ -136,11 +178,110 @@ class HeadphoneSuggestionDto {
           bassLimited == other.bassLimited;
 }
 
+class HearingDto {
+  final bool saved;
+  final bool enabled;
+
+  /// Pitches done while a check runs; `None` when none does.
+  final int? step;
+  final int steps;
+  final bool rightEar;
+
+  /// How the last check ended: whether it changes the sound, or what went wrong.
+  final bool? lastHelps;
+  final bool largeDifference;
+  final HearingProblemDto? problem;
+
+  const HearingDto({
+    required this.saved,
+    required this.enabled,
+    this.step,
+    required this.steps,
+    required this.rightEar,
+    this.lastHelps,
+    required this.largeDifference,
+    this.problem,
+  });
+
+  @override
+  int get hashCode =>
+      saved.hashCode ^
+      enabled.hashCode ^
+      step.hashCode ^
+      steps.hashCode ^
+      rightEar.hashCode ^
+      lastHelps.hashCode ^
+      largeDifference.hashCode ^
+      problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HearingDto &&
+          runtimeType == other.runtimeType &&
+          saved == other.saved &&
+          enabled == other.enabled &&
+          step == other.step &&
+          steps == other.steps &&
+          rightEar == other.rightEar &&
+          lastHelps == other.lastHelps &&
+          largeDifference == other.largeDifference &&
+          problem == other.problem;
+}
+
+enum HearingProblemDto { tooLoud, tooQuiet, guessing }
+
+class LoudnessDto {
+  final bool on_;
+  final double limitDb;
+
+  /// An estimate; `None` when nothing plays into the listener's ears.
+  final double? levelDb;
+
+  /// Part of a week's safe listening used in the last seven days.
+  final double weekShare;
+  final LoudnessWarningDto? warning;
+
+  const LoudnessDto({
+    required this.on_,
+    required this.limitDb,
+    this.levelDb,
+    required this.weekShare,
+    this.warning,
+  });
+
+  @override
+  int get hashCode =>
+      on_.hashCode ^
+      limitDb.hashCode ^
+      levelDb.hashCode ^
+      weekShare.hashCode ^
+      warning.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LoudnessDto &&
+          runtimeType == other.runtimeType &&
+          on_ == other.on_ &&
+          limitDb == other.limitDb &&
+          levelDb == other.levelDb &&
+          weekShare == other.weekShare &&
+          warning == other.warning;
+}
+
+enum LoudnessWarningDto { tooLoud, weekUsedUp }
+
 class SavedTuningDto {
   /// From the listening test, not from measurements.
   final bool estimate;
   final String? device;
+
+  /// The headphone it imitates; `None` for neutral or the listener's own sound.
   final String? target;
+
+  /// Aims for the listener's own sound, from the listening test.
+  final bool mine;
 
   /// Who measured the headphones, for the credit line.
   final List<String> sources;
@@ -152,6 +293,7 @@ class SavedTuningDto {
     required this.estimate,
     this.device,
     this.target,
+    required this.mine,
     required this.sources,
     this.beforeDb,
     this.afterDb,
@@ -163,6 +305,7 @@ class SavedTuningDto {
       estimate.hashCode ^
       device.hashCode ^
       target.hashCode ^
+      mine.hashCode ^
       sources.hashCode ^
       beforeDb.hashCode ^
       afterDb.hashCode ^
@@ -176,6 +319,7 @@ class SavedTuningDto {
           estimate == other.estimate &&
           device == other.device &&
           target == other.target &&
+          mine == other.mine &&
           sources == other.sources &&
           beforeDb == other.beforeDb &&
           afterDb == other.afterDb &&
@@ -195,6 +339,14 @@ class TuningDto {
   /// The last test's tuning was applied (`true`) or the original won (`false`).
   final bool? lastTestApplied;
 
+  /// The listener's own sound is known and can go on any measured device.
+  final bool hasTaste;
+
+  /// The listener marked this output as a speaker.
+  final bool speaker;
+  final HearingDto hearing;
+  final LoudnessDto loudness;
+
   const TuningDto({
     required this.mode,
     required this.enabled,
@@ -203,6 +355,10 @@ class TuningDto {
     required this.savedModes,
     this.test,
     this.lastTestApplied,
+    required this.hasTaste,
+    required this.speaker,
+    required this.hearing,
+    required this.loudness,
   });
 
   @override
@@ -213,7 +369,11 @@ class TuningDto {
       current.hashCode ^
       savedModes.hashCode ^
       test.hashCode ^
-      lastTestApplied.hashCode;
+      lastTestApplied.hashCode ^
+      hasTaste.hashCode ^
+      speaker.hashCode ^
+      hearing.hashCode ^
+      loudness.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -226,7 +386,11 @@ class TuningDto {
           current == other.current &&
           savedModes == other.savedModes &&
           test == other.test &&
-          lastTestApplied == other.lastTestApplied;
+          lastTestApplied == other.lastTestApplied &&
+          hasTaste == other.hasTaste &&
+          speaker == other.speaker &&
+          hearing == other.hearing &&
+          loudness == other.loudness;
 }
 
 enum TuningFocusDto { bass, voices, treble, warmth, finalCheck }

@@ -836,6 +836,7 @@ class UnsupportedCommands implements Commands {
     required String commandId,
     String? device,
     String? target,
+    bool mine = false,
   }) async => unsupported;
 
   @override
@@ -881,6 +882,51 @@ class UnsupportedCommands implements Commands {
 
   @override
   Future<Reply> cancelTuningTest({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> setTuningSpeaker({
+    required String commandId,
+    required bool speaker,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> startHearingCheck({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> replayHearingBeep({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> answerHearingCheck({
+    required String commandId,
+    required bool heard,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> cancelHearingCheck({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> setHearingHelp({
+    required String commandId,
+    required bool on,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> removeHearingCheck({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> setLoudnessWarnings({
+    required String commandId,
+    required bool on,
+    required double limitDb,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> dismissLoudnessWarning({required String commandId}) async =>
       unsupported;
 
   @override

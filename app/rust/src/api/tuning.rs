@@ -7,9 +7,11 @@ use music_core::FilterSegment;
 use music_engine::{Engine, runtime};
 use music_tuning::client::{Client, Error as ClientError};
 use music_tuning::db::{Form, Model};
+use music_tuning::hearing::{self, HearingCheck, Problem};
 use music_tuning::listen::{Answer, Focus};
-use music_tuning::profiles::{Basis, Mode, Profiles, Saved};
-use music_tuning::service::{Error, Host, Output, Service, Side, TestResult, View};
+use music_tuning::profiles::{Basis, Mode, Profiles, Saved, Target};
+use music_tuning::safety::{Listening, Warning};
+use music_tuning::service::{CheckResult, Error, Host, Output, Service, Side, TestResult, View};
 use music_tuning::{TuningFilter, refs::Suggestion};
 use tokio::sync::watch;
 
@@ -19,6 +21,7 @@ use super::info::online_info_enabled;
 use crate::frb_generated::StreamSink;
 
 const PROFILES_KEY: &str = "tuning.profiles";
+const LISTENING_KEY: &str = "tuning.listening";
 const SEARCH_LIMIT: usize = 50;
 
 #[derive(Debug, Clone, Copy)]
@@ -56,7 +59,10 @@ pub struct SavedTuningDto {
     /// From the listening test, not from measurements.
     pub estimate: bool,
     pub device: Option<String>,
+    /// The headphone it imitates; `None` for neutral or the listener's own sound.
     pub target: Option<String>,
+    /// Aims for the listener's own sound, from the listening test.
+    pub mine: bool,
     /// Who measured the headphones, for the credit line.
     pub sources: Vec<String>,
     pub before_db: Option<f64>,
@@ -72,6 +78,44 @@ pub struct TuningTestDto {
     pub side_b: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum HearingProblemDto {
+    TooLoud,
+    TooQuiet,
+    Guessing,
+}
+
+#[derive(Debug, Clone)]
+pub struct HearingDto {
+    pub saved: bool,
+    pub enabled: bool,
+    /// Pitches done while a check runs; `None` when none does.
+    pub step: Option<u32>,
+    pub steps: u32,
+    pub right_ear: bool,
+    /// How the last check ended: whether it changes the sound, or what went wrong.
+    pub last_helps: Option<bool>,
+    pub large_difference: bool,
+    pub problem: Option<HearingProblemDto>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum LoudnessWarningDto {
+    TooLoud,
+    WeekUsedUp,
+}
+
+#[derive(Debug, Clone)]
+pub struct LoudnessDto {
+    pub on: bool,
+    pub limit_db: f64,
+    /// An estimate; `None` when nothing plays into the listener's ears.
+    pub level_db: Option<f64>,
+    /// Part of a week's safe listening used in the last seven days.
+    pub week_share: f64,
+    pub warning: Option<LoudnessWarningDto>,
+}
+
 #[derive(Debug, Clone)]
 pub struct TuningDto {
     pub mode: TuningModeDto,
@@ -82,6 +126,12 @@ pub struct TuningDto {
     pub test: Option<TuningTestDto>,
     /// The last test's tuning was applied (`true`) or the original won (`false`).
     pub last_test_applied: Option<bool>,
+    /// The listener's own sound is known and can go on any measured device.
+    pub has_taste: bool,
+    /// The listener marked this output as a speaker.
+    pub speaker: bool,
+    pub hearing: HearingDto,
+    pub loudness: LoudnessDto,
 }
 
 #[derive(Debug, Clone)]
@@ -118,7 +168,11 @@ impl From<&Saved> for SavedTuningDto {
         Self {
             estimate,
             device,
-            target: s.target.clone(),
+            target: match &s.target {
+                Target::Model(m) => Some(m.clone()),
+                Target::Neutral | Target::Mine => None,
+            },
+            mine: s.target == Target::Mine,
             sources,
             before_db: s.quality.map(|q| q.before_db),
             after_db: s.quality.map(|q| q.after_db),
@@ -148,6 +202,44 @@ impl From<View> for TuningDto {
                 side_b: t.side == Side::B,
             }),
             last_test_applied: v.last_test.map(|r| r == TestResult::Applied),
+            has_taste: v.listener.taste.is_some(),
+            speaker: v.profile.speaker,
+            hearing: HearingDto {
+                saved: v.listener.hearing.is_some(),
+                enabled: v.listener.hearing_on,
+                step: v.check.map(|c| c.step as u32),
+                steps: HearingCheck::STEPS as u32,
+                right_ear: v.check.is_some_and(|c| c.beep.ear == hearing::Ear::Right),
+                last_helps: match v.last_check {
+                    Some(CheckResult::Done { helps, .. }) => Some(helps),
+                    _ => None,
+                },
+                large_difference: matches!(
+                    v.last_check,
+                    Some(CheckResult::Done {
+                        large_difference: true,
+                        ..
+                    })
+                ),
+                problem: match v.last_check {
+                    Some(CheckResult::Failed(p)) => Some(match p {
+                        Problem::TooLoud => HearingProblemDto::TooLoud,
+                        Problem::TooQuiet => HearingProblemDto::TooQuiet,
+                        Problem::Guessing => HearingProblemDto::Guessing,
+                    }),
+                    _ => None,
+                },
+            },
+            loudness: LoudnessDto {
+                on: v.safety.on,
+                limit_db: v.safety.limit_db,
+                level_db: v.safety.level_db,
+                week_share: v.safety.week_share,
+                warning: v.safety.warning.map(|w| match w {
+                    Warning::TooLoud => LoudnessWarningDto::TooLoud,
+                    Warning::WeekUsedUp => LoudnessWarningDto::WeekUsedUp,
+                }),
+            },
         }
     }
 }
@@ -184,7 +276,11 @@ impl From<Error> for BridgeError {
             Error::Client(ClientError::OnlineOff) => "offline",
             Error::Client(ClientError::Unexpected) => "unavailable",
             Error::UnknownModel(_) => "not_found",
-            Error::NeedsTest | Error::NoTest | Error::NoOutput => "invalid",
+            Error::NeedsTest
+            | Error::NoTest
+            | Error::NoOutput
+            | Error::NoTaste
+            | Error::NeedsHeadphones => "invalid",
             Error::Superseded => "cancelled",
         };
         Self {
@@ -211,6 +307,11 @@ impl Host for AppHost {
             tracing::error!("tuning not saved: {e}");
         }
     }
+    fn save_listening(&self, listening: &Listening) {
+        if let Err(e) = self.engine.library().set_setting(LISTENING_KEY, listening) {
+            tracing::error!("listening time not saved: {e}");
+        }
+    }
     fn changed(&self) {
         self.changed.send_modify(|n| *n += 1);
     }
@@ -227,15 +328,8 @@ fn tuning() -> Result<&'static Tuning, BridgeError> {
         return Ok(t);
     }
     let engine = engine()?.clone();
-    // Unreadable settings must not keep the app from playing: start with none.
-    let profiles = engine
-        .library()
-        .setting(PROFILES_KEY)
-        .unwrap_or_else(|e| {
-            tracing::warn!("saved tunings not read: {e}");
-            None
-        })
-        .unwrap_or_default();
+    let profiles: Profiles = saved(&engine, PROFILES_KEY);
+    let listening: Listening = saved(&engine, LISTENING_KEY);
     let client = Client::new(engine.env().cache_dir.join("tuning")).map_err(Error::from)?;
     let (tx, rx) = watch::channel(0);
     let host = AppHost {
@@ -243,9 +337,27 @@ fn tuning() -> Result<&'static Tuning, BridgeError> {
         changed: tx,
     };
     Ok(T.get_or_init(|| Tuning {
-        service: Service::new(client, host, profiles),
+        service: Service::new(client, host, profiles, listening),
         changed: rx,
     }))
+}
+
+/// Unreadable settings must not keep the app from playing: start with none.
+fn saved<T: Default + serde::de::DeserializeOwned>(engine: &Engine, key: &str) -> T {
+    engine
+        .library()
+        .setting(key)
+        .unwrap_or_else(|e| {
+            tracing::warn!("{key} not read: {e}");
+            None
+        })
+        .unwrap_or_default()
+}
+
+fn seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64)
 }
 
 /// Runs a lookup on the engine's runtime (FRB's async executor is not tokio).
@@ -329,14 +441,20 @@ pub async fn tuning_suggest(
         .collect())
 }
 
-/// Tunes the current output and mode. No `target` means neutral (or the plain
-/// listening-test result); no `device` means it isn't in the database.
+/// Tunes the current output and mode. `mine` aims for the listener's own sound; without
+/// it, no `target` means neutral. No `device` means it isn't in the database.
 pub async fn tuning_apply(
     device: Option<String>,
     target: Option<String>,
+    mine: bool,
 ) -> Result<(), BridgeError> {
+    let target = match target {
+        _ if mine => Target::Mine,
+        Some(model) => Target::Model(model),
+        None => Target::Neutral,
+    };
     run(|s, online| async move {
-        s.imitate(device.as_deref(), target.as_deref(), online)
+        s.imitate(device.as_deref(), &target, online)
             .await
             .map(|_| ())
     })
@@ -368,12 +486,14 @@ pub fn tuning_remove() -> Result<(), BridgeError> {
     Ok(tuning()?.service.remove()?)
 }
 
+/// The output is a speaker: no hearing help and no loudness warnings.
 #[flutter_rust_bridge::frb(sync)]
-pub fn tuning_test_start() -> Result<(), BridgeError> {
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64);
-    Ok(tuning()?.service.start_test(seed)?)
+pub fn tuning_set_speaker(speaker: bool) -> Result<(), BridgeError> {
+    Ok(tuning()?.service.set_speaker(speaker)?)
+}
+
+pub async fn tuning_test_start() -> Result<(), BridgeError> {
+    run(|s, online| async move { s.start_test(seed(), online).await }).await
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -382,7 +502,7 @@ pub fn tuning_test_play(side_b: bool) -> Result<(), BridgeError> {
     Ok(tuning()?.service.play_side(side)?)
 }
 
-#[flutter_rust_bridge::frb(sync)]
+/// Not sync: choosing the next question takes long enough to skip a frame.
 pub fn tuning_test_answer(answer: TuningAnswerDto) -> Result<(), BridgeError> {
     Ok(tuning()?.service.answer(match answer {
         TuningAnswerDto::A => Answer::A,
@@ -399,4 +519,70 @@ pub fn tuning_test_undo() -> Result<(), BridgeError> {
 #[flutter_rust_bridge::frb(sync)]
 pub fn tuning_test_cancel() -> Result<(), BridgeError> {
     Ok(tuning()?.service.cancel_test()?)
+}
+
+// ---- hearing check -------------------------------------------------------------------
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn hearing_start() -> Result<(), BridgeError> {
+    Ok(tuning()?.service.start_check(seed())?)
+}
+
+/// The sound for the current question as a WAV file, or `None` when no check runs. It
+/// must play without filters, at the phone's volume.
+#[flutter_rust_bridge::frb(sync)]
+pub fn hearing_beep() -> Result<Option<Vec<u8>>, BridgeError> {
+    let check = tuning()?.service.view().check;
+    Ok(check.map(|c| hearing::wav(&c.beep)))
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn hearing_answer(heard: bool) -> Result<(), BridgeError> {
+    Ok(tuning()?.service.answer_check(heard)?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn hearing_cancel() -> Result<(), BridgeError> {
+    Ok(tuning()?.service.cancel_check()?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn hearing_set_enabled(on: bool) -> Result<(), BridgeError> {
+    Ok(tuning()?.service.set_hearing_enabled(on)?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn hearing_remove() -> Result<(), BridgeError> {
+    Ok(tuning()?.service.remove_hearing()?)
+}
+
+// ---- loudness --------------------------------------------------------------------------
+
+/// Music played for the last `secs` with the volume this far below full, or nothing
+/// did (`None`). The shell reports it every few seconds.
+#[flutter_rust_bridge::frb(sync)]
+pub fn loudness_played(secs: f64, volume_db: Option<f64>) -> Result<(), BridgeError> {
+    let service = &tuning()?.service;
+    match volume_db {
+        Some(db) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64);
+            service.played(now, secs, db);
+        }
+        None => service.stopped(),
+    }
+    Ok(())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn loudness_set_warnings(on: bool, limit_db: f64) -> Result<(), BridgeError> {
+    tuning()?.service.set_warnings(on, limit_db);
+    Ok(())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn loudness_dismiss() -> Result<(), BridgeError> {
+    tuning()?.service.dismiss_warning();
+    Ok(())
 }
