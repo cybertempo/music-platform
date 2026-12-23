@@ -73,6 +73,9 @@ class EngineAppApi implements AppApi {
   final liked = <String>{};
   final saved = <String>{};
 
+  /// Why the library couldn't be opened, if it couldn't.
+  String? libraryProblem;
+
   /// How far the player's position may drift from the clock's estimate before
   /// it is published again.
   static const positionTolerance = 300;
@@ -100,6 +103,18 @@ class EngineAppApi implements AppApi {
         onError: (Object e) => noticeWarning('Music folders unavailable: $e'),
       ),
     );
+    try {
+      libraryProblem = port.libraryProblem();
+      if (libraryProblem case final p?) {
+        noticeWarning(
+          'Your library couldn\'t be opened, so changes won\'t be kept. '
+          'Nothing in it was deleted. ($p)',
+        );
+        unawaited(refreshDiagnostics());
+      }
+    } on Object {
+      // Engine not started.
+    }
     try {
       liked.addAll(port.likedTrackIds());
       saved.addAll(port.savedTrackIds());
@@ -1219,12 +1234,17 @@ class EngineAppApi implements AppApi {
   /// One line per recorded crash, newest first; one passing line when none.
   Future<List<CrashEntry>> refreshDiagnostics() async {
     final read = crashEntries;
-    if (read == null) return const [];
-    final entries = await read();
+    final entries = read == null ? const <CrashEntry>[] : await read();
+    if (read == null && libraryProblem == null) return entries;
     diagnosticsValue.set(
       Supported(
-        List.unmodifiable(
-          entries.isEmpty
+        List.unmodifiable([
+          if (libraryProblem case final p?)
+            (
+              pass: false,
+              detail: 'Library couldn\'t be opened; changes aren\'t kept ($p)',
+            ),
+          ...entries.isEmpty
               ? [(pass: true, detail: 'No crashes recorded')]
               : [
                   for (final e in entries)
@@ -1234,7 +1254,7 @@ class EngineAppApi implements AppApi {
                           '${e.kind} · ${DateTime.fromMillisecondsSinceEpoch(e.timeMs).toLocal().toString().substring(0, 16)}',
                     ),
                 ],
-        ),
+        ]),
       ),
     );
     return entries;

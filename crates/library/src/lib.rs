@@ -240,6 +240,7 @@ impl Library {
         let conn = Connection::open(path).map_err(db)?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(db)?;
+        backup_before_upgrade(&conn, path)?;
         Self::init(conn, device)
     }
 
@@ -1126,6 +1127,26 @@ fn user_version(conn: &Connection) -> Result<u32> {
         .map_err(db)
 }
 
+/// Copies an older library to `<file>.v<N>.bak` before it is upgraded, so a
+/// failed or faulty migration never costs the listener their library. One copy
+/// per old version is kept; a new database needs none.
+fn backup_before_upgrade(conn: &Connection, path: &Path) -> Result<()> {
+    let current = user_version(conn)?;
+    if current == 0 || current >= schema::LATEST {
+        return Ok(());
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(format!(".v{current}.bak"));
+    let backup = std::path::PathBuf::from(name);
+    if backup.exists() {
+        std::fs::remove_file(&backup)?;
+    }
+    conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()])
+        .map_err(db)?;
+    tracing::info!(from = current, "library backed up before upgrading");
+    Ok(())
+}
+
 fn migrate(conn: &mut Connection) -> Result<()> {
     let current = user_version(conn)?;
     if current > schema::LATEST {
@@ -1340,4 +1361,76 @@ fn summary(conn: &Connection, id: &PlaylistId) -> Result<PlaylistSummary> {
         track_count,
         saved,
     })
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+
+    /// A library written by the first released schema, with one stored track.
+    fn first_schema_library(path: &Path) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(schema::MIGRATIONS[0]).unwrap();
+        conn.pragma_update(None, "user_version", 1).unwrap();
+        conn.execute(
+            "INSERT INTO tracks (id, json, updated_at) VALUES ('fake:a', ?1, 0)",
+            params![
+                serde_json::to_string(&Track {
+                    id: "fake:a".parse().unwrap(),
+                    title: "Old song".into(),
+                    artists: vec![],
+                    album: None,
+                    duration_ms: None,
+                    track_number: None,
+                    disc_number: None,
+                    year: None,
+                    isrc: None,
+                    artwork: vec![],
+                    bpm: None,
+                    loudness_db: None,
+                    explicit: false,
+                })
+                .unwrap()
+            ],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_old_library_is_backed_up_then_upgraded_with_its_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        first_schema_library(&path);
+
+        let lib = Library::open(&path, "mac").unwrap();
+        assert_eq!(lib.schema_version().unwrap(), schema::LATEST);
+        let id: TrackId = "fake:a".parse().unwrap();
+        assert_eq!(lib.track(&id).unwrap().unwrap().title, "Old song");
+
+        let backup = dir.path().join("library.db.v1.bak");
+        let old = Connection::open(&backup).unwrap();
+        let v: u32 = old
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, 1, "the backup is the library as it was");
+        let n: u32 = old
+            .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn a_new_or_current_library_makes_no_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        drop(Library::open(&path, "mac").unwrap());
+        drop(Library::open(&path, "mac").unwrap());
+        let backups = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".bak"))
+            .count();
+        assert_eq!(backups, 0);
+    }
 }
