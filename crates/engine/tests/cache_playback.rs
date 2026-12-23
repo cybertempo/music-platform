@@ -192,11 +192,14 @@ async fn setup(
     (dir, engine, cmds, origin, resolver)
 }
 
-/// The next Load or Stop, skipping gapless preload traffic.
+/// The next Load or Stop, skipping gapless preload traffic and the Pause that
+/// silences the old song when another is chosen.
 async fn next_load(cmds: &mut music_engine::PlayerCommands) -> PlayerCommand {
     loop {
         match cmds.0.recv().await.unwrap() {
-            PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload => continue,
+            PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload | PlayerCommand::Pause => {
+                continue;
+            }
             other => return other,
         }
     }
@@ -238,6 +241,7 @@ async fn play_seek_and_save_share_one_transfer() {
     );
 
     // Save fills the gaps and reuses what playback fetched.
+    engine.remember(&[track("a")]);
     let path = engine.save(&track("a").id).await.unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), origin.data);
     let chunks = origin.data.len().div_ceil(CHUNK as usize);
@@ -271,6 +275,7 @@ async fn an_expired_link_is_refreshed_through_the_resolvers() {
 #[tokio::test]
 async fn youtube_style_range_query_works() {
     let (_dir, engine, _cmds, origin, _r) = setup(true).await;
+    engine.remember(&[track("q")]);
     let path = engine.save(&track("q").id).await.unwrap();
     assert_eq!(std::fs::read(path).unwrap(), origin.data);
 }

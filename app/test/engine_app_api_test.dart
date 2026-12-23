@@ -187,6 +187,9 @@ class FakePort implements EnginePort {
   Future<void> previous() async => check('previous');
   @override
   Future<void> saveTrack(String id) async => check('save $id');
+  final savedIds = <String>[];
+  @override
+  List<String> savedTrackIds() => savedIds;
   @override
   Future<BigInt> queuePlayNext(String trackId, int expectedRevision) async {
     check('playNext $trackId $expectedRevision');
@@ -585,6 +588,18 @@ void main() {
     expect(api.library.current.likedSongs, isEmpty);
   });
 
+  test('saved and liked songs are listed again after a restart', () async {
+    port.savedIds.add('ytmusic:a');
+    port.likedIds.add('ytmusic:b');
+    final again = EngineAppApi(port, player: backend)..start();
+    await settle();
+    expect(
+      again.downloads.current.tiles.single.items.single.track.trackId,
+      'ytmusic:a',
+    );
+    expect(again.library.current.likedSongs.single.trackId, 'ytmusic:b');
+  });
+
   test('music folders follow the engine and the commands reach it', () async {
     port.folders$.add([
       LocalFolderDto(
@@ -856,6 +871,49 @@ void main() {
       expect((r as Rejected).reason, ErrorCode.cancelled);
     },
   );
+
+  test('a refused music permission asks for it; settings can open', () async {
+    final denied = EngineAppApi(
+      port,
+      player: backend,
+      pickFolder: () async => throw const MusicAccessDenied(),
+    )..start();
+    final r = await denied.commands.addLocalFolder(commandId: '1');
+    expect((r as Rejected).reason, ErrorCode.permission_needed);
+    expect(port.addedPaths, isEmpty);
+    expect(
+      (await denied.commands.openSystemSetting(
+        commandId: '2',
+        setting: 'localFiles',
+      ) as Rejected).reason,
+      ErrorCode.unsupported,
+    );
+
+    final opened = <String>[];
+    final withSettings = EngineAppApi(
+      port,
+      player: backend,
+      openSetting: (s) async {
+        opened.add(s);
+        return true;
+      },
+    )..start();
+    expect(
+      await withSettings.commands.openSystemSetting(
+        commandId: '3',
+        setting: 'localFiles',
+      ),
+      isA<Ack>(),
+    );
+    expect(opened, ['localFiles']);
+    expect(
+      (await withSettings.commands.openSystemSetting(
+        commandId: '4',
+        setting: 'wifi',
+      ) as Rejected).reason,
+      ErrorCode.invalid,
+    );
+  });
 
   test('features not built yet say so', () async {
     final r = await api.commands.setEq(commandId: '1', enabled: true);

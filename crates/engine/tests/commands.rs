@@ -223,6 +223,8 @@ fn query(text: &str) -> SearchQuery {
     }
 }
 
+/// The next command, skipping gapless preload traffic and the Pause that
+/// silences the old song when another is chosen.
 async fn next_load(cmds: &mut PlayerCommands) -> PlayerCommand {
     loop {
         let c = tokio::time::timeout(Duration::from_secs(5), cmds.0.recv())
@@ -230,7 +232,9 @@ async fn next_load(cmds: &mut PlayerCommands) -> PlayerCommand {
             .expect("no player command")
             .unwrap();
         match c {
-            PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload => continue,
+            PlayerCommand::Preload { .. } | PlayerCommand::ClearPreload | PlayerCommand::Pause => {
+                continue;
+            }
             other => return other,
         }
     }

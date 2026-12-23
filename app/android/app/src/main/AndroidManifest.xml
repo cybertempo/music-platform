@@ -2,6 +2,11 @@
     <!-- Streaming and search. Without this, release builds have no network
          (Flutter only adds it to debug/profile manifests). -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Reading the listener's own music files in the folders they add.
+         Android 13+ asks for "Music and audio"; older versions for storage. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32"/>
     <!-- Background playback: a foreground media service with a notification,
          plus CPU and Wi-Fi locks held only while playing. -->
     <uses-permission android:name="android.permission.WAKE_LOCK"/>

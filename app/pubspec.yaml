@@ -52,6 +52,8 @@ dependencies:
   ui:
     path: ../packages/ui
   audio_service: 0.18.19
+  # 13.x needs Android API 37 to compile; the app builds against 36.
+  permission_handler: ^12.0.3
   # Audio focus and "headphones unplugged" (Android). Already used by audio_service.
   audio_session: 0.2.4
 
