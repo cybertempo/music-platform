@@ -93,6 +93,7 @@ class EngineAppApi implements AppApi {
     );
     try {
       liked.addAll(port.likedTrackIds());
+      saved.addAll(port.savedTrackIds());
       final prefs = jsonDecode(port.uiPrefsJson());
       if (prefs is Map<String, dynamic>) {
         uiPrefsValue.set(
@@ -105,6 +106,23 @@ class EngineAppApi implements AppApi {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
     refreshQueue();
+    unawaited(loadTrackDetails([...liked, ...saved]));
+  }
+
+  /// Fetches details for tracks known only by ID (liked or saved before this
+  /// launch), so their lists aren't empty after a restart.
+  Future<void> loadTrackDetails(Iterable<String> ids) async {
+    var found = false;
+    for (final id in ids.toSet()) {
+      if (tracks.containsKey(id)) continue;
+      try {
+        tracks[id] = await port.track(id);
+        found = true;
+      } on Object catch (_) {
+        // Shown once details arrive another way; an unknown ID isn't an error.
+      }
+    }
+    if (found) republishTracks();
   }
 
   Future<void> dispose() async {
