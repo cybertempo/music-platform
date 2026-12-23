@@ -512,6 +512,49 @@ void main() {
     expect(p.durationMs, 200000);
   });
 
+  test('steady position ticks are not republished; a seek is', () async {
+    var clock = 1000;
+    final timed = EngineAppApi(
+      port,
+      player: backend,
+      now: () => clock,
+      searchPause: Duration.zero,
+    )..start();
+    port.events$.add(
+      EngineEventDto.playbackStateChanged(
+        seq: BigInt.one,
+        state: PlaybackStateDto.playing,
+      ),
+    );
+    await settle();
+    var publishes = 0;
+    timed.playback.changes.listen((_) => publishes++);
+    // Ten ticks a second for five seconds, in step with the clock.
+    for (var ms = 100; ms <= 5000; ms += 100) {
+      clock = 1000 + ms;
+      backend.events$.add(BackendPosition(Duration(milliseconds: ms)));
+      await settle();
+    }
+    await settle();
+    expect(publishes, 0);
+    // A seek moves the player away from the clock.
+    backend.events$.add(const BackendPosition(Duration(seconds: 60)));
+    await settle();
+    expect(publishes, 1);
+    expect(timed.playback.current.positionMs, 60000);
+    // Pausing two seconds later shows where the song stopped.
+    clock += 2000;
+    port.events$.add(
+      EngineEventDto.playbackStateChanged(
+        seq: BigInt.two,
+        state: PlaybackStateDto.paused,
+      ),
+    );
+    await settle();
+    expect(timed.playback.current.positionMs, 62000);
+    await timed.dispose();
+  });
+
   test('a failed track shows the typed reason', () async {
     port.events$.add(
       EngineEventDto.playbackFailed(
