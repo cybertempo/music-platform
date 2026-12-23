@@ -64,6 +64,10 @@ struct PlayState {
     /// (after start-up or a stop) loads the current entry instead. The player's own
     /// state can't tell: it reports states with no entry while empty.
     loaded: bool,
+    /// The listener wants sound: set by a selection or Play, cleared by Pause.
+    /// A song that finishes loading starts only if this still holds, so Pause
+    /// during a slow lookup (from the lock screen or a headset) isn't lost.
+    wants_playing: bool,
     /// Position at the last session save, so saves happen every few seconds of
     /// play rather than on every position tick.
     saved_position_ms: u64,
@@ -183,6 +187,7 @@ impl Engine {
                     resume_at: None,
                     saved_position_ms: 0,
                     loaded: false,
+                    wants_playing: false,
                 }),
                 pref: Mutex::new(AudioPreference::default()),
                 player_tx,
@@ -305,16 +310,22 @@ impl Engine {
                 .map(|e| e.track.clone())
                 .ok_or_else(|| Error::not_found("entry"))?
         };
-        let generation = {
+        let (generation, was_loaded) = {
             let mut p = lock(&self.inner.play);
             p.generation += 1;
             p.state = PlaybackState::Loading;
             p.position_ms = start_ms;
             p.resume_at = None;
+            p.wants_playing = true;
             p.retries = 0;
             p.listened = false;
-            p.generation
+            (p.generation, p.loaded)
         };
+        if was_loaded {
+            // The old song must not keep playing under the new title while the new
+            // one is looked up, nor carry on if that lookup fails.
+            self.send(PlayerCommand::Pause);
+        }
         self.emit(EngineEvent::TrackChanged {
             track: Some(track.id.clone()),
         });
@@ -383,12 +394,19 @@ impl Engine {
         };
         // A Load drops the player's preload, so only our record of it is reset here.
         self.forget_preload();
-        lock(&self.inner.play).loaded = true;
+        let autoplay = {
+            let mut p = lock(&self.inner.play);
+            p.loaded = true;
+            if !p.wants_playing {
+                p.state = PlaybackState::Paused;
+            }
+            p.wants_playing
+        };
         self.send(PlayerCommand::Load {
             entry,
             location,
             start_ms,
-            autoplay: true,
+            autoplay,
         });
         drop(_commit);
         self.after_queue_change();
@@ -448,6 +466,7 @@ impl Engine {
     }
 
     pub fn pause(&self) {
+        lock(&self.inner.play).wants_playing = false;
         self.send(PlayerCommand::Pause);
     }
     /// Plays again. With nothing loaded (just after start, or after a stop) it
@@ -465,7 +484,10 @@ impl Engine {
                     }
                 });
             }
-            _ => self.send(PlayerCommand::Play),
+            _ => {
+                lock(&self.inner.play).wants_playing = true;
+                self.send(PlayerCommand::Play);
+            }
         }
     }
     pub fn seek(&self, position_ms: u64) {
@@ -478,11 +500,37 @@ impl Engine {
     }
 
     /// Acts on the queue planner's decision.
+    /// Plays `entry` as the queue moves on by itself. A song that can't be played
+    /// at all (removed, region-locked, file gone) is skipped with a notice instead
+    /// of stopping the queue, up to [`MAX_AUTO_SKIPS`] in a row.
+    async fn play_continuing(&self, mut entry: QueueEntryId) -> Result<()> {
+        for _ in 0..MAX_AUTO_SKIPS {
+            let generation = lock(&self.inner.play).generation + 1;
+            match self.play_entry(entry, 0).await {
+                Err(e @ (Error::Unavailable { .. } | Error::NotFound { .. }))
+                    if self.is_current(generation) =>
+                {
+                    self.emit(EngineEvent::Warning {
+                        message: format!("Skipped a song that can't be played: {e}"),
+                    });
+                    match lock(&self.inner.queue).advance(Trigger::Skip) {
+                        Advance::Play(next) => entry = next,
+                        _ => return Err(e),
+                    }
+                    let rev = lock(&self.inner.queue).revision();
+                    self.emit(EngineEvent::QueueUpdated { revision: rev });
+                }
+                other => return other,
+            }
+        }
+        self.play_entry(entry, 0).await
+    }
+
     async fn follow(&self, step: Advance) -> Result<()> {
         let rev = lock(&self.inner.queue).revision();
         self.emit(EngineEvent::QueueUpdated { revision: rev });
         let refill = match step {
-            Advance::Play(e) => return self.play_entry(e, 0).await,
+            Advance::Play(e) => return self.play_continuing(e).await,
             Advance::RestorePrevious {
                 entry: Some(e),
                 position_ms,
@@ -505,7 +553,7 @@ impl Engine {
                 if let Advance::Play(e) = again {
                     let rev = lock(&self.inner.queue).revision();
                     self.emit(EngineEvent::QueueUpdated { revision: rev });
-                    return self.play_entry(e, 0).await;
+                    return self.play_continuing(e).await;
                 }
             }
             Err((what, e)) => {
@@ -804,6 +852,8 @@ impl Engine {
                 self.save_session();
             }
             PlayerEvent::Ended { entry } if Some(entry) == current => {
+                // The song has finished: nothing is audible, so moving on needs no Pause.
+                lock(&self.inner.play).loaded = false;
                 let step = lock(&self.inner.queue).advance(Trigger::Ended);
                 self.follow(step).await?
             }
@@ -904,6 +954,9 @@ fn player_error(kind: PlayerErrorKind, message: String) -> Error {
         PlayerErrorKind::Other => Error::Internal { message },
     }
 }
+
+/// Unplayable songs skipped in a row before the queue gives up.
+pub const MAX_AUTO_SKIPS: usize = 3;
 
 /// Library setting that holds the queue and position between launches.
 pub const SESSION_KEY: &str = "session.v1";
