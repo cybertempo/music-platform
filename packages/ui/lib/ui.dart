@@ -85,12 +85,33 @@ typedef Block = Widget Function(BuildContext context, Luma luma);
 int _seq = 0;
 String _commandId() => '${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
 
+/// Optional UI controls whose commands have no support read in the contract.
+/// Enable only when the hosting adapter implements the corresponding commands.
+enum UiCapability {
+  offlineExtras,
+  wifiOnly,
+  downloadQuality,
+  storageLimit,
+  privateMode,
+  mixRatio,
+  crashSharing,
+  lyricsOffset,
+  createPlaylist,
+  savePlaylist,
+  removePlaylist,
+  importLink,
+  clearRadio,
+  removeDownload,
+  retryMissing,
+}
+
 final class Luma {
   Luma(
     this.api,
     this.art, {
     this.nextId = _commandId,
     this.parts = const Parts(),
+    this.capabilities = const {},
     Map<Slot, Block> overrides = const {},
   }) : blocks = {
          Slot.lyrics: lyricsPage,
@@ -112,6 +133,8 @@ final class Luma {
          Slot.queue: queuePage,
          ...overrides,
        };
+  final Set<UiCapability> capabilities;
+  bool supports(UiCapability feature) => capabilities.contains(feature);
   final Parts parts;
   final AppApi api;
   final ArtBuilder art;

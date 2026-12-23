@@ -65,8 +65,10 @@ const ack = Ack(),
 
 class FakeAppApi implements AppApi {
   /// Expands the library and queue for viewport stress tests.
-  FakeAppApi({this.catalogSize = 40}) : assert(catalogSize >= 40);
+  FakeAppApi({this.catalogSize = 40, this.eqSupported = true})
+    : assert(catalogSize >= 40);
   final int catalogSize;
+  final bool eqSupported;
   late final _outputs = _value<({List<Output> available, String selected})>((
     available: <Output>[
       (id: 'speaker', name: 'This device', kind: 'speaker', eqProfile: 'Flat'),
@@ -99,7 +101,7 @@ class FakeAppApi implements AppApi {
           'crossfade': 'unsupported',
           'Lift': 'unsupported',
           'Pulse': 'unsupported',
-          'EQ': null,
+          'EQ': eqSupported ? null : 'unsupported',
           'normalisation': null,
         },
       ));

@@ -146,8 +146,7 @@ void main() {
             api.setAppUpdate(
               'ready',
               version: '0.2.0',
-              reason:
-                  'Allow Xendale to install unknown apps, then tap Update again.',
+              reason: 'Allow Xendale to install unknown apps, then tap Update again.',
             );
           if (name == 'crashReports')
             api.setCrashes([
@@ -172,6 +171,7 @@ void main() {
               'assets/cover${(h as SampleArt).index}.jpg',
               fit: BoxFit.cover,
             ),
+            capabilities: {if (name == 'importLink') UiCapability.importLink},
           );
           tester.view.devicePixelRatio = 1;
           tester.view.physicalSize = Size(
@@ -433,7 +433,11 @@ void main() {
     await t.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: Luma(f, (_) => const SizedBox()).block(Slot.library),
+          body: Luma(
+            f,
+            (_) => const SizedBox(),
+            capabilities: const {UiCapability.createPlaylist},
+          ).block(Slot.library),
         ),
       ),
     );
@@ -464,7 +468,11 @@ void main() {
         home: MediaQuery(
           data: const MediaQueryData(disableAnimations: true),
           child: Scaffold(
-            body: Luma(f, (_) => const SizedBox()).block(Slot.lyrics),
+            body: Luma(
+              f,
+              (_) => const SizedBox(),
+              capabilities: const {UiCapability.lyricsOffset},
+            ).block(Slot.lyrics),
           ),
         ),
       ),
