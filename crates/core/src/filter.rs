@@ -1,10 +1,20 @@
 //! Audio filters compiled to libmpv `af` syntax.
 //!
-//! Each filter owns one or more *labelled* segments (`@label:lavfi=[...]`). The
-//! full chain is set once with `PlayerCommand::SetFilters`; live tweaks (an EQ
-//! slider drag) go through `PlayerCommand::FilterCommand`, which maps to mpv's
-//! `af-command <label> <param> <value>` and changes the filter in place with no
-//! audible glitch. Verified in Phase 0 against media_kit 1.2.6.
+//! Each filter owns one or more labelled segments. [`compose_af`] joins them into a
+//! single `lavfi` graph, set with `PlayerCommand::SetFilters`.
+//!
+//! **One graph, not one per segment.** mpv 0.35.1 with FFmpeg 6.0 (the pair in
+//! media_kit's Android build) can't pass audio from one `lavfi` filter to the next: it
+//! refuses every frame ("Layout indicates a different number of channels") and the
+//! song is silent. mpv 0.35.1 sends an `af-command` to every filter in a graph, so
+//! changing one filter means setting the whole chain again.
+//!
+//! **Only `equalizer` exists on Android.** media_kit's Android libmpv is built with
+//! two FFmpeg filters, `equalizer` and `overlay`: no `volume`, no shelves, and no
+//! `aresample`, so FFmpeg can't convert formats between filters either. A segment
+//! using anything else works on desktop and breaks playback on the phone.
+//! [`FilterSegment::gain`] covers plain level changes, and [`compose_af`] has mpv
+//! convert the audio before the first filter.
 
 use serde::{Deserialize, Serialize};
 
@@ -13,11 +23,26 @@ use crate::error::{Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilterSegment {
-    /// `[a-z0-9_]+`, unique across the chain. Used as the `af-command` target.
+    /// `[a-z0-9_]+`, unique across the chain.
     pub label: String,
     /// The body inside `lavfi=[...]`, e.g. `equalizer=f=1000:t=o:w=1:g=3.0`.
     pub lavfi: String,
 }
+
+impl FilterSegment {
+    /// A plain level change: a peaking filter so wide that it is flat from 20 Hz to
+    /// 20 kHz.
+    pub fn gain(label: impl Into<String>, db: f64) -> Self {
+        Self {
+            label: label.into(),
+            lavfi: format!("equalizer=f=1000:t=q:w=0.0001:g={db:.2}"),
+        }
+    }
+}
+
+/// Converts to 64-bit float, one of the planar formats `equalizer` needs, using mpv's
+/// own converter. 64-bit also keeps the filters' rounding far below audibility.
+const TO_FLOAT: &str = "format=format=doublep";
 
 /// Per-track inputs some filters need (loudness normalisation).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -45,7 +70,8 @@ pub trait AudioFilter: Send + Sync + 'static {
     fn segments(&self, ctx: &FilterContext) -> Vec<FilterSegment>;
 }
 
-/// Joins enabled filters into one `af` property value, validating labels.
+/// Joins enabled filters into one `af` property value, validating labels. Empty when
+/// there is nothing to do, which leaves the audio untouched.
 pub fn compose_af(filters: &[&dyn AudioFilter], ctx: &FilterContext) -> Result<String> {
     let mut sorted: Vec<_> = filters.iter().filter(|f| f.enabled()).collect();
     sorted.sort_by_key(|f| f.order());
@@ -77,10 +103,13 @@ pub fn compose_af(filters: &[&dyn AudioFilter], ctx: &FilterContext) -> Result<S
                     seg.label
                 )));
             }
-            parts.push(format!("@{}:lavfi=[{}]", seg.label, seg.lavfi));
+            parts.push(seg.lavfi);
         }
     }
-    Ok(parts.join(","))
+    if parts.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!("{TO_FLOAT},@fx:lavfi=[{}]", parts.join(",")))
 }
 
 #[cfg(test)]
@@ -117,13 +146,18 @@ mod tests {
             true,
             vec![("eq0", "equalizer=f=31:t=o:w=1:g=2.0")],
         );
-        let loud = F("loudness", 0, true, vec![("loud", "volume=-3.0dB")]);
+        let loud = F("loudness", 0, true, vec![("loud", "equalizer=f=1000:g=-3")]);
         let off = F("off", 5, false, vec![("x", "anull")]);
         let af = compose_af(&[&eq, &loud, &off], &FilterContext::default()).unwrap();
         assert_eq!(
             af,
-            "@loud:lavfi=[volume=-3.0dB],@eq0:lavfi=[equalizer=f=31:t=o:w=1:g=2.0]"
+            "format=format=doublep,@fx:lavfi=[equalizer=f=1000:g=-3,equalizer=f=31:t=o:w=1:g=2.0]"
         );
+    }
+
+    #[test]
+    fn no_filters_leaves_the_audio_untouched() {
+        assert_eq!(compose_af(&[], &FilterContext::default()).unwrap(), "");
     }
 
     #[test]
