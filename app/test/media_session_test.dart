@@ -97,6 +97,39 @@ void main() {
     expect(locks.held.last, isTrue);
   });
 
+  test('a steady clock is not sent again; a seek is', () async {
+    playback.set(state(Status.playing, track: song, pos: 1000));
+    await settle();
+    var sends = 0;
+    final sub = session.playbackState.listen((_) => sends++);
+    await settle();
+    sends = 0;
+    Playback at(int pos, int sampledAt) => (
+      status: Status.playing,
+      entryId: '1',
+      track: song,
+      positionMs: pos,
+      sampledAt: sampledAt,
+      durationMs: 198000,
+      volume: 100,
+      outputRouteName: '',
+      errorCode: null,
+    );
+    for (var i = 1; i <= 20; i++) {
+      playback.set(at(1000 + i * 100, 5000 + i * 100));
+    }
+    await settle();
+    expect(sends, 0);
+    playback.set(at(90000, 8000));
+    await settle();
+    expect(sends, 1);
+    expect(
+      session.playbackState.value.updatePosition,
+      const Duration(seconds: 90),
+    );
+    await sub.cancel();
+  });
+
   test(
     'pausing releases the locks; loading the next song keeps them',
     () async {

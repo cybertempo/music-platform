@@ -74,6 +74,9 @@ struct PlayState {
 }
 
 /// A resolved stream, not yet handed to the player.
+/// Library setting holding the stream cache limit in bytes.
+const CACHE_LIMIT_KEY: &str = "cache.limit_bytes";
+
 enum Prepared {
     /// A saved copy on this device: plays with no network at all.
     Saved(std::path::PathBuf),
@@ -157,6 +160,11 @@ impl Engine {
         };
         let (engine, cmds) = Self::with_library(env, registry, library);
         engine.restore_session();
+        if let Ok(Some(limit)) = engine.inner.library.setting::<u64>(CACHE_LIMIT_KEY) {
+            engine.inner.media.set_limit(limit);
+        }
+        // Songs played in earlier runs may have left the cache over its limit.
+        engine.inner.media.prune_soon();
         if let Some(e) = problem {
             engine.emit(EngineEvent::Warning {
                 message: format!("Your library couldn't be opened, so changes won't be kept: {e}"),
@@ -544,6 +552,20 @@ impl Engine {
             file.set_extension(ext);
         }
         file
+    }
+
+    /// Sets how many bytes of streamed songs are kept for quick replays, and trims
+    /// the cache to it. Saved songs don't count and are never removed.
+    pub fn set_cache_limit(&self, bytes: u64) -> Result<()> {
+        self.inner.library.set_setting(CACHE_LIMIT_KEY, &bytes)?;
+        self.inner.media.set_limit(bytes);
+        self.inner.media.prune_soon();
+        Ok(())
+    }
+
+    /// Empties the stream cache, except what is playing or preloaded right now.
+    pub async fn clear_cache(&self) -> Result<()> {
+        self.inner.media.clear().await
     }
 
     pub fn pause(&self) {

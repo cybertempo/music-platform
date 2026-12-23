@@ -77,6 +77,10 @@ class EngineAppApi implements AppApi {
   final tracks = <String, TrackDto>{};
   final liked = <String>{};
   final saved = <String>{};
+
+  /// How far the player's position may drift from the clock's estimate before
+  /// it is published again.
+  static const positionTolerance = 300;
   final blocked = <String, int>{};
   QueueDto? queueDto;
   Status status = Status.idle;
@@ -157,6 +161,12 @@ class EngineAppApi implements AppApi {
       case EngineEventDto_TrackChanged():
         refreshQueue();
       case EngineEventDto_PlaybackStateChanged(:final state):
+        // Positions are published only on drift, so carry the clock's estimate
+        // across the change: a pause must show where the song stopped, and
+        // playing again counts from now.
+        final now = _now();
+        if (status == Status.playing) positionMs += now - sampledAt;
+        sampledAt = now;
         status = statusOf(state);
         if (status != Status.error) errorCode = null;
         if (status == Status.loading) {
@@ -185,8 +195,19 @@ class EngineAppApi implements AppApi {
     if (status == Status.loading) return;
     switch (e) {
       case BackendPosition(:final position):
+        // The screens move the position on by the clock between samples, so a
+        // tick that only confirms that adds nothing. Publish only when the
+        // player's position differs from where the clock says it is (a seek,
+        // a stall, a new song): the player reports many times a second, and
+        // each publish rebuilds every playback watcher (audit M21).
+        final now = _now();
+        final expected =
+            positionMs + (status == Status.playing ? now - sampledAt : 0);
+        if ((position.inMilliseconds - expected).abs() < positionTolerance) {
+          return;
+        }
         positionMs = position.inMilliseconds;
-        sampledAt = _now();
+        sampledAt = now;
         publishPlayback();
       case BackendDuration(:final duration):
         playerDurationMs = duration.inMilliseconds;

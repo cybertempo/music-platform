@@ -75,10 +75,26 @@ class MediaSession extends BaseAudioHandler with SeekHandler {
     Status.error => AudioProcessingState.error,
   };
 
+  /// The last state sent to the system, to skip sends that change nothing.
+  ({Status status, String? error, int at, int pos})? _sent;
+
+  /// Whether [p] says something the system doesn't already know. It moves the
+  /// position on by itself while playing, so a steady clock isn't news; a seek
+  /// or a stall is (audit M21: every tick used to rebuild the notification).
+  bool _news(Playback p) {
+    final s = _sent;
+    if (s == null || s.status != p.status || s.error != p.errorCode?.name) {
+      return true;
+    }
+    final moved = p.status == Status.playing ? p.sampledAt - s.at : 0;
+    return (p.positionMs - (s.pos + moved)).abs() > 1000;
+  }
+
   void _show(Playback p) {
     final t = p.track;
     if (t != null && t.trackId != _shownTrack) {
       _shownTrack = t.trackId;
+      _sent = null;
       final art = t.artwork;
       mediaItem.add(
         MediaItem(
@@ -94,8 +110,16 @@ class MediaSession extends BaseAudioHandler with SeekHandler {
       );
     } else if (t == null && _shownTrack != null) {
       _shownTrack = null;
+      _sent = null;
       mediaItem.add(null);
     }
+    if (!_news(p)) return;
+    _sent = (
+      status: p.status,
+      error: p.errorCode?.name,
+      at: p.sampledAt,
+      pos: p.positionMs,
+    );
     // "Wants to play": keep the service and the locks while loading or
     // buffering too, or Android may freeze the app between songs.
     final playing = switch (p.status) {

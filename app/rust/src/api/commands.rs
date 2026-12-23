@@ -235,6 +235,12 @@ pub fn saved_track_ids() -> Result<Vec<String>, BridgeError> {
         .collect())
 }
 
+/// Empties the streamed-song cache, except what is playing or preloaded now.
+/// Saved songs are kept.
+pub async fn clear_cache() -> Result<(), BridgeError> {
+    on_engine(|e| async move { e.clear_cache().await }).await
+}
+
 // ---- queue --------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
