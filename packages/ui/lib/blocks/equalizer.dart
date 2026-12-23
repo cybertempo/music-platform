@@ -1,6 +1,27 @@
 part of '../ui.dart';
 
-Widget equalizer(BuildContext c, Luma l) => watch(
+bool _hasEq(Map<String, String?> effects) =>
+    effects.containsKey('EQ') && effects['EQ'] == null;
+
+Widget _eqLink(Luma l, Widget child) => watch(
+  l.api.playbackModes,
+  (m) => _hasEq(m.effects) ? child : const SizedBox.shrink(),
+);
+
+Widget equalizer(BuildContext c, Luma l) => watch(l.api.playbackModes, (m) {
+  if (!_hasEq(m.effects)) {
+    return Center(
+      child: Text(
+        m.effects['EQ'] == null || m.effects['EQ'] == 'unsupported'
+            ? 'Equalizer · Coming later'
+            : 'Equalizer · ${m.effects["EQ"]}',
+      ),
+    );
+  }
+  return _equalizerControls(c, l);
+});
+
+Widget _equalizerControls(BuildContext c, Luma l) => watch(
   l.api.eq,
   (e) => ListView(
     padding: EdgeInsets.all(c.tokens.spaceL),

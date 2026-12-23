@@ -20,7 +20,9 @@ Widget downloadItems(
       padding: EdgeInsets.all(c.tokens.spaceL),
       header: [
         top(ctx, tile.title),
-        if (tile.playlistId != offlineLibraryId && tile.total != tile.ready)
+        if (l.supports(UiCapability.retryMissing) &&
+            tile.playlistId != offlineLibraryId &&
+            tile.total != tile.ready)
           TextButton(
             onPressed: () => send(
               ctx,
@@ -78,26 +80,28 @@ Widget downloadItems(
                     ),
                   ),
                 ),
-                action(
-                  x.pinReasons.manual
-                      ? 'Remove personal pin'
-                      : 'Save individually',
-                  x.pinReasons.manual ? Icons.check_circle : Icons.download,
-                  x.track.reason != null
-                      ? null
-                      : () => send(
-                          ctx,
-                          x.pinReasons.manual
-                              ? l.cmd.unsave(
-                                  commandId: l.id,
-                                  trackId: x.track.trackId,
-                                )
-                              : l.cmd.save(
-                                  commandId: l.id,
-                                  trackId: x.track.trackId,
-                                ),
-                        ),
-                ),
+                if (!x.pinReasons.manual ||
+                    l.supports(UiCapability.removeDownload))
+                  action(
+                    x.pinReasons.manual
+                        ? 'Remove personal pin'
+                        : 'Save individually',
+                    x.pinReasons.manual ? Icons.check_circle : Icons.download,
+                    x.track.reason != null
+                        ? null
+                        : () => send(
+                            ctx,
+                            x.pinReasons.manual
+                                ? l.cmd.unsave(
+                                    commandId: l.id,
+                                    trackId: x.track.trackId,
+                                  )
+                                : l.cmd.save(
+                                    commandId: l.id,
+                                    trackId: x.track.trackId,
+                                  ),
+                          ),
+                  ),
               ],
             ),
           ),

@@ -71,7 +71,7 @@ class _HomeState extends State<_Home> {
               padding: EdgeInsets.symmetric(horizontal: t.spaceL),
               child: top(
                 c,
-                'Welcome to Luma',
+                'Welcome to Xendale',
                 action(
                   'Refresh Home',
                   Icons.refresh,

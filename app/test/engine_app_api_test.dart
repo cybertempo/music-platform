@@ -38,6 +38,14 @@ class FakePort implements EnginePort {
 
   @override
   Stream<List<LocalFolderDto>> localFolderEvents() => folders$.stream;
+  final localList = <TrackDto>[];
+  int localReads = 0;
+  @override
+  List<TrackDto> localTracks() {
+    localReads++;
+    return localList;
+  }
+
   @override
   Future<String> addLocalFolder(String path) async {
     check('addLocalFolder');
@@ -762,6 +770,44 @@ void main() {
     );
     expect(again.library.current.likedSongs.single.trackId, 'ytmusic:b');
   });
+
+  test(
+    'local files list fills in when a scan finishes, not per tick',
+    () async {
+      LocalFolderDto folder(int count, bool scanning) => LocalFolderDto(
+        folderId: 'f1',
+        displayLabel: 'Music',
+        trackCount: count,
+        lastScanMs: null,
+        scanning: scanning,
+        progress: scanning ? 0.5 : 1.0,
+        errors: const [],
+      );
+      port.folders$.add([folder(0, false)]);
+      await settle();
+      expect(api.library.current.localFiles, isEmpty);
+      port.localList.addAll([t('a', source: 'local'), t('b', source: 'local')]);
+      for (var i = 0; i < 5; i++) {
+        port.folders$.add([folder(i, true)]);
+        await settle();
+      }
+      final readsWhileScanning = port.localReads;
+      port.folders$.add([folder(2, false)]);
+      await settle();
+      expect(port.localReads, readsWhileScanning + 1);
+      expect(api.library.current.localFiles.map((t) => t.trackId), [
+        'local:a',
+        'local:b',
+      ]);
+      port.folders$.add([folder(2, false)]);
+      await settle();
+      expect(
+        port.localReads,
+        readsWhileScanning + 1,
+        reason: 'nothing changed',
+      );
+    },
+  );
 
   test('music folders follow the engine and the commands reach it', () async {
     port.folders$.add([

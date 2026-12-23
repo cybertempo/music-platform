@@ -67,7 +67,7 @@ void main() {
       isNull,
     );
     expect(find.text('Update'), findsNothing);
-    const permission = 'Allow Install unknown apps for Luma.';
+    const permission = 'Allow Install unknown apps for Xendale.';
     f.setAppUpdate('ready', version: '0.2.0', reason: permission);
     await t.pumpAndSettle();
     expect(find.text('Ready to install'), findsOneWidget);

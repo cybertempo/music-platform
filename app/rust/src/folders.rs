@@ -91,6 +91,11 @@ impl Folders {
         }
     }
 
+    /// Every song found in the folders, sorted by title.
+    pub fn tracks(&self) -> Vec<music_core::Track> {
+        self.source.tracks()
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<u64> {
         self.changed.subscribe()
     }
