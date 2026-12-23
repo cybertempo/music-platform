@@ -163,6 +163,7 @@ class FrbEnginePort implements EnginePort {
   List<String> savedTrackIds() => rust.savedTrackIds();
   @override
   String? libraryProblem() => rust.libraryProblem();
+  @override
   Future<void> clearCache() => rust.clearCache();
 
   @override
