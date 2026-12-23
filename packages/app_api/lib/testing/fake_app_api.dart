@@ -41,7 +41,7 @@ TrackView _song(
       ? 'Local'
       : id == 38
       ? 'Navidrome'
-      : 'Luma Radio',
+      : 'Xendale Radio',
   versionLabel: version,
   availability: id == 7 ? Availability.unavailable : Availability.available,
   reason: id == 7 ? 'Release removed' : null,
@@ -1173,7 +1173,7 @@ class FakeAppApi implements AppApi {
 
   late final _sources = _value<List<SourceStatus>>([
     (
-      source: 'Luma Radio',
+      source: 'Xendale Radio',
       reason: null,
       retryAfter: null,
       savedPlayable: true,
@@ -1486,7 +1486,7 @@ class FakeAppApi implements AppApi {
               ),
             ]
           : [],
-      sourceLabel: trackId == samples.first.trackId ? 'Luma preview' : '',
+      sourceLabel: trackId == samples.first.trackId ? 'Xendale preview' : '',
       offsetMs: 0,
     )),
   );
@@ -1520,7 +1520,7 @@ class FakeAppApi implements AppApi {
   void setProviderOutage(SourceDownReason? reason, {int? retryAfter}) {
     _sources.emit([
       (
-        source: 'Luma Radio',
+        source: 'Xendale Radio',
         reason: reason,
         retryAfter: reason == null ? null : retryAfter,
         savedPlayable: true,

@@ -28,7 +28,7 @@ Widget _desktop(
                         color: c.colors.primary,
                       ),
                       c.gap,
-                      Flexible(child: Text('Luma', style: c.headline)),
+                      Flexible(child: Text('Xendale', style: c.headline)),
                     ],
                   ),
                 ),

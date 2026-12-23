@@ -147,7 +147,7 @@ void main() {
               'ready',
               version: '0.2.0',
               reason:
-                  'Allow Luma to install unknown apps, then tap Update again.',
+                  'Allow Xendale to install unknown apps, then tap Update again.',
             );
           if (name == 'crashReports')
             api.setCrashes([
