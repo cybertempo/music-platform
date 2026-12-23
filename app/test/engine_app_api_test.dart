@@ -191,6 +191,8 @@ class FakePort implements EnginePort {
   @override
   List<String> savedTrackIds() => savedIds;
   @override
+  Future<void> clearCache() async => check('clear cache');
+  @override
   Future<BigInt> queuePlayNext(String trackId, int expectedRevision) async {
     check('playNext $trackId $expectedRevision');
     return BigInt.one;
@@ -586,6 +588,12 @@ void main() {
     expect(tile.items.single.track.offlineState, OfflineState.ready);
     await api.commands.unlike(commandId: '3', trackId: 'ytmusic:a');
     expect(api.library.current.likedSongs, isEmpty);
+  });
+
+  test('clearing the temporary cache reaches the engine', () async {
+    final r = await api.commands.clearTemporaryCache(commandId: '1');
+    expect(r, isA<Ack>());
+    expect(port.calls, contains('clear cache'));
   });
 
   test('saved and liked songs are listed again after a restart', () async {
