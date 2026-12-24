@@ -5,10 +5,17 @@ bool _hasEq(Map<String, String?> effects) =>
 
 Widget _eqLink(Luma l, Widget child) => watch(
   l.api.playbackModes,
-  (m) => _hasEq(m.effects) ? child : const SizedBox.shrink(),
+  (m) => _hasEq(m.effects) || l.supports(UiCapability.headphoneTuning)
+      ? child
+      : const SizedBox.shrink(),
 );
 
 Widget equalizer(BuildContext c, Luma l) => watch(l.api.playbackModes, (m) {
+  if (l.supports(UiCapability.headphoneTuning))
+    return ListView(
+      padding: EdgeInsets.all(c.tokens.spaceL),
+      children: [top(c, 'Equalizer'), c.gap, _tuningLink(c, l)],
+    );
   if (!_hasEq(m.effects)) {
     return Center(
       child: Text(
@@ -159,7 +166,6 @@ Widget _equalizerControls(BuildContext c, Luma l) => watch(
           child: Text('Assign ${e.activeProfile} to current output'),
         ),
       ),
-      Text('AutoEQ · Coming later', style: c.detail),
     ],
   ),
 );

@@ -48,6 +48,10 @@ part 'blocks/link_form.dart';
 part 'blocks/review.dart';
 part 'blocks/frequencies.dart';
 part 'blocks/equalizer.dart';
+part 'blocks/tuning.dart';
+part 'blocks/listening.dart';
+part 'blocks/hearing.dart';
+part 'blocks/loudness.dart';
 part 'blocks/future_modes.dart';
 part 'blocks/sources_page.dart';
 part 'blocks/settings_page.dart';
@@ -73,6 +77,8 @@ enum Slot {
   appearance,
   desktop,
   eq,
+  headphoneTuning,
+  loudness,
   workout,
   downloads,
   library,
@@ -116,7 +122,10 @@ final class Luma {
     this.art, {
     this.nextId = _commandId,
     this.parts = const Parts(),
-    this.capabilities = const {},
+    this.capabilities = const {
+      UiCapability.headphoneTuning,
+      UiCapability.loudnessWarning,
+    },
     Map<Slot, Block> overrides = const {},
   }) : blocks = {
          Slot.lyrics: lyricsPage,
@@ -127,6 +136,8 @@ final class Luma {
          Slot.appearance: appearancePage,
          Slot.desktop: desktopPreview,
          Slot.eq: equalizer,
+         Slot.headphoneTuning: headphoneTuning,
+         Slot.loudness: loudnessSettings,
          Slot.workout: futureModes,
          Slot.downloads: downloadsPage,
          Slot.library: libraryPage,

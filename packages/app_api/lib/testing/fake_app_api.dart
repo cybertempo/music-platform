@@ -1442,6 +1442,12 @@ class FakeAppApi implements AppApi {
   Read<Tuning> get tuning => _tuning;
   @override
   Read<TuningChoices> get tuningChoices => _tuningChoices;
+  void publishHearing(HearingCheck value) => _hearing.emit(value);
+  Reply? headphoneSearchError;
+  int headphoneSearches = 0;
+  Completer<Reply>? suggestionGate;
+  final suggestionRequests = <({String? device, HeadphoneForm form})>[];
+  bool _suggesting = false;
   late final _tuning = _value<Tuning>((
     mode: TuningMode.normal,
     enabled: false,
@@ -3296,6 +3302,8 @@ class _Commands implements Commands {
     required String query,
   }) async {
     final c = f.tuningChoices.current;
+    f.headphoneSearches++;
+    if (f.headphoneSearchError case final Reply error) return error;
     final words = query.toLowerCase().split(' ');
     f._tuningChoices.emit((
       query: query,
@@ -3306,7 +3314,7 @@ class _Commands implements Commands {
       ],
       guesses: c.guesses,
       suggestions: c.suggestions,
-      loading: false,
+      loading: f._suggesting,
     ));
     return ack;
   }
@@ -3317,6 +3325,36 @@ class _Commands implements Commands {
     String? device,
     HeadphoneForm form = HeadphoneForm.inEar,
   }) async {
+    f.suggestionRequests.add((device: device, form: form));
+    final gate = f.suggestionGate;
+    if (gate != null) {
+      final request = f.suggestionRequests.length;
+      final before = f.tuningChoices.current;
+      f._suggesting = true;
+      f._tuningChoices.emit((
+        query: before.query,
+        results: before.results,
+        guesses: before.guesses,
+        suggestions: const <HeadphoneSuggestion>[],
+        loading: true,
+      ));
+      final reply = await gate.future;
+      if (request != f.suggestionRequests.length)
+        return const Rejected(ErrorCode.cancelled);
+      if (reply is Rejected) {
+        f._suggesting = false;
+        final now = f.tuningChoices.current;
+        f._tuningChoices.emit((
+          query: now.query,
+          results: now.results,
+          guesses: now.guesses,
+          suggestions: const <HeadphoneSuggestion>[],
+          loading: false,
+        ));
+        return reply;
+      }
+    }
+    f._suggesting = false;
     final c = f.tuningChoices.current;
     final known = device != null;
     f._tuningChoices.emit((
@@ -3474,7 +3512,13 @@ class _Commands implements Commands {
 
   @override
   Future<Reply> startHearingCheck({required String commandId}) async =>
-      f.tuning.current.speaker ? invalid : _hearingStep(0);
+      _startHearing();
+
+  Reply _startHearing() {
+    if (f.tuning.current.speaker) return invalid;
+    f._state(Status.paused);
+    return _hearingStep(0);
+  }
 
   @override
   Future<Reply> replayHearingBeep({required String commandId}) async =>

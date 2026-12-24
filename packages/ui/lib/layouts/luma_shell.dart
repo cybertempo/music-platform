@@ -110,53 +110,56 @@ class _ShellState extends State<LumaShell> {
         },
         child: Scaffold(
           body: SafeArea(
-            child: LayoutBuilder(
-              builder: (c, d) {
-                if (d.maxWidth >= c.tokens.desktop)
-                  return _desktop(c, l, page, open);
-                return Column(
-                  children: [
-                    Expanded(
-                      child: AnimatedSwitcher(
-                        duration: c.motion,
-                        switchInCurve: c.tokens.curve,
-                        child: KeyedSubtree(
-                          key: ValueKey(page),
-                          child: l.block(page),
+            child: _withWarning(
+              l,
+              LayoutBuilder(
+                builder: (c, d) {
+                  if (d.maxWidth >= c.tokens.desktop)
+                    return _desktop(c, l, page, open);
+                  return Column(
+                    children: [
+                      Expanded(
+                        child: AnimatedSwitcher(
+                          duration: c.motion,
+                          switchInCurve: c.tokens.curve,
+                          child: KeyedSubtree(
+                            key: ValueKey(page),
+                            child: l.block(page),
+                          ),
                         ),
                       ),
-                    ),
-                    if (page != Slot.player)
-                      Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: c.tokens.spaceM,
+                      if (page != Slot.player)
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: c.tokens.spaceM,
+                          ),
+                          child: l.block(Slot.mini),
                         ),
-                        child: l.block(Slot.mini),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          for (final s in destinations)
+                            if (s.$1 != Slot.player && s.$1 != Slot.sources)
+                              IconButton(
+                                tooltip: s.$2,
+                                onPressed: () => open(s.$1),
+                                icon: s.$1 == Slot.settings
+                                    ? _settingsIcon(c, l, s.$3)
+                                    : Icon(s.$3),
+                                color:
+                                    (page == Slot.appearance
+                                            ? Slot.settings
+                                            : page) ==
+                                        s.$1
+                                    ? c.colors.primary
+                                    : c.colors.onSurfaceVariant,
+                              ),
+                        ],
                       ),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        for (final s in destinations)
-                          if (s.$1 != Slot.player && s.$1 != Slot.sources)
-                            IconButton(
-                              tooltip: s.$2,
-                              onPressed: () => open(s.$1),
-                              icon: s.$1 == Slot.settings
-                                  ? _settingsIcon(c, l, s.$3)
-                                  : Icon(s.$3),
-                              color:
-                                  (page == Slot.appearance
-                                          ? Slot.settings
-                                          : page) ==
-                                      s.$1
-                                  ? c.colors.primary
-                                  : c.colors.onSurfaceVariant,
-                            ),
-                      ],
-                    ),
-                  ],
-                );
-              },
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),

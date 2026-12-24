@@ -7,7 +7,7 @@ void main() {
   testWidgets('release controls are hidden until supported', (t) async {
     final f = FakeAppApi(eqSupported: false);
     addTearDown(f.dispose);
-    final l = Luma(f, (_) => const SizedBox());
+    final l = Luma(f, (_) => const SizedBox(), capabilities: const {});
     Future<void> show(Slot slot) async {
       await t.pumpWidget(MaterialApp(home: Scaffold(body: l.block(slot))));
       await t.pumpAndSettle();
