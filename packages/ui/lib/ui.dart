@@ -91,6 +91,8 @@ String _commandId() => '${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
 /// Optional UI controls whose commands have no support read in the contract.
 /// Enable only when the hosting adapter implements the corresponding commands.
 enum UiCapability {
+  headphoneTuning,
+  loudnessWarning,
   offlineExtras,
   wifiOnly,
   downloadQuality,

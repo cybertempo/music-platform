@@ -403,7 +403,17 @@ class FakeAppApi implements AppApi {
   @override
   Read<({bool batteryOptimisation, bool notifications, bool localFiles})?>
   get deviceHealth => _deviceHealth;
-  late final _features = _value<List<Feature>>(<Feature>[]);
+  late final _features = _value<List<Feature>>([
+    (
+      id: 'lyrics',
+      name: 'Lyrics',
+      on: true,
+      milestone: 'M1',
+      description: 'Show the words while a song plays',
+    ),
+  ]);
+  void setFeatures(List<Feature> features) =>
+      _features.emit(List.unmodifiable(features));
   @override
   Read<List<Feature>> get features => _features;
   late final _plugins = _value<List<Plugin>>(<Plugin>[]);
@@ -3471,7 +3481,22 @@ class _Commands implements Commands {
     required String id,
     required bool on,
   }) async {
-    return unsupported;
+    final features = f.features.current;
+    if (!features.any((feature) => feature.id == id)) return unsupported;
+    f.setFeatures([
+      for (final feature in features)
+        if (feature.id != id)
+          feature
+        else
+          (
+            id: id,
+            name: feature.name,
+            on: on,
+            milestone: feature.milestone,
+            description: feature.description,
+          ),
+    ]);
+    return ack;
   }
 
   @override
