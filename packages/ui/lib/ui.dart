@@ -13,6 +13,7 @@ part 'components/song_row.dart';
 part 'blocks/play_button.dart';
 part 'blocks/mini.dart';
 part 'blocks/player.dart';
+part 'blocks/song_details.dart';
 part 'blocks/position.dart';
 part 'blocks/transport.dart';
 part 'blocks/volume.dart';
@@ -34,6 +35,7 @@ part 'blocks/downloads_page.dart';
 part 'blocks/sheet.dart';
 part 'blocks/download_items.dart';
 part 'blocks/library_page.dart';
+part 'blocks/local_files.dart';
 part 'blocks/playlist_pane.dart';
 part 'blocks/artist_pane.dart';
 part 'blocks/album_grid.dart';
@@ -74,6 +76,7 @@ enum Slot {
   workout,
   downloads,
   library,
+  localFiles,
   importLink,
   mini,
   player,
@@ -85,12 +88,33 @@ typedef Block = Widget Function(BuildContext context, Luma luma);
 int _seq = 0;
 String _commandId() => '${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
 
+/// Optional UI controls whose commands have no support read in the contract.
+/// Enable only when the hosting adapter implements the corresponding commands.
+enum UiCapability {
+  offlineExtras,
+  wifiOnly,
+  downloadQuality,
+  storageLimit,
+  privateMode,
+  mixRatio,
+  crashSharing,
+  lyricsOffset,
+  createPlaylist,
+  savePlaylist,
+  removePlaylist,
+  importLink,
+  clearRadio,
+  removeDownload,
+  retryMissing,
+}
+
 final class Luma {
   Luma(
     this.api,
     this.art, {
     this.nextId = _commandId,
     this.parts = const Parts(),
+    this.capabilities = const {},
     Map<Slot, Block> overrides = const {},
   }) : blocks = {
          Slot.lyrics: lyricsPage,
@@ -104,6 +128,7 @@ final class Luma {
          Slot.workout: futureModes,
          Slot.downloads: downloadsPage,
          Slot.library: libraryPage,
+         Slot.localFiles: localFilesPage,
          Slot.importLink: importPage,
          Slot.mini: mini,
          Slot.player: player,
@@ -112,6 +137,8 @@ final class Luma {
          Slot.queue: queuePage,
          ...overrides,
        };
+  final Set<UiCapability> capabilities;
+  bool supports(UiCapability feature) => capabilities.contains(feature);
   final Parts parts;
   final AppApi api;
   final ArtBuilder art;

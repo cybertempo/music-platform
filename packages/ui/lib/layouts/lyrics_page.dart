@@ -110,7 +110,7 @@ class _LyricsPanelState extends State<_LyricsPanel>
       padding: EdgeInsets.all(c.tokens.spaceL),
       child: Column(
         children: [
-          if (v.lines.isNotEmpty)
+          if (v.lines.isNotEmpty && l.supports(UiCapability.lyricsOffset))
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [

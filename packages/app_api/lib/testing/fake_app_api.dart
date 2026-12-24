@@ -41,7 +41,7 @@ TrackView _song(
       ? 'Local'
       : id == 38
       ? 'Navidrome'
-      : 'Luma Radio',
+      : 'Xendale Radio',
   versionLabel: version,
   availability: id == 7 ? Availability.unavailable : Availability.available,
   reason: id == 7 ? 'Release removed' : null,
@@ -65,8 +65,10 @@ const ack = Ack(),
 
 class FakeAppApi implements AppApi {
   /// Expands the library and queue for viewport stress tests.
-  FakeAppApi({this.catalogSize = 40}) : assert(catalogSize >= 40);
+  FakeAppApi({this.catalogSize = 40, this.eqSupported = true})
+    : assert(catalogSize >= 40);
   final int catalogSize;
+  final bool eqSupported;
   late final _outputs = _value<({List<Output> available, String selected})>((
     available: <Output>[
       (id: 'speaker', name: 'This device', kind: 'speaker', eqProfile: 'Flat'),
@@ -99,7 +101,7 @@ class FakeAppApi implements AppApi {
           'crossfade': 'unsupported',
           'Lift': 'unsupported',
           'Pulse': 'unsupported',
-          'EQ': null,
+          'EQ': eqSupported ? null : 'unsupported',
           'normalisation': null,
         },
       ));
@@ -276,6 +278,12 @@ class FakeAppApi implements AppApi {
           .firstOrNull,
     ),
   );
+  void publishDetails(String trackId, Details? details) {
+    _trackDetails
+        .putIfAbsent(trackId, () => _value<Details?>(null))
+        .emit(details);
+  }
+
   final _trackDetails = <String, _Value<Details?>>{};
   @override
   Read<Details?> trackDetails(String trackId) => _trackDetails.putIfAbsent(
@@ -288,6 +296,11 @@ class FakeAppApi implements AppApi {
   ));
   @override
   Read<({List<HistoryEvent> items, bool hasMore})> get history => _history;
+  void setLocalFolders(List<LocalFolder> folders) =>
+      _localFolders.emit(List.unmodifiable(folders));
+  Reply folderPickerResult = ack;
+  String? openedSetting;
+  String? rescannedFolder;
   late final _localFolders = _value<List<LocalFolder>>(<LocalFolder>[]);
   @override
   Read<List<LocalFolder>> get localFolders => _localFolders;
@@ -1097,13 +1110,13 @@ class FakeAppApi implements AppApi {
       romanizedTitle: t.romanizedTitle,
       artists: t.artists.map((a) => a.name).toList(),
       singers: t.artists.map((a) => a.name).toList(),
-      composers: [],
-      lyricists: [],
+      composers: ['Nila Rue'],
+      lyricists: ['Arun Loam'],
       album: t.album.title,
       year: null,
       language: null,
       genre: null,
-      credits: [],
+      credits: ['Writer · Ira Vell', 'Producer · Mira Vale'],
       versions: samples.where((s) => s.title == t.title).toList(),
       sources: [t.sourceLabel],
       chosenVersion: id,
@@ -1173,7 +1186,7 @@ class FakeAppApi implements AppApi {
 
   late final _sources = _value<List<SourceStatus>>([
     (
-      source: 'Luma Radio',
+      source: 'Xendale Radio',
       reason: null,
       retryAfter: null,
       savedPlayable: true,
@@ -1595,7 +1608,7 @@ class FakeAppApi implements AppApi {
               ),
             ]
           : [],
-      sourceLabel: trackId == samples.first.trackId ? 'Luma preview' : '',
+      sourceLabel: trackId == samples.first.trackId ? 'Xendale preview' : '',
       offsetMs: 0,
     )),
   );
@@ -1629,7 +1642,7 @@ class FakeAppApi implements AppApi {
   void setProviderOutage(SourceDownReason? reason, {int? retryAfter}) {
     _sources.emit([
       (
-        source: 'Luma Radio',
+        source: 'Xendale Radio',
         reason: reason,
         retryAfter: reason == null ? null : retryAfter,
         savedPlayable: true,
@@ -2785,7 +2798,21 @@ class _Commands implements Commands {
 
   @override
   Future<Reply> addLocalFolder({required String commandId}) async {
-    return unsupported;
+    final result = f.folderPickerResult;
+    if (result is Rejected) return result;
+    f.setLocalFolders([
+      ...f.localFolders.current,
+      (
+        folderId: 'folder-${f._serial++}',
+        displayLabel: 'Music',
+        trackCount: 1,
+        lastScan: null,
+        scanning: false,
+        progress: 1.0,
+        errors: <String>[],
+      ),
+    ]);
+    return ack;
   }
 
   @override
@@ -2793,7 +2820,10 @@ class _Commands implements Commands {
     required String commandId,
     required String folderId,
   }) async {
-    return unsupported;
+    f.setLocalFolders(
+      f.localFolders.current.where((x) => x.folderId != folderId).toList(),
+    );
+    return ack;
   }
 
   @override
@@ -2801,7 +2831,8 @@ class _Commands implements Commands {
     required String commandId,
     required String folderId,
   }) async {
-    return unsupported;
+    f.rescannedFolder = folderId;
+    return ack;
   }
 
   @override
@@ -3871,7 +3902,9 @@ class _Commands implements Commands {
     required String commandId,
     required String setting,
   }) async {
-    return unsupported;
+    if (setting != 'localFiles') return unsupported;
+    f.openedSetting = setting;
+    return ack;
   }
 
   @override

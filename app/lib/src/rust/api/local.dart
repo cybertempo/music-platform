@@ -16,6 +16,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 List<LocalFolderDto> localFolders() =>
     RustLib.instance.api.crateApiLocalLocalFolders();
 
+/// Every song found in the music folders, sorted by title (the Local files list).
+/// Empty before the engine starts.
+List<TrackDto> localTracks() => RustLib.instance.api.crateApiLocalLocalTracks();
+
 /// The folder list now and after every change, including scan progress about four
 /// times a second while scanning. If the engine isn't started the stream just closes.
 Stream<List<LocalFolderDto>> localFoldersEvents() =>

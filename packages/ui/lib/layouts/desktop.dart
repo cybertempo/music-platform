@@ -28,7 +28,7 @@ Widget _desktop(
                         color: c.colors.primary,
                       ),
                       c.gap,
-                      Flexible(child: Text('Luma', style: c.headline)),
+                      Flexible(child: Text('Xendale', style: c.headline)),
                     ],
                   ),
                 ),
@@ -47,10 +47,13 @@ Widget _desktop(
                     title: Text(s.$2),
                     onTap: () => open(s.$1),
                   ),
-                ListTile(
-                  leading: Icon(Icons.equalizer),
-                  title: const Text('Equalizer'),
-                  onTap: () => open(Slot.eq),
+                _eqLink(
+                  l,
+                  ListTile(
+                    leading: Icon(Icons.equalizer),
+                    title: const Text('Equalizer'),
+                    onTap: () => open(Slot.eq),
+                  ),
                 ),
               ],
             ),
@@ -94,21 +97,28 @@ Widget _desktop(
             child: watch(l.api.playback, (p) => l.parts.seekBar(c, l, p)),
           ),
           c.gap,
-          action('Equalizer', Icons.equalizer, () => open(Slot.eq)),
+          _eqLink(l, action('Equalizer', Icons.equalizer, () => open(Slot.eq))),
           action('Queue', Icons.queue_music, () => open(Slot.queue)),
           watch(
             l.api.outputs,
-            (o) => PopupMenuButton<String>(
-              tooltip: 'Output',
-              icon: Icon(Icons.headphones),
-              initialValue: o.selected,
-              onSelected: (id) =>
-                  send(c, l.cmd.selectOutput(commandId: l.id, outputId: id)),
-              itemBuilder: (_) => [
-                for (final output in o.available)
-                  PopupMenuItem(value: output.id, child: Text(output.name)),
-              ],
-            ),
+            (o) => o.available.length < 2
+                ? const SizedBox.shrink()
+                : PopupMenuButton<String>(
+                    tooltip: 'Output',
+                    icon: Icon(Icons.headphones),
+                    initialValue: o.selected,
+                    onSelected: (id) => send(
+                      c,
+                      l.cmd.selectOutput(commandId: l.id, outputId: id),
+                    ),
+                    itemBuilder: (_) => [
+                      for (final output in o.available)
+                        PopupMenuItem(
+                          value: output.id,
+                          child: Text(output.name),
+                        ),
+                    ],
+                  ),
           ),
         ],
       ),

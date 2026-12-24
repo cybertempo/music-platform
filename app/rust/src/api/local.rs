@@ -101,6 +101,16 @@ pub fn local_folders() -> Vec<LocalFolderDto> {
     )
 }
 
+/// Every song found in the music folders, sorted by title (the Local files list).
+/// Empty before the engine starts.
+#[flutter_rust_bridge::frb(sync)]
+pub fn local_tracks() -> Vec<super::dto::TrackDto> {
+    folders().map_or_else(
+        |_| Vec::new(),
+        |f| f.tracks().iter().map(Into::into).collect(),
+    )
+}
+
 /// The folder list now and after every change, including scan progress about four
 /// times a second while scanning. If the engine isn't started the stream just closes.
 pub fn local_folders_events(sink: StreamSink<Vec<LocalFolderDto>>) {
