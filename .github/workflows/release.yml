@@ -171,8 +171,10 @@ jobs:
             --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "$out" in/unsigned-android.apk
           rm -f "$out.idsig"
           "$tools/apksigner" verify --print-certs "$out" > certs.txt
-          signers=$(grep -c "certificate SHA-256 digest" certs.txt)
-          actual=$(grep "Signer #1 certificate SHA-256 digest" certs.txt | awk '{print $NF}')
+          # apksigner names signers "Signer #1" or "Signer (minSdkVersion=…)" depending on
+          # the signing scheme, so match any signer line and require one distinct certificate.
+          signers=$(grep "certificate SHA-256 digest" certs.txt | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')
+          actual=$(grep "certificate SHA-256 digest" certs.txt | awk '{print $NF}' | sort -u | head -1)
           want=$(printf '%s' "$EXPECTED_CERT" | tr -d ': ' | tr 'A-F' 'a-f')
           if [ "$signers" != "1" ] || [ "$actual" != "$want" ]; then
             echo "::error::Signed with an unexpected certificate ($actual, $signers signer(s))"; exit 1
