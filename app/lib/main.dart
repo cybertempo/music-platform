@@ -176,6 +176,12 @@ String installId(Directory data) {
   return id;
 }
 
+/// Screens for features that can be off in this build (`crates/core/src/feature.rs`).
+Set<UiCapability> capabilities(bool Function(String feature) has) => {
+  if (has('headphone_tuning')) UiCapability.headphoneTuning,
+  if (has('loudness_warning')) UiCapability.loudnessWarning,
+};
+
 class MusicApp extends StatelessWidget {
   const MusicApp({super.key, required this.api});
   final EngineAppApi api;
@@ -185,6 +191,6 @@ class MusicApp extends StatelessWidget {
     title: appName,
     debugShowCheckedModeBanner: false,
     theme: skin(Brightness.dark),
-    home: LumaShell(Luma(api, artwork)),
+    home: LumaShell(Luma(api, artwork, capabilities: capabilities(api.has))),
   );
 }
