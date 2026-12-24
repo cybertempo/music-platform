@@ -216,6 +216,14 @@ async fn an_unmeasured_device_is_tuned_by_ear_then_imitates() {
     // Back to the plain result without another test.
     s.imitate(None, &Target::Mine, true).await.unwrap();
     assert_eq!(rec.af(), by_ear);
+
+    // The result message goes away with the next choice.
+    assert_eq!(s.view().last_test, None);
+    s.start_test(7, true).await.unwrap();
+    love_bass(&s, &rec);
+    assert_eq!(s.view().last_test, Some(TestResult::Applied));
+    s.remove().unwrap();
+    assert_eq!(s.view().last_test, None);
 }
 
 #[tokio::test]

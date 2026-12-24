@@ -349,6 +349,7 @@ impl<H: Host> Service<H> {
         self.change(|s| {
             let id = s.output_id()?;
             s.comparing = false;
+            s.last_test = None;
             s.choice += 1;
             s.profiles.update(&id, f);
             Ok(())
@@ -464,6 +465,7 @@ impl<H: Host> Service<H> {
                 return Err(Error::Superseded);
             }
             s.stop_all();
+            s.last_test = None;
             s.profiles.update(&output, |p| {
                 p.enabled = true;
                 p.saved.insert(mode, saved.clone());
