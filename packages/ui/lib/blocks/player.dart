@@ -47,23 +47,15 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
                     () => _sheet(c, songDetails(l, t)),
                   ),
                   if (MediaQuery.sizeOf(c).width < c.tokens.desktop)
-                    action(
-                      'Lyrics',
-                      Icons.lyrics_outlined,
-                      () => _sheet(
-                        c,
-                        Column(
-                          children: [
-                            Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: c.tokens.spaceL,
-                              ),
-                              child: top(c, 'Lyrics', const CloseButton()),
-                            ),
-                            Expanded(child: l.block(Slot.lyrics)),
-                          ],
-                        ),
-                      ),
+                    _withLyrics(
+                      l,
+                      (feature) => feature?.on == true
+                          ? action(
+                              'Lyrics',
+                              Icons.lyrics_outlined,
+                              () => _sheet(c, _phoneLyrics(l)),
+                            )
+                          : const SizedBox.shrink(),
                     ),
                 ],
               ),
