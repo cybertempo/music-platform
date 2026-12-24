@@ -42,7 +42,8 @@ pub enum PlayerCommand {
     SetFilters {
         af: String,
     },
-    /// Live tweak of one labelled filter: mpv `af-command`.
+    /// mpv `af-command`. On mpv 0.35.1 it reaches every filter of the graph labelled
+    /// `label`, so it can't move one EQ band; use [`Self::SetFilters`] for that.
     FilterCommand {
         label: String,
         param: String,

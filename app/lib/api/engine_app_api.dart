@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:app_api/app_api.dart';
 
+import '../platform/beep_player.dart';
 import '../platform/crash_log.dart';
 import '../player/player_backend.dart';
 import '../update/updater.dart';
@@ -26,6 +27,7 @@ class EngineAppApi implements AppApi {
     this.searchPause = const Duration(milliseconds: 400),
     this.crashEntries,
     this.exportText,
+    this.beeps,
     this.appVersion = '',
     this.osLabel = '',
   }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
@@ -58,6 +60,9 @@ class EngineAppApi implements AppApi {
   /// desktop. Returns false if they cancel. The report never leaves the device
   /// by itself.
   final Future<bool> Function(String text)? exportText;
+
+  /// Plays the hearing check's beeps. Null: the check is unsupported.
+  final BeepPlayer? beeps;
   final String appVersion;
   final String osLabel;
   @override
@@ -109,6 +114,13 @@ class EngineAppApi implements AppApi {
         localFoldersValue.set([for (final f in list) folderView(f)]);
         refreshLocalFiles(list);
       }, onError: (Object e) => noticeWarning('Music folders unavailable: $e')),
+    );
+    _subs.add(
+      port.tuningEvents().listen(
+        onTuning,
+        onError: (Object e) =>
+            noticeWarning('Headphone tuning unavailable: $e'),
+      ),
     );
     try {
       libraryProblem = port.libraryProblem();
@@ -868,13 +880,177 @@ class EngineAppApi implements AppApi {
   Read<AvailabilityResult<Waveform>> waveform(String trackId) => later();
   @override
   late final Read<AvailabilityResult<WaveformDetail>> waveformDetail = later();
-  @override
-  late final Read<({List<Output> available, String selected})> outputs = fixed((
+
+  /// The one output the system plays to. Choosing another is done in the system's own
+  /// output switcher.
+  late final outputsValue = Value<({List<Output> available, String selected})>((
     available: const [
       (id: 'device', name: 'This device', kind: 'speaker', eqProfile: 'Flat'),
     ],
     selected: 'device',
   ));
+  @override
+  Read<({List<Output> available, String selected})> get outputs => outputsValue;
+
+  // ---- headphone tuning ------------------------------------------------------------
+
+  late final tuningValue = Value<Tuning>((
+    mode: TuningMode.normal,
+    enabled: false,
+    comparing: false,
+    current: null,
+    savedModes: const [],
+    test: null,
+    lastTestApplied: null,
+    hasTaste: false,
+    speaker: false,
+  ));
+  @override
+  Read<Tuning> get tuning => tuningValue;
+  static const noTuningChoices = (
+    query: '',
+    results: <Headphone>[],
+    guesses: <Headphone>[],
+    suggestions: <HeadphoneSuggestion>[],
+    loading: false,
+  );
+  late final tuningChoicesValue = Value<TuningChoices>(noTuningChoices);
+  @override
+  Read<TuningChoices> get tuningChoices => tuningChoicesValue;
+
+  /// The shell found out where sound comes out: that output's tuning applies, and
+  /// choices made for the previous one no longer do.
+  void setOutput(({String id, String name, String kind}) o) {
+    try {
+      port.tuningSetOutput(o.id, o.name, o.kind);
+    } on BridgeError catch (e) {
+      noticeWarning('Headphone tuning unavailable: ${e.message}');
+    }
+    if (o.id != outputs.current.selected) {
+      tuningChoicesValue.set(noTuningChoices);
+    }
+    outputsValue.set((
+      available: [(id: o.id, name: o.name, kind: o.kind, eqProfile: 'Flat')],
+      selected: o.id,
+    ));
+  }
+
+  late final hearingValue = Value<HearingCheck>((
+    saved: false,
+    enabled: false,
+    step: null,
+    steps: 0,
+    rightEar: false,
+    helps: null,
+    largeDifference: false,
+    problem: null,
+  ));
+  @override
+  Read<HearingCheck> get hearing => hearingValue;
+  late final loudnessValue = Value<Loudness>((
+    on: true,
+    limitDb: 85,
+    levelDb: null,
+    weekShare: 0,
+    warning: null,
+  ));
+  @override
+  Read<Loudness> get loudness => loudnessValue;
+
+  void onTuning(TuningDto t) {
+    tuningValue.set(tuningView(t));
+    hearingValue.set(hearingView(t.hearing));
+    loudnessValue.set((
+      on: t.loudness.on_,
+      limitDb: t.loudness.limitDb,
+      levelDb: t.loudness.levelDb,
+      weekShare: t.loudness.weekShare,
+      warning: switch (t.loudness.warning) {
+        null => null,
+        LoudnessWarningDto.tooLoud => LoudnessWarning.tooLoud,
+        LoudnessWarningDto.weekUsedUp => LoudnessWarning.weekUsedUp,
+      },
+    ));
+  }
+
+  /// The shell reports how loud the phone was set while music played.
+  void onLoudness(double secs, double? volumeDb) {
+    try {
+      port.loudnessPlayed(secs, volumeDb);
+    } on BridgeError catch (e) {
+      noticeWarning('Loudness warnings unavailable: ${e.message}');
+    }
+  }
+
+  static HearingCheck hearingView(HearingDto h) => (
+    saved: h.saved,
+    enabled: h.enabled,
+    step: h.step,
+    steps: h.steps,
+    rightEar: h.rightEar,
+    helps: h.lastHelps,
+    largeDifference: h.largeDifference,
+    problem: switch (h.problem) {
+      null => null,
+      HearingProblemDto.tooLoud => HearingProblem.tooLoud,
+      HearingProblemDto.tooQuiet => HearingProblem.tooQuiet,
+      HearingProblemDto.guessing => HearingProblem.guessing,
+    },
+  );
+
+  static Tuning tuningView(TuningDto t) => (
+    mode: _mode(t.mode),
+    enabled: t.enabled,
+    comparing: t.comparing,
+    current: switch (t.current) {
+      null => null,
+      final c => (
+        estimate: c.estimate,
+        device: c.device,
+        target: c.target,
+        mine: c.mine,
+        sources: c.sources,
+        beforeDb: c.beforeDb,
+        afterDb: c.afterDb,
+        bassLimited: c.bassLimited,
+      ),
+    },
+    savedModes: [for (final m in t.savedModes) _mode(m)],
+    test: switch (t.test) {
+      null => null,
+      final x => (
+        round: x.round,
+        rounds: x.rounds,
+        focus: switch (x.focus) {
+          TuningFocusDto.bass => TuningFocus.bass,
+          TuningFocusDto.voices => TuningFocus.voices,
+          TuningFocusDto.treble => TuningFocus.treble,
+          TuningFocusDto.warmth => TuningFocus.warmth,
+          TuningFocusDto.finalCheck => TuningFocus.finalCheck,
+        },
+        side: x.sideB ? TuningSide.b : TuningSide.a,
+      ),
+    },
+    lastTestApplied: t.lastTestApplied,
+    hasTaste: t.hasTaste,
+    speaker: t.speaker,
+  );
+
+  static TuningMode _mode(TuningModeDto m) => switch (m) {
+    TuningModeDto.normal => TuningMode.normal,
+    TuningModeDto.noiseCancelling => TuningMode.noiseCancelling,
+    TuningModeDto.transparency => TuningMode.transparency,
+  };
+
+  static Headphone headphoneView(HeadphoneDto h) => (
+    name: h.name,
+    form: switch (h.form) {
+      HeadphoneFormDto.inEar => HeadphoneForm.inEar,
+      HeadphoneFormDto.earbud => HeadphoneForm.earbud,
+      HeadphoneFormDto.overEar => HeadphoneForm.overEar,
+    },
+    source: h.source,
+  );
   @override
   late final Read<
     ({

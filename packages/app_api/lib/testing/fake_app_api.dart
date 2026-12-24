@@ -1428,6 +1428,115 @@ class FakeAppApi implements AppApi {
       _extra.putIfAbsent(trackId, () => _value(_extras(trackId)));
   @override
   Read<Eq> get eq => _eq;
+  @override
+  Read<Tuning> get tuning => _tuning;
+  @override
+  Read<TuningChoices> get tuningChoices => _tuningChoices;
+  late final _tuning = _value<Tuning>((
+    mode: TuningMode.normal,
+    enabled: false,
+    comparing: false,
+    current: null,
+    savedModes: const [],
+    test: null,
+    lastTestApplied: null,
+    hasTaste: false,
+    speaker: false,
+  ));
+  @override
+  Read<HearingCheck> get hearing => _hearing;
+  @override
+  Read<Loudness> get loudness => _loudness;
+  static const _hearingSteps = 8;
+  static const HearingCheck _noHearing = (
+    saved: false,
+    enabled: false,
+    step: null,
+    steps: _hearingSteps,
+    rightEar: false,
+    helps: null,
+    largeDifference: false,
+    problem: null,
+  );
+  late final _hearing = _value<HearingCheck>(_noHearing);
+  late final _loudness = _value<Loudness>((
+    on: true,
+    limitDb: 85,
+    levelDb: 72,
+    weekShare: 0.3,
+    warning: null,
+  ));
+
+  /// For demos and tests: a warning as the engine would raise it.
+  void warnLoudness(LoudnessWarning warning) {
+    final l = loudness.current;
+    _loudness.emit((
+      on: l.on,
+      limitDb: l.limitDb,
+      levelDb: 92,
+      weekShare: l.weekShare,
+      warning: warning,
+    ));
+  }
+
+  late final _tuningChoices = _value<TuningChoices>((
+    query: '',
+    results: const [],
+    guesses: const [
+      (
+        name: 'Studio One',
+        form: HeadphoneForm.overEar,
+        source: 'Sample measurements',
+      ),
+    ],
+    suggestions: const [],
+    loading: false,
+  ));
+  static const _headphones = <Headphone>[
+    (
+      name: 'Studio One',
+      form: HeadphoneForm.overEar,
+      source: 'Sample measurements',
+    ),
+    (
+      name: 'Pocket Buds (ANC on)',
+      form: HeadphoneForm.inEar,
+      source: 'Sample measurements',
+    ),
+    (
+      name: 'Pocket Buds (ANC off)',
+      form: HeadphoneForm.inEar,
+      source: 'Sample measurements',
+    ),
+  ];
+
+  /// Saved per mode, like the engine does. The fake has one output.
+  final _savedTunings = <TuningMode, SavedTuning>{};
+  Reply _setTuning({
+    TuningMode? mode,
+    bool? enabled,
+    bool comparing = false,
+    TuningTest? test,
+    bool? lastTestApplied,
+    bool? speaker,
+  }) {
+    final t = tuning.current;
+    final m = mode ?? t.mode;
+    _tuning.emit((
+      mode: m,
+      enabled: enabled ?? t.enabled,
+      comparing: comparing,
+      current: _savedTunings[m],
+      savedModes: List.unmodifiable(_savedTunings.keys),
+      test: test,
+      lastTestApplied: lastTestApplied,
+      hasTaste:
+          t.hasTaste || (lastTestApplied == true && t.current?.device != null),
+      speaker: speaker ?? t.speaker,
+    ));
+    return ack;
+  }
+
   final _profiles = <String, List<double>>{
     'Flat': List.filled(10, 0),
     'Bass boost': [5, 6, 5, 2, 0, -1, 0, 0, 1, 1],
@@ -3169,6 +3278,268 @@ class _Commands implements Commands {
     required String profileId,
   }) async {
     return unsupported;
+  }
+
+  @override
+  Future<Reply> searchHeadphones({
+    required String commandId,
+    required String query,
+  }) async {
+    final c = f.tuningChoices.current;
+    final words = query.toLowerCase().split(' ');
+    f._tuningChoices.emit((
+      query: query,
+      results: [
+        if (query.trim().isNotEmpty)
+          for (final h in FakeAppApi._headphones)
+            if (words.every(h.name.toLowerCase().contains)) h,
+      ],
+      guesses: c.guesses,
+      suggestions: c.suggestions,
+      loading: false,
+    ));
+    return ack;
+  }
+
+  @override
+  Future<Reply> loadTuningSuggestions({
+    required String commandId,
+    String? device,
+    HeadphoneForm form = HeadphoneForm.inEar,
+  }) async {
+    final c = f.tuningChoices.current;
+    final known = device != null;
+    f._tuningChoices.emit((
+      query: c.query,
+      results: c.results,
+      guesses: c.guesses,
+      suggestions: [
+        (
+          name: 'Reference Open',
+          beforeDb: known ? 2.8 : null,
+          afterDb: known ? 0.3 : null,
+          bassLimited: false,
+        ),
+        (
+          name: 'Reference Bass',
+          beforeDb: known ? 5.4 : null,
+          afterDb: known ? 2.1 : null,
+          bassLimited: known,
+        ),
+      ],
+      loading: false,
+    ));
+    return ack;
+  }
+
+  @override
+  Future<Reply> applyTuning({
+    required String commandId,
+    String? device,
+    String? target,
+    bool mine = false,
+  }) async {
+    final t = f.tuning.current;
+    if (device == null && t.current?.estimate != true) return invalid;
+    if (device != null && mine && !t.hasTaste) return invalid;
+    f._savedTunings[t.mode] = (
+      estimate: device == null,
+      device: device,
+      target: mine ? null : target,
+      mine: mine || (device == null && target == null),
+      sources: device == null ? const [] : const ['Sample measurements'],
+      beforeDb: device == null ? null : 2.8,
+      afterDb: device == null ? null : 0.3,
+      bassLimited: target == 'Reference Bass',
+    );
+    return f._setTuning(enabled: true);
+  }
+
+  @override
+  Future<Reply> setTuningEnabled({
+    required String commandId,
+    required bool on,
+  }) async => f._setTuning(enabled: on);
+
+  @override
+  Future<Reply> setTuningMode({
+    required String commandId,
+    required TuningMode mode,
+  }) async => f._setTuning(mode: mode);
+
+  @override
+  Future<Reply> compareTuning({
+    required String commandId,
+    required bool original,
+  }) async {
+    final t = f.tuning.current;
+    return f._setTuning(comparing: original && t.enabled && t.current != null);
+  }
+
+  @override
+  Future<Reply> removeTuning({required String commandId}) async {
+    f._savedTunings.remove(f.tuning.current.mode);
+    return f._setTuning(enabled: f._savedTunings.isEmpty ? false : null);
+  }
+
+  static const _testRounds = 19;
+  static TuningTest _round(int n, [TuningSide side = TuningSide.a]) => (
+    round: n,
+    rounds: _testRounds,
+    focus: n < _testRounds - 3
+        ? TuningFocus.values[n % 4]
+        : TuningFocus.finalCheck,
+    side: side,
+  );
+
+  @override
+  Future<Reply> startTuningTest({required String commandId}) async =>
+      f._setTuning(test: _round(0));
+
+  @override
+  Future<Reply> playTuningTestSide({
+    required String commandId,
+    required TuningSide side,
+  }) async {
+    final t = f.tuning.current.test;
+    return t == null ? invalid : f._setTuning(test: _round(t.round, side));
+  }
+
+  @override
+  Future<Reply> answerTuningTest({
+    required String commandId,
+    required TuningAnswer answer,
+  }) async {
+    final t = f.tuning.current.test;
+    if (t == null) return invalid;
+    if (t.round + 1 < _testRounds) {
+      return f._setTuning(test: _round(t.round + 1));
+    }
+    // In the fake, side B of the last round is the new tuning.
+    if (answer != TuningAnswer.b) return f._setTuning(lastTestApplied: false);
+    final device = f.tuning.current.current?.device;
+    f._savedTunings[f.tuning.current.mode] = (
+      estimate: device == null,
+      device: device,
+      target: null,
+      mine: true,
+      sources: const [],
+      beforeDb: null,
+      afterDb: null,
+      bassLimited: false,
+    );
+    return f._setTuning(enabled: true, lastTestApplied: true);
+  }
+
+  @override
+  Future<Reply> undoTuningTestAnswer({required String commandId}) async {
+    final t = f.tuning.current.test;
+    if (t == null) return invalid;
+    return f._setTuning(test: _round(t.round > 0 ? t.round - 1 : 0));
+  }
+
+  @override
+  Future<Reply> cancelTuningTest({required String commandId}) async =>
+      f._setTuning();
+
+  @override
+  Future<Reply> setTuningSpeaker({
+    required String commandId,
+    required bool speaker,
+  }) async => f._setTuning(speaker: speaker);
+
+  Reply _hearingStep(int? step, {bool saved = false}) {
+    f._hearing.emit((
+      saved: saved || f.hearing.current.saved,
+      enabled: saved || f.hearing.current.enabled,
+      step: step,
+      steps: FakeAppApi._hearingSteps,
+      rightEar: (step ?? 0) >= FakeAppApi._hearingSteps ~/ 2,
+      helps: saved ? true : null,
+      largeDifference: false,
+      problem: null,
+    ));
+    return ack;
+  }
+
+  @override
+  Future<Reply> startHearingCheck({required String commandId}) async =>
+      f.tuning.current.speaker ? invalid : _hearingStep(0);
+
+  @override
+  Future<Reply> replayHearingBeep({required String commandId}) async =>
+      f.hearing.current.step == null ? invalid : ack;
+
+  /// In the fake, each answer finishes a pitch.
+  @override
+  Future<Reply> answerHearingCheck({
+    required String commandId,
+    required bool heard,
+  }) async {
+    final step = f.hearing.current.step;
+    if (step == null) return invalid;
+    return step + 1 < FakeAppApi._hearingSteps
+        ? _hearingStep(step + 1)
+        : _hearingStep(null, saved: true);
+  }
+
+  @override
+  Future<Reply> cancelHearingCheck({required String commandId}) async =>
+      _hearingStep(null);
+
+  @override
+  Future<Reply> setHearingHelp({
+    required String commandId,
+    required bool on,
+  }) async {
+    final h = f.hearing.current;
+    f._hearing.emit((
+      saved: h.saved,
+      enabled: on && h.saved,
+      step: h.step,
+      steps: h.steps,
+      rightEar: h.rightEar,
+      helps: h.helps,
+      largeDifference: h.largeDifference,
+      problem: h.problem,
+    ));
+    return ack;
+  }
+
+  @override
+  Future<Reply> removeHearingCheck({required String commandId}) async {
+    f._hearing.emit(FakeAppApi._noHearing);
+    return ack;
+  }
+
+  @override
+  Future<Reply> setLoudnessWarnings({
+    required String commandId,
+    required bool on,
+    required double limitDb,
+  }) async {
+    final l = f.loudness.current;
+    f._loudness.emit((
+      on: on,
+      limitDb: limitDb.clamp(75, 100),
+      levelDb: l.levelDb,
+      weekShare: l.weekShare,
+      warning: null,
+    ));
+    return ack;
+  }
+
+  @override
+  Future<Reply> dismissLoudnessWarning({required String commandId}) async {
+    final l = f.loudness.current;
+    f._loudness.emit((
+      on: l.on,
+      limitDb: l.limitDb,
+      levelDb: l.levelDb,
+      weekShare: l.weekShare,
+      warning: null,
+    ));
+    return ack;
   }
 
   @override

@@ -257,4 +257,89 @@ void main() {
       );
     },
   );
+  test(
+    'a tuning belongs to its mode and can be compared and removed',
+    () async {
+      final c = f.commands;
+      expect(await c.applyTuning(commandId: '1'), isA<Rejected>());
+      await c.applyTuning(
+        commandId: '2',
+        device: 'Studio One',
+        target: 'Reference Open',
+      );
+      expect(f.tuning.current.enabled, isTrue);
+      expect(f.tuning.current.current?.target, 'Reference Open');
+      await c.compareTuning(commandId: '3', original: true);
+      expect(f.tuning.current.comparing, isTrue);
+      await c.setTuningMode(commandId: '4', mode: TuningMode.noiseCancelling);
+      expect(f.tuning.current.current, isNull);
+      expect(f.tuning.current.comparing, isFalse);
+      await c.setTuningMode(commandId: '5', mode: TuningMode.normal);
+      await c.removeTuning(commandId: '6');
+      expect(f.tuning.current.savedModes, isEmpty);
+      expect(f.tuning.current.enabled, isFalse);
+    },
+  );
+  test(
+    'the listening test ends with an estimate, or changes nothing',
+    () async {
+      final c = f.commands;
+      Future<void> take(TuningAnswer last) async {
+        await c.startTuningTest(commandId: 's');
+        while (f.tuning.current.test != null) {
+          final t = f.tuning.current.test!;
+          await c.answerTuningTest(
+            commandId: 'a',
+            answer: t.round + 1 == t.rounds ? last : TuningAnswer.a,
+          );
+        }
+      }
+
+      await take(TuningAnswer.a);
+      expect(f.tuning.current.lastTestApplied, isFalse);
+      expect(f.tuning.current.current, isNull);
+      await take(TuningAnswer.b);
+      expect(f.tuning.current.lastTestApplied, isTrue);
+      expect(f.tuning.current.current?.estimate, isTrue);
+      expect(f.tuning.current.hasTaste, isFalse);
+
+      // On a measured device it finds the listener's own sound instead.
+      await c.applyTuning(commandId: 'm', device: 'Studio One');
+      await take(TuningAnswer.b);
+      expect(f.tuning.current.current?.mine, isTrue);
+      expect(f.tuning.current.current?.estimate, isFalse);
+      expect(f.tuning.current.hasTaste, isTrue);
+    },
+  );
+  test('a hearing check runs to its end and can be switched off', () async {
+    final c = f.commands;
+    expect(
+      await c.answerHearingCheck(commandId: '0', heard: true),
+      isA<Rejected>(),
+    );
+    await c.startHearingCheck(commandId: '1');
+    while (f.hearing.current.step != null) {
+      await c.answerHearingCheck(commandId: '2', heard: true);
+    }
+    expect(f.hearing.current.saved, isTrue);
+    expect(f.hearing.current.enabled, isTrue);
+    await c.setHearingHelp(commandId: '3', on: false);
+    expect(f.hearing.current.enabled, isFalse);
+    await c.removeHearingCheck(commandId: '4');
+    expect(f.hearing.current.saved, isFalse);
+    await c.setTuningSpeaker(commandId: '5', speaker: true);
+    expect(await c.startHearingCheck(commandId: '6'), isA<Rejected>());
+  });
+  test('a loudness warning stays until dismissed', () async {
+    f.warnLoudness(LoudnessWarning.tooLoud);
+    expect(f.loudness.current.warning, LoudnessWarning.tooLoud);
+    await f.commands.dismissLoudnessWarning(commandId: '1');
+    expect(f.loudness.current.warning, isNull);
+    await f.commands.setLoudnessWarnings(
+      commandId: '2',
+      on: true,
+      limitDb: 200,
+    );
+    expect(f.loudness.current.limitDb, 100);
+  });
 }

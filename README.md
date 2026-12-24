@@ -9,6 +9,7 @@ Flutter UI + `flutter_rust_bridge` 2.13 over a Cargo workspace.
 crates/core          models, plugin traits, typed errors (no I/O, no runtime, no FRB)
 crates/engine        registry, event bus, queue, stream resolution, owns its tokio runtime
 crates/hub-protocol  versioned WebSocket messages shared with server/ (stub)
+crates/tuning        headphone tuning: match measured headphones, or tune by ear
 app/rust             FRB API crate: the only crate that knows about Dart; maps DTOs
 app/lib              Flutter UI, PlayerBackend (media_kit), PlayerBridge
 ```
@@ -23,7 +24,7 @@ Planned: `source-local`, `downloads`, `eq` (Phase 2); `source-ytmusic` (rustypip
 | `MusicSource` | Catalogue: search, track, album, artist, playlist, radio, lyrics. Never produces audio. |
 | `StreamResolver` | `TrackId` → playable `ResolvedStream`. Chained by priority, falls back on `ExtractorOutdated`. Can self-update. |
 | `PlaylistProvider` | Playlists not owned by a source (AI mixes, imports); entries may be unresolved text queries. |
-| `AudioFilter` | Pure: state → labelled libmpv `lavfi` segments, composed by `compose_af`. |
+| `AudioFilter` | Pure: state → labelled libmpv `lavfi` segments, composed by `compose_af`. Android has only FFmpeg's `equalizer`. |
 
 Rust ↔ Dart: the engine sends `PlayerCommand`s; Dart's player reports `PlayerEvent`s. Every
 command/event carries the queue entry id so late events from an old track are ignored. A
@@ -44,3 +45,6 @@ flutter run -d macos
 ```
 
 Licence: GPL-3.0-only (rustypipe is GPL-3.0).
+
+Headphone measurements come from [AutoEq](https://github.com/jaakkopasanen/AutoEq) and the people who
+measured them. They are downloaded when a listener picks a headphone; none are stored in this repository.

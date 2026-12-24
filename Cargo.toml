@@ -12,6 +12,7 @@ members = [
     "crates/resolver-host",
     "crates/source-ytmusic",
     "crates/enricher",
+    "crates/tuning",
     "app/rust",
     # Phase 2: "crates/downloads", "crates/eq",
     # Phase 4: "crates/hub-client", "server",
@@ -35,6 +36,7 @@ source-ytmusic = { path = "crates/source-ytmusic" }
 source-local = { path = "crates/source-local" }
 resolver-ytdlp = { path = "crates/resolver-ytdlp" }
 music-enricher = { path = "crates/enricher" }
+music-tuning = { path = "crates/tuning" }
 async-trait  = "0.1.89"
 serde        = { version = "1.0", features = ["derive"] }
 serde_json   = "1.0"
@@ -52,3 +54,7 @@ unwrap_used = "warn"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# The listening test's statistics are slow enough unoptimised to be felt in tests.
+[profile.dev.package.music-tuning]
+opt-level = 2

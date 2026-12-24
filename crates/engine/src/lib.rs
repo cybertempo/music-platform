@@ -20,9 +20,9 @@ pub mod runtime;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use music_core::{
-    AudioPreference, Availability, Continuation, EngineEvent, Error, HostEnv, Origin,
-    PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent, PlaylistEntry, PlaylistId,
-    QueueEntryId, Result, StreamLocation, Track, TrackId,
+    AudioFilter, AudioPreference, Availability, Continuation, EngineEvent, Error, FilterContext,
+    HostEnv, Origin, PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent, PlaylistEntry,
+    PlaylistId, QueueEntryId, Result, StreamLocation, Track, TrackId, compose_af,
 };
 use tokio::sync::mpsc;
 
@@ -241,6 +241,13 @@ impl Engine {
     fn send(&self, cmd: PlayerCommand) {
         // Receiver gone = app shutting down; nothing useful to do.
         let _ = self.inner.player_tx.send(cmd);
+    }
+
+    /// Replaces the player's filter chain. It stays in place across songs.
+    pub fn set_filters(&self, filters: &[&dyn AudioFilter]) -> Result<()> {
+        let af = compose_af(filters, &FilterContext::default())?;
+        self.send(PlayerCommand::SetFilters { af });
+        Ok(())
     }
 
     // ---- queue -------------------------------------------------------------
