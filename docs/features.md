@@ -18,6 +18,7 @@ only list. These switches are for whoever builds the app: listeners never see th
    - something the engine does by itself: `self.has(Feature::X)` before it starts;
    - a command: return `Error::unsupported` when it is off;
    - something the Flutter app starts: `api.has('id')` in `main.dart`.
+   - a screen: its `UiCapability`, listed in `capabilities()` in `main.dart`.
 4. **Decide what is left when it is off.** Never delete the listener's data, and never stop music
    they already saved from playing.
 5. **Test it.** `crates/engine/tests/features.rs` already searches and plays with each feature off
