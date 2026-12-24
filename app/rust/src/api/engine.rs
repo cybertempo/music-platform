@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
-use music_core::{DeviceId, HostEnv, Os};
+use music_core::{DeviceId, Feature, HostEnv, Os};
 use music_engine::bus::Received;
 use music_engine::{
     EndBehaviour, Engine, EntryOrigin, PlayerCommands, Registry, RepeatMode, runtime,
@@ -30,14 +30,18 @@ fn registry(env: &HostEnv) -> Registry {
     let mut reg = Registry::new();
     // NewPipe runs in the host app (Android). Off Android nothing attaches to it,
     // so it reports Unsupported and the next resolver is tried.
-    reg = add(reg, |r| {
-        r.with_resolver(Arc::new(super::host::newpipe_resolver()))
-    });
+    if reg.has(Feature::NewPipe) {
+        reg = add(reg, |r| {
+            r.with_resolver(Arc::new(super::host::newpipe_resolver()))
+        });
+    }
     // YouTube Music catalogue (search, albums, artists, radio, lyrics). Audio for
     // its tracks comes from the newpipe or ytdlp resolvers.
-    match source_ytmusic::YtMusicSource::new(env.cache_dir.join("rustypipe")) {
-        Ok(s) => reg = add(reg, |r| r.with_source(Arc::new(s))),
-        Err(e) => tracing::warn!("YouTube Music unavailable: {e}"),
+    if reg.has(Feature::YoutubeMusic) {
+        match source_ytmusic::YtMusicSource::new(env.cache_dir.join("rustypipe")) {
+            Ok(s) => reg = add(reg, |r| r.with_source(Arc::new(s))),
+            Err(e) => tracing::warn!("YouTube Music unavailable: {e}"),
+        }
     }
     reg
 }
@@ -57,6 +61,13 @@ fn add(reg: Registry, f: impl FnOnce(Registry) -> music_core::Result<Registry>) 
 #[flutter_rust_bridge::frb(sync)]
 pub fn engine_version() -> String {
     env!("CARGO_PKG_VERSION").to_owned()
+}
+
+/// IDs of the features in this build, for the parts the Flutter app starts itself.
+#[flutter_rust_bridge::frb(sync)]
+pub fn enabled_features() -> Result<Vec<String>, BridgeError> {
+    let features = engine()?.registry().features();
+    Ok(features.iter().map(|f| f.id().to_owned()).collect())
 }
 
 /// Idempotent: a second call (e.g. after a Dart hot restart) is a no-op.

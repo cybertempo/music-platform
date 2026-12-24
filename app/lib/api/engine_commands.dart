@@ -696,6 +696,18 @@ class EngineCommands extends UnsupportedCommands {
     }
   }
 
+  // ---- features the listener may turn off ------------------------------------------
+
+  @override
+  Future<Reply> setFeature({
+    required String commandId,
+    required String id,
+    required bool on,
+  }) async {
+    if (!api.features.current.any((f) => f.id == id)) return unsupported;
+    return _run(() => api.setLyrics(on));
+  }
+
   // ---- UI preferences ------------------------------------------------------------
 
   @override

@@ -13,6 +13,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 String engineVersion() => RustLib.instance.api.crateApiEngineEngineVersion();
 
+/// IDs of the features in this build, for the parts the Flutter app starts itself.
+List<String> enabledFeatures() =>
+    RustLib.instance.api.crateApiEngineEnabledFeatures();
+
 /// Idempotent: a second call (e.g. after a Dart hot restart) is a no-op.
 void startEngine({required EngineConfig config}) =>
     RustLib.instance.api.crateApiEngineStartEngine(config: config);

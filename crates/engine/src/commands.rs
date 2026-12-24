@@ -9,9 +9,9 @@ use std::time::Duration;
 use std::sync::Arc;
 
 use music_core::{
-    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Continuation, EngineEvent, Error, MusicSource,
-    Page, PlaybackState, Playlist, PlaylistId, Result, SearchItem, SearchQuery, Shelf, SourceId,
-    Track, TrackId,
+    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Continuation, EngineEvent, Error, Feature,
+    MusicSource, Page, PlaybackState, Playlist, PlaylistId, Result, SearchItem, SearchQuery, Shelf,
+    SourceId, Track, TrackId,
 };
 
 use crate::{Engine, ShuffleMode, lock};
@@ -296,6 +296,9 @@ impl Engine {
             view.shelves.push(personal("liked", "Liked songs", liked));
         }
 
+        if !self.has(Feature::HomeSuggestions) {
+            return view;
+        }
         let sources: Vec<_> = self.inner.registry.sources().cloned().collect();
         let mut set = tokio::task::JoinSet::new();
         for (i, s) in sources.into_iter().enumerate() {
