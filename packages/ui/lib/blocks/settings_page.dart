@@ -120,6 +120,8 @@ Widget settingsPage(BuildContext c, Luma l) => ListView(
       );
     }),
     c.gap,
+    if (l.supports(UiCapability.headphoneTuning)) _tuningLink(c, l),
+    if (l.supports(UiCapability.loudnessWarning)) l.block(Slot.loudness),
     _eqLink(
       l,
       ListTile(

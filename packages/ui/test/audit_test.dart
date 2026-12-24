@@ -9,7 +9,7 @@ void main() {
   late Luma l;
   setUp(() {
     f = FakeAppApi();
-    l = Luma(f, (_) => const SizedBox());
+    l = Luma(f, (_) => const SizedBox(), capabilities: const {});
   });
   tearDown(() => f.dispose());
   Future<void> show(WidgetTester t, Widget w) async {

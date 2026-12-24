@@ -1432,6 +1432,9 @@ class FakeAppApi implements AppApi {
   Read<Tuning> get tuning => _tuning;
   @override
   Read<TuningChoices> get tuningChoices => _tuningChoices;
+  void publishHearing(HearingCheck value) => _hearing.emit(value);
+  Reply? headphoneSearchError;
+  int headphoneSearches = 0;
   late final _tuning = _value<Tuning>((
     mode: TuningMode.normal,
     enabled: false,
@@ -3286,6 +3289,8 @@ class _Commands implements Commands {
     required String query,
   }) async {
     final c = f.tuningChoices.current;
+    f.headphoneSearches++;
+    if (f.headphoneSearchError case final Reply error) return error;
     final words = query.toLowerCase().split(' ');
     f._tuningChoices.emit((
       query: query,
@@ -3464,7 +3469,13 @@ class _Commands implements Commands {
 
   @override
   Future<Reply> startHearingCheck({required String commandId}) async =>
-      f.tuning.current.speaker ? invalid : _hearingStep(0);
+      _startHearing();
+
+  Reply _startHearing() {
+    if (f.tuning.current.speaker) return invalid;
+    f._state(Status.paused);
+    return _hearingStep(0);
+  }
 
   @override
   Future<Reply> replayHearingBeep({required String commandId}) async =>

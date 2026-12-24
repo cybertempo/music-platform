@@ -96,6 +96,9 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'tuningSaved': headphoneTuning,
+    'listeningTest': headphoneTuning,
+    'hearingCheck': headphoneTuning,
     'songDetails': (c, l) => songDetails(l, samples.first),
     'noCrashes': crashReports,
     'readyUpdate': appUpdates,
@@ -137,6 +140,26 @@ void main() {
         ) async {
           final api = FakeAppApi();
           addTearDown(api.dispose);
+          if ([
+            'headphoneTuning',
+            'tuningSaved',
+            'listeningTest',
+            'hearingCheck',
+          ].contains(name)) {
+            await api.commands.selectOutput(commandId: 'bt', outputId: 'bt');
+            if (name == 'tuningSaved')
+              await api.commands.applyTuning(
+                commandId: 'setup',
+                device: 'Studio One',
+                target: 'Reference Open',
+              );
+            if (name == 'listeningTest') {
+              await api.commands.resume(commandId: 'play');
+              await api.commands.startTuningTest(commandId: 'test');
+            }
+            if (name == 'hearingCheck')
+              await api.commands.startHearingCheck(commandId: 'check');
+          }
           if (name == 'appUpdates')
             api.setAppUpdate(
               'available',
@@ -193,7 +216,11 @@ void main() {
               'assets/cover${(h as SampleArt).index}.jpg',
               fit: BoxFit.cover,
             ),
-            capabilities: {if (name == 'importLink') UiCapability.importLink},
+            capabilities: {
+              UiCapability.headphoneTuning,
+              UiCapability.loudnessWarning,
+              if (name == 'importLink') UiCapability.importLink,
+            },
           );
           tester.view.devicePixelRatio = 1;
           tester.view.physicalSize = Size(
@@ -263,6 +290,8 @@ void main() {
           );
           if (name == 'mini') tester.view.physicalSize = const Size(360, 260);
           await paint(2);
+          if (name == 'listeningTest')
+            await api.commands.pause(commandId: 'stop');
           expect(tester.takeException(), isNull);
         }, tags: ["golden"]);
       }
