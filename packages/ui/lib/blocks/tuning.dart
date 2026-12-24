@@ -46,9 +46,13 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
   Tuning get t => widget.t;
   final scroll = ScrollController();
   bool busy = false, choosingTarget = false, unlisted = false, held = false;
-  Headphone? device;
+  String? device;
   HeadphoneForm? form;
   int lookup = 0;
+  int suggestionRequest = 0;
+  bool searchingModels = false;
+  bool suggestionsFailed = false;
+  bool suggestionsReady = false;
   String query = '';
   bool lookupFailed = false;
   bool get speaker =>
@@ -129,10 +133,14 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
   Future<void> search(String value) async {
     final seq = ++lookup;
     query = value.trim();
+    searchingModels = true;
     final reply = await l.cmd.searchHeadphones(commandId: l.id, query: value);
     if (mounted && seq == lookup) {
       final failed = reply is Rejected && reply.reason != ErrorCode.cancelled;
-      if (lookupFailed != failed) setState(() => lookupFailed = failed);
+      setState(() {
+        searchingModels = false;
+        lookupFailed = failed;
+      });
       error(reply);
     }
   }
@@ -156,7 +164,7 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
     }
   }
 
-  void targets(Headphone? model, HeadphoneForm kind) {
+  void targets(String? model, HeadphoneForm? kind) {
     setState(() {
       device = model;
       form = kind;
@@ -164,22 +172,46 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
       unlisted = false;
       query = '';
       lookup++;
+      lookupFailed = false;
+      searchingModels = false;
+      suggestionsReady = false;
+      suggestionsFailed = false;
     });
     topOfPage();
-    run(
-      () => l.cmd.loadTuningSuggestions(
-        commandId: l.id,
-        device: model?.name,
-        form: kind,
-      ),
-    );
+    loadSuggestions();
+  }
+
+  // Suggestions and search share the engine's progress indicator, but neither
+  // should lock the other or block applying a known target.
+  Future<void> loadSuggestions() async {
+    final kind = form;
+    if (device == null && kind == null) return;
+    final request = ++suggestionRequest;
+    setState(() {
+      suggestionsReady = false;
+      suggestionsFailed = false;
+    });
+    final reply = await (kind == null
+        ? l.cmd.loadTuningSuggestions(commandId: l.id, device: device)
+        : l.cmd.loadTuningSuggestions(
+            commandId: l.id,
+            device: device,
+            form: kind,
+          ));
+    if (!mounted || request != suggestionRequest || !choosingTarget) return;
+    setState(() {
+      suggestionsReady = reply is Ack;
+      suggestionsFailed =
+          reply is Rejected && reply.reason != ErrorCode.cancelled;
+    });
+    if (suggestionsFailed && query.isEmpty) error(reply);
   }
 
   void apply({String? target, bool mine = false}) {
     run(
       () => l.cmd.applyTuning(
         commandId: l.id,
-        device: device?.name,
+        device: device,
         target: target,
         mine: mine,
       ),
@@ -429,14 +461,7 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
           ),
           Text('Hold to compare at equal loudness.', style: context.detail),
         ],
-        button('Choose a sound', () {
-          final name = s.device;
-          final kind = form ?? HeadphoneForm.inEar;
-          targets(
-            name == null ? null : (name: name, source: '', form: kind),
-            kind,
-          );
-        }),
+        button('Choose a sound', () => targets(s.device, form)),
         TextButton(
           onPressed: busy
               ? null
@@ -447,8 +472,12 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
           child: const Text('Remove tuning'),
         ),
       ]),
-      if (!s.estimate && !s.mine)
-        ...startPrompt(playing, 'Tune it to my taste'),
+      ...startPrompt(
+        playing,
+        s.estimate || s.mine
+            ? 'Repeat the listening test'
+            : 'Tune it to my taste',
+      ),
     ];
   }
 
@@ -462,7 +491,7 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
       trailing: const Icon(Icons.chevron_right),
       onTap: busy
           ? null
-          : () => targeting ? apply(target: h.name) : targets(h, h.form),
+          : () => targeting ? apply(target: h.name) : targets(h.name, h.form),
     );
     return [
       title(targeting ? 'What should it sound like?' : 'What are you using?'),
@@ -472,10 +501,11 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
           child: TextButton.icon(
             onPressed: busy ? null : reset,
             icon: const Icon(Icons.arrow_back),
-            label: Text(device?.name ?? 'Back'),
+            label: const Text('Back'),
           ),
         ),
-      if (unlisted) ...[
+      if (targeting && device != null) Text(device!, style: context.detail),
+      if (unlisted || (targeting && device == null)) ...[
         const Text('Which type are you using?'),
         Wrap(
           spacing: 8,
@@ -484,10 +514,18 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
               ChoiceChip(
                 label: Text(['In-ear', 'Earbud', 'Over-ear'][kind.index]),
                 selected: form == kind,
-                onSelected: (on) => setState(() => form = on ? kind : null),
+                onSelected: busy
+                    ? null
+                    : (on) {
+                        if (!on) return;
+                        setState(() => form = kind);
+                        if (targeting) loadSuggestions();
+                      },
               ),
           ],
         ),
+      ],
+      if (unlisted) ...[
         if (form != null) ...startPrompt(playing, 'Start listening test'),
       ] else ...[
         if (targeting) ...[
@@ -508,6 +546,7 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
           onChanged: (value) {
             setState(() {
               query = value.trim();
+              searchingModels = true;
             });
             search(value);
           },
@@ -522,24 +561,26 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
         if (lookupFailed && (searching || !targeting))
           button('Retry lookup', () => search(query))
         else if (searching) ...[
-          if (choices.query == query && !choices.loading) ...[
+          if (choices.query == query && !searchingModels) ...[
             for (final h in choices.results) model(h),
             if (choices.results.isEmpty) const Text('No headphones found.'),
           ],
         ] else if (targeting) ...[
-          for (final item in choices.suggestions)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(item.name),
-              subtitle:
-                  item.afterDb == null ||
-                      item.beforeDb == null ||
-                      device == null
-                  ? null
-                  : Text(_match(item.afterDb, item.bassLimited)!),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: busy ? null : () => apply(target: item.name),
-            ),
+          if (suggestionsFailed) button('Retry suggestions', loadSuggestions),
+          if (suggestionsReady)
+            for (final item in choices.suggestions)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(item.name),
+                subtitle:
+                    item.afterDb == null ||
+                        item.beforeDb == null ||
+                        device == null
+                    ? null
+                    : Text(_match(item.afterDb, item.bassLimited)!),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: busy ? null : () => apply(target: item.name),
+              ),
         ] else if (choices.guesses.isNotEmpty) ...[
           title('Is it one of these?'),
           for (final h in choices.guesses) model(h),

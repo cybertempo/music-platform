@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:app_api/app_api.dart';
 import 'package:app_api/testing/fake_app_api.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -298,6 +300,94 @@ void main() {
       await tap(t, 'Choose a sound');
       await tap(t, 'My sound');
       expect(f.tuning.current.current!.mine, isTrue);
+      await f.commands.pause(commandId: 'stop');
+    },
+  );
+
+  for (final action in ['Neutral', 'Back', 'Pocket Buds (ANC off)']) {
+    testWidgets('pending suggestions do not block $action', (t) async {
+      final gate = Completer<Reply>();
+      f.suggestionGate = gate;
+      await show(t);
+      await t.tap(find.text('Studio One'));
+      await t.pump();
+      await t.pump();
+      expect(f.tuningChoices.current.loading, isTrue);
+      if (action.startsWith('Pocket')) {
+        await t.enterText(find.byType(TextField), 'ANC off');
+        await t.pump();
+        await t.pump();
+      }
+      await t.ensureVisible(find.text(action));
+      await t.pump();
+      await t.tap(find.text(action));
+      await t.pump();
+      await t.pump();
+      expect(gate.isCompleted, isFalse);
+      if (action == 'Back') {
+        expect(find.text('What are you using?'), findsOneWidget);
+      } else {
+        expect(f.tuning.current.current!.device, 'Studio One');
+        expect(
+          f.tuning.current.current!.target,
+          action == 'Neutral' ? isNull : action,
+        );
+      }
+      gate.complete(const Rejected(ErrorCode.network));
+      await t.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('Retry suggestions'), findsNothing);
+    });
+  }
+  testWidgets('failed suggestion load offers an independent retry', (t) async {
+    f.suggestionGate = Completer<Reply>()
+      ..complete(const Rejected(ErrorCode.network));
+    await show(t);
+    await tap(t, 'Studio One');
+    expect(find.text('Reference Open'), findsNothing);
+    f.suggestionGate = null;
+    await tap(t, 'Retry suggestions');
+    expect(find.text('Reference Open'), findsOneWidget);
+    expect(f.suggestionRequests.length, 2);
+  });
+  testWidgets(
+    'reopened estimate asks for form, reloads and supports repeating',
+    (t) async {
+      await f.commands.resume(commandId: 'play');
+      await show(t);
+      await tap(t, "Mine isn't listed");
+      await tap(t, 'Earbud');
+      await tap(t, 'Start listening test');
+      final n = f.tuning.current.test!.rounds;
+      for (var i = 0; i < n; i++) {
+        await f.commands.answerTuningTest(
+          commandId: 'q$i',
+          answer: TuningAnswer.b,
+        );
+      }
+      await t.pumpAndSettle();
+      final original = f.tuning.current.current!;
+      expect(original.estimate, isTrue);
+      await t.pumpWidget(const SizedBox());
+      await show(t);
+      await tap(t, 'Choose a sound');
+      expect(f.suggestionRequests, isEmpty);
+      expect(find.text('Which type are you using?'), findsOneWidget);
+      await tap(t, 'Over-ear');
+      expect(f.suggestionRequests.single, (
+        device: null,
+        form: HeadphoneForm.overEar,
+      ));
+      await tap(t, 'Earbud');
+      expect(f.suggestionRequests.last, (
+        device: null,
+        form: HeadphoneForm.earbud,
+      ));
+      await tap(t, 'Back');
+      await tap(t, 'Repeat the listening test');
+      expect(f.tuning.current.test, isNotNull);
+      await tap(t, 'Close');
+      expect(f.tuning.current.current, original);
       await f.commands.pause(commandId: 'stop');
     },
   );
