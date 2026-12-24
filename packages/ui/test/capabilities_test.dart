@@ -14,7 +14,8 @@ void main() {
     }
 
     await show(Slot.settings);
-    expect(find.byType(SwitchListTile), findsNothing);
+    expect(find.byType(SwitchListTile), findsOneWidget);
+    expect(find.text('Lyrics'), findsOneWidget);
     expect(find.byType(Slider), findsNothing);
     expect(find.text('Storage limit'), findsNothing);
     expect(find.text('Artwork'), findsNothing);

@@ -7,6 +7,20 @@ Widget settingsPage(BuildContext c, Luma l) => ListView(
     c.gap,
     l.block(Slot.appUpdates),
     l.block(Slot.crashReports),
+    _withLyrics(
+      l,
+      (feature) => feature == null
+          ? const SizedBox.shrink()
+          : SwitchListTile(
+              title: const Text('Lyrics'),
+              subtitle: const Text('Show the words while a song plays'),
+              value: feature.on,
+              onChanged: (on) => send(
+                c,
+                l.cmd.setFeature(commandId: l.id, id: 'lyrics', on: on),
+              ),
+            ),
+    ),
     c.gap,
     if (l.supports(UiCapability.offlineExtras)) ...[
       Text('What to save with downloads', style: c.headline),

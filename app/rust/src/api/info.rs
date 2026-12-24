@@ -4,7 +4,7 @@
 
 use std::sync::OnceLock;
 
-use music_core::{Track, TrackId};
+use music_core::{Feature, Track, TrackId};
 use music_engine::Engine;
 use music_enricher::{Credits, Enricher, Lyrics, SongQuery};
 
@@ -14,6 +14,8 @@ use super::engine::engine;
 
 /// Library setting: may the app look songs up online? On unless turned off.
 const ONLINE_KEY: &str = "info.online";
+/// Library setting: does the listener want lyrics? Yes unless turned off.
+const LYRICS_KEY: &str = "lyrics.on";
 const LYRICS: &str = "lyrics";
 const CREDITS: &str = "credits";
 /// A song with no lyrics found is asked about again after 30 days.
@@ -133,11 +135,32 @@ pub fn set_online_info_enabled(on: bool) -> Result<(), BridgeError> {
     Ok(engine()?.library().set_setting(ONLINE_KEY, &on)?)
 }
 
+/// Whether the listener wants lyrics.
+#[flutter_rust_bridge::frb(sync)]
+pub fn lyrics_enabled() -> Result<bool, BridgeError> {
+    Ok(engine()?
+        .library()
+        .setting::<bool>(LYRICS_KEY)?
+        .unwrap_or(true))
+}
+
+/// Shows or hides lyrics. Off also stops looking them up; stored ones are kept.
+#[flutter_rust_bridge::frb(sync)]
+pub fn set_lyrics_enabled(on: bool) -> Result<(), BridgeError> {
+    Ok(engine()?.library().set_setting(LYRICS_KEY, &on)?)
+}
+
 /// A song's lyrics: stored ones at once, otherwise looked up (if allowed) and stored.
 /// Nothing found is not an error: it returns empty lyrics.
 pub async fn lyrics(track_id: String) -> Result<LyricsDto, BridgeError> {
     let id = self::track_id(&track_id)?;
+    if !lyrics_enabled()? {
+        return Ok(LyricsDto::none());
+    }
     on_engine(move |e| async move {
+        if !e.has(Feature::Lyrics) {
+            return Ok(LyricsDto::none());
+        }
         let found = cached(&e, LYRICS, &id, |t| async move {
             let Some(q) = query(&t) else { return Ok(None) };
             enricher()?.lyrics(&q).await.map_err(network)
@@ -153,6 +176,9 @@ pub async fn lyrics(track_id: String) -> Result<LyricsDto, BridgeError> {
 pub async fn song_credits(track_id: String) -> Result<CreditsDto, BridgeError> {
     let id = self::track_id(&track_id)?;
     on_engine(move |e| async move {
+        if !e.has(Feature::SongCredits) {
+            return Ok(CreditsDto::default());
+        }
         let found = cached(&e, CREDITS, &id, |t| async move {
             let Some(q) = query(&t) else { return Ok(None) };
             enricher()?

@@ -2,23 +2,37 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use music_core::{
-    AudioFilter, AudioPreference, Availability, Error, MusicSource, PlaylistProvider,
-    ResolvedStream, Result, SourceId, StreamResolver, TrackId,
+    AudioFilter, AudioPreference, Availability, Error, Feature, Features, MusicSource,
+    PlaylistProvider, ResolvedStream, Result, SourceId, StreamResolver, TrackId,
 };
 
-/// All compiled-in plugins. Built once at startup, read-only afterwards.
-/// Adding a plugin = one `with_*` call behind a Cargo feature in the app crate.
+/// The plugins and features in use. Built once at startup, read-only afterwards.
+/// Adding a plugin = one [`Feature`] and one `with_*` call in the app crate.
 #[derive(Default, Clone)]
 pub struct Registry {
     sources: BTreeMap<SourceId, Arc<dyn MusicSource>>,
     resolvers: Vec<Arc<dyn StreamResolver>>,
     providers: Vec<Arc<dyn PlaylistProvider>>,
     filters: Vec<Arc<dyn AudioFilter>>,
+    features: Features,
 }
 
 impl Registry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Replaces the build's own feature list (tests).
+    pub fn with_features(mut self, features: Features) -> Self {
+        self.features = features;
+        self
+    }
+
+    pub fn has(&self, f: Feature) -> bool {
+        self.features.has(f)
+    }
+    pub fn features(&self) -> &Features {
+        &self.features
     }
 
     pub fn with_source(mut self, s: Arc<dyn MusicSource>) -> Result<Self> {

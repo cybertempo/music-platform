@@ -75,19 +75,23 @@ Future<void> main() async {
   if (Platform.isAndroid) {
     final outputs = SystemOutputEvents();
     unawaited(OutputWatcher(outputs, api.playback, api.setOutput).refresh());
-    LoudnessWatcher(outputs, api.playback, api.onLoudness);
+    if (api.has('loudness_warning')) {
+      LoudnessWatcher(outputs, api.playback, api.onLoudness);
+    }
   } else {
     api.setOutput((id: 'device', name: 'This device', kind: 'speaker'));
   }
   // Release updates from GitHub: checks once at start; installs only on request.
-  final updater = Updater(
-    host: IoUpdateHost(),
-    platform: defaultTargetPlatform,
-    cacheDir: await getApplicationCacheDirectory(),
-    publish: api.appUpdateValue.set,
-  );
-  api.attachUpdater(updater);
-  unawaited(updater.check());
+  if (api.has('app_updates')) {
+    final updater = Updater(
+      host: IoUpdateHost(),
+      platform: defaultTargetPlatform,
+      cacheDir: await getApplicationCacheDirectory(),
+      publish: api.appUpdateValue.set,
+    );
+    api.attachUpdater(updater);
+    unawaited(updater.check());
+  }
   runApp(MusicApp(api: api));
 }
 

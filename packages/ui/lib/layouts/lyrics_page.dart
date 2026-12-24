@@ -1,6 +1,17 @@
 part of '../ui.dart';
 
-Widget lyricsPage(BuildContext c, Luma l) => watch(l.api.playback, (p) {
+Widget _withLyrics(Luma l, Widget Function(Feature?) draw) => watch(
+  l.api.features,
+  (features) => draw(features.where((f) => f.id == 'lyrics').firstOrNull),
+);
+
+Widget lyricsPage(BuildContext c, Luma l) => _withLyrics(
+  l,
+  (feature) =>
+      feature?.on == true ? _enabledLyrics(l) : const SizedBox.shrink(),
+);
+
+Widget _enabledLyrics(Luma l) => watch(l.api.playback, (p) {
   final t = p.track;
   if (t == null) return const Center(child: Text('Nothing playing'));
   return watch(
@@ -183,3 +194,24 @@ class _LyricsPanelState extends State<_LyricsPanel>
     );
   }
 }
+
+Widget _phoneLyrics(Luma l) => Builder(
+  builder: (c) => _withLyrics(l, (feature) {
+    if (feature?.on != true) {
+      final route = ModalRoute.of(c);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (c.mounted && route?.isCurrent == true) Navigator.pop(c);
+      });
+      return const SizedBox.shrink();
+    }
+    return Column(
+      children: [
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: c.tokens.spaceL),
+          child: top(c, 'Lyrics', const CloseButton()),
+        ),
+        Expanded(child: l.block(Slot.lyrics)),
+      ],
+    );
+  }),
+);

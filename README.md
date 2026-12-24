@@ -17,6 +17,11 @@ app/lib              Flutter UI, PlayerBackend (media_kit), PlayerBridge
 Planned: `source-local`, `downloads`, `eq` (Phase 2); `source-ytmusic` (rustypipe, metadata only),
 `resolver-ytdlp` (desktop), `resolver-newpipe` (Android) (Phase 3); `hub-client`, `server/` (Phase 4).
 
+## Features
+
+Every feature is one line in `crates/core/src/feature.rs` and can be turned off without touching the
+rest. How to add one: [docs/features.md](docs/features.md).
+
 ## Plugin contracts (`crates/core`)
 
 | Trait | Job |

@@ -63,24 +63,32 @@ Widget _desktop(
           VerticalDivider(width: c.tokens.hairline),
           SizedBox(
             width: c.large ? c.tokens.largeSide : c.tokens.side,
-            child: DefaultTabController(
-              length: 2,
-              child: Column(
-                children: [
-                  const TabBar(
-                    isScrollable: true,
-                    tabs: [
-                      Tab(text: "Queue"),
-                      Tab(text: "Lyrics"),
-                    ],
-                  ),
-                  Expanded(
-                    child: TabBarView(
-                      children: [l.block(Slot.queue), l.block(Slot.lyrics)],
+            child: _withLyrics(
+              l,
+              (feature) => feature?.on != true
+                  ? l.block(Slot.queue)
+                  : DefaultTabController(
+                      length: 2,
+                      child: Column(
+                        children: [
+                          const TabBar(
+                            isScrollable: true,
+                            tabs: [
+                              Tab(text: "Queue"),
+                              Tab(text: "Lyrics"),
+                            ],
+                          ),
+                          Expanded(
+                            child: TabBarView(
+                              children: [
+                                l.block(Slot.queue),
+                                l.block(Slot.lyrics),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
             ),
           ),
         ],

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use music_core::{HostEnv, Result};
+use music_core::{Feature, HostEnv, Result};
 use music_engine::Registry;
 use source_local::LocalSource;
 
@@ -12,7 +12,10 @@ use source_local::LocalSource;
 /// caller can start its first scan once the engine is running.
 pub(crate) fn registry(env: &HostEnv, base: Registry) -> (Registry, Option<Arc<LocalSource>>) {
     let mut reg = base;
-    let local = local_source(env);
+    let local = reg
+        .has(Feature::LocalFiles)
+        .then(|| local_source(env))
+        .flatten();
     if let Some(local) = &local {
         reg = add(reg, "local source", |r| r.with_source(local.clone()));
         reg = add(reg, "local files", |r| {
@@ -20,7 +23,9 @@ pub(crate) fn registry(env: &HostEnv, base: Registry) -> (Registry, Option<Arc<L
         });
     }
     #[cfg(not(target_os = "android"))]
-    if let Some(ytdlp) = ytdlp::resolver(env) {
+    if reg.has(Feature::YtDlp)
+        && let Some(ytdlp) = ytdlp::resolver(env)
+    {
         reg = add(reg, "yt-dlp", |r| r.with_resolver(Arc::new(ytdlp)));
     }
     (reg, local)
@@ -132,7 +137,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use music_core::{DeviceId, Os};
+    use music_core::{DeviceId, Features, Os};
     use std::path::PathBuf;
 
     fn env(dir: &std::path::Path, library: Vec<PathBuf>) -> HostEnv {
@@ -161,6 +166,16 @@ mod tests {
         std::fs::write(dir.path().join("Music/mine.mp3"), b"").unwrap();
         let report = local.rescan().await.unwrap();
         assert_eq!(report.unreadable, 1, "only Music/mine.mp3 is visited");
+    }
+
+    #[tokio::test]
+    async fn local_files_off_registers_nothing_for_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = Registry::new().with_features(Features::default().without(Feature::LocalFiles));
+        let (reg, local) = registry(&env(dir.path(), vec![]), base);
+        assert!(local.is_none());
+        assert_eq!(reg.sources().count(), 0);
+        assert!(reg.resolvers().iter().all(|r| r.id() != "local"));
     }
 
     #[cfg(not(target_os = "android"))]

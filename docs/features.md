@@ -1,0 +1,36 @@
+# Features are plug and play
+
+Every feature can be taken out, put back or swapped without editing the rest of the app.
+
+## Turning one off
+
+Change `on` to `off` on its line in `crates/core/src/feature.rs` and build. That file is the
+only list. These switches are for whoever builds the app: listeners never see them.
+
+## Adding one
+
+1. **Give it its own place.** A new crate, or its own file if it is small. It talks to the rest
+   through the traits in `crates/core` (`MusicSource`, `StreamResolver`, `PlaylistProvider`,
+   `AudioFilter`) or its own API file in `app/rust/src/api`. It never reaches into another feature.
+2. **Add its line** to `crates/core/src/feature.rs`.
+3. **Check it once, where it starts:**
+   - a source or resolver: where it is registered (`app/rust/src/plugins.rs`, `api/engine.rs`);
+   - something the engine does by itself: `self.has(Feature::X)` before it starts;
+   - a command: return `Error::unsupported` when it is off;
+   - something the Flutter app starts: `api.has('id')` in `main.dart`.
+4. **Decide what is left when it is off.** Never delete the listener's data, and never stop music
+   they already saved from playing.
+5. **Test it.** `crates/engine/tests/features.rs` already searches and plays with each feature off
+   in turn. Add a test for what your feature does when it is off.
+
+## Settings are separate
+
+Only a real personal choice gets a setting in the app, next to the thing it changes:
+
+| Setting | Read | Command |
+|---|---|---|
+| Lyrics | `features` (id `lyrics`) | `setFeature` |
+| Headphone tuning, per device | `tuning` | `setTuningEnabled` |
+| Loud-volume warning | `loudness` | `setLoudnessWarnings` |
+
+If the feature is off in the build, its setting does nothing and shouldn't be shown.
