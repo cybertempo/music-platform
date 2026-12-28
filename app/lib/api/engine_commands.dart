@@ -967,7 +967,8 @@ class EngineCommands extends UnsupportedCommands {
   Future<Reply> dislike({required String commandId, required String trackId}) =>
       _run(() async {
         await _e.dislike(trackId);
-        api.liked.remove(trackId);
+        // In a moment it counts only there, so the like stays.
+        if (!api.momentMode.isOn) api.liked.remove(trackId);
         api.playlists.markDisliked(trackId, true);
         api.republishTracks();
       });

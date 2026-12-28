@@ -14,14 +14,15 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
 use music_core::{
-    EngineEvent, Error, Feature, Result, SearchItem, SearchKind, SearchQuery, Shelf, Track, TrackId,
+    EngineEvent, Error, Feature, QueueEntryId, Result, SearchItem, SearchKind, SearchQuery, Shelf,
+    Track, TrackId,
 };
 use music_recommend::moment::Search;
 use music_recommend::{Candidate, Moment, Signals, closest, mix};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::{SEARCH_TIMEOUT, personal};
-use crate::queue::{EndBehaviour, EntryOrigin, LinkedPlaylist, QueueEntry, Reason};
+use crate::queue::{EndBehaviour, EntryOrigin, Queue, QueueEntry, Reason};
 use crate::taste::{DAY_MS, in_parallel};
 use crate::{Engine, lock, now_unix_ms, runtime};
 
@@ -46,8 +47,6 @@ const LISTENER_SEARCHES: usize = 4;
 /// Longer than this is a whole album or "jukebox" in one video, not a song.
 const LONGEST_SONG_MS: u64 = 15 * 60_000;
 const PLAYLISTS_PER_SEARCH: usize = 4;
-/// Most songs kept to go back to.
-const MAX_BEFORE: usize = 500;
 
 /// In memory only, and emptied whenever a moment starts or ends.
 #[derive(Default)]
@@ -62,6 +61,8 @@ pub(crate) struct Runtime {
     state: Mutex<()>,
     /// Bumped by every start and stop, so a slow start that was overtaken is dropped.
     turn: AtomicU64,
+    /// Bumped, with the queue held, whenever another queue takes its place.
+    swaps: AtomicU64,
     fetched: Mutex<Fetched>,
 }
 
@@ -81,6 +82,13 @@ struct Active {
     last_heard: u64,
     /// See [`ActiveMoment::loose`].
     loose: bool,
+    /// It plays from a queue of its own, and [`Before`] holds the listener's. False until
+    /// the first pick.
+    replaced: bool,
+    /// While it waits for the first pick: the [`Queue::mark`] when that began.
+    since: u64,
+    /// Songs disliked in it.
+    disliked: Vec<TrackId>,
 }
 
 /// The moment that is on.
@@ -91,13 +99,12 @@ pub struct ActiveMoment {
     pub loose: bool,
 }
 
-/// What the listener had queued when the mode was turned on.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// The queue a moment took the place of, exactly as it was. Stored until it is back.
+#[derive(Default, Serialize, Deserialize)]
 struct Before {
-    songs: Vec<Track>,
-    end: EndBehaviour,
-    #[serde(default)]
-    linked: Vec<LinkedPlaylist>,
+    queue: Queue,
+    /// The song it was at played on in the moment.
+    heard: bool,
 }
 
 /// A playlist's songs, and how well its title fits the description.
@@ -146,18 +153,49 @@ impl Engine {
         matches!(self.moment(), Some(m) if matches!(m.kind, MomentKind::Songs(_)))
     }
 
-    pub(crate) fn moment_picked(&self, songs: &[Track]) -> Result<()> {
-        self.change_moment(|a| {
-            if let Some(Active {
-                kind: MomentKind::Songs(picks),
-                ..
-            }) = a
-            {
-                add_picks(picks, songs);
+    /// The listener picked `songs` to play now, so the queue is emptied for them. Returns
+    /// what they had added while the moment waited for its first pick: those are picks
+    /// too, and play next.
+    pub(crate) fn pick_in_moment(&self, q: &mut Queue, songs: &[Track]) -> Result<Vec<Track>> {
+        let mut coming = Vec::new();
+        match self.stored_moment().filter(|a| !is_old(a)) {
+            Some(mut a) => {
+                if let MomentKind::Songs(picks) = &mut a.kind {
+                    let waiting = picks.is_empty();
+                    let added = if waiting {
+                        q.added_since(a.since)
+                    } else {
+                        Vec::new()
+                    };
+                    for (t, is_coming) in added {
+                        add_picks(picks, std::slice::from_ref(&t));
+                        if is_coming && songs.iter().all(|s| s.id != t.id) {
+                            coming.push(t);
+                        }
+                    }
+                    add_picks(picks, songs);
+                    if waiting {
+                        let linked = q.linked_in_moment();
+                        self.replace_queue(q, a, false)?;
+                        q.relink(linked);
+                    } else {
+                        self.change_moment(|now| *now = Some(a))?;
+                        q.clear(None)?;
+                    }
+                    // The picks go on until the mode is turned off.
+                    q.set_end_behaviour(None, EndBehaviour::Radio)?;
+                } else {
+                    q.clear(None)?;
+                }
+                q.set_in_moment(true);
             }
-        })?;
-        // The picks go on until the mode is turned off.
-        lock(&self.inner.queue).set_end_behaviour(None, EndBehaviour::Radio)
+            // It ended meanwhile.
+            None => {
+                q.clear(None)?;
+                q.set_in_moment(false);
+            }
+        }
+        Ok(coming)
     }
 
     /// Whether a song being heard now belongs to a moment, so it must not be written
@@ -166,6 +204,48 @@ impl Engine {
         if self.moment().is_none() {
             return entry.in_moment;
         }
+        self.touch_moment();
+        true
+    }
+
+    /// What the listener queues from now on belongs to the moment, if one is on.
+    pub(crate) fn mark_new_entries(&self) {
+        let on = self.has(Feature::MomentMode) && self.stored_moment().is_some();
+        lock(&self.inner.queue).set_in_moment(on);
+    }
+
+    /// The same for what the app is about to add. Until the first pick the listener's own
+    /// queue goes on, and so do its suggestions. Radio from a moment's song stays part of
+    /// that moment, also when it has ended.
+    pub(crate) fn mark_suggestions(&self, q: &mut Queue, seed: Option<&TrackId>) {
+        let on = self.stored_moment().is_some_and(|a| a.replaced);
+        let from_moment = seed.is_some_and(|s| {
+            let entries = q.snapshot().entries;
+            let last = entries.iter().rfind(|e| e.track.id == *s);
+            last.is_some_and(|e| e.in_moment)
+        });
+        q.set_in_moment(on || from_moment);
+    }
+
+    /// Changes when a moment's queue takes the place of the listener's, or the other way
+    /// round. What was fetched for one must not go into the other.
+    pub(crate) fn which_queue(&self) -> u64 {
+        self.inner.moment.swaps.load(SeqCst)
+    }
+
+    /// The listener chose a song of a moment that ran out: it goes on.
+    pub(crate) fn carry_on_old_moment(&self, entry: QueueEntryId) {
+        if !self.stored_moment().is_some_and(|a| is_old(&a)) {
+            return;
+        }
+        let entries = lock(&self.inner.queue).snapshot().entries;
+        if let Some(e) = entries.iter().find(|e| e.id == entry && e.in_moment) {
+            self.touch_moment();
+            tracing::debug!(track = %e.track.id, "an old moment goes on");
+        }
+    }
+
+    fn touch_moment(&self) {
         let touched = self.change_moment(|a| {
             if let Some(a) = a {
                 a.last_heard = now_unix_ms();
@@ -174,13 +254,70 @@ impl Engine {
         if let Err(e) = touched {
             tracing::warn!(error = %e, "couldn't update the moment");
         }
-        true
     }
 
-    /// Songs queued from now on belong to the moment, if one is on.
-    pub(crate) fn mark_new_entries(&self) {
-        let on = self.moment().is_some();
-        lock(&self.inner.queue).set_in_moment(on);
+    // ---- dislikes ----
+
+    /// Songs disliked in the moment that is on.
+    pub(crate) fn moment_dislikes(&self) -> Vec<TrackId> {
+        if self.moment().is_none() {
+            return Vec::new();
+        }
+        self.stored_moment().map_or(Vec::new(), |a| a.disliked)
+    }
+
+    /// False when no moment is on, so the dislike is a general one.
+    pub(crate) fn dislike_in_moment(&self, id: &TrackId) -> Result<bool> {
+        if self.moment().is_none() {
+            return Ok(false);
+        }
+        self.change_moment(|a| match a {
+            Some(a) => {
+                if !a.disliked.contains(id) {
+                    a.disliked.push(id.clone());
+                }
+                true
+            }
+            None => false,
+        })
+    }
+
+    pub(crate) fn undislike_in_moment(&self, id: &TrackId) -> Result<()> {
+        if !self.moment_dislikes().contains(id) {
+            return Ok(());
+        }
+        self.change_moment(|a| {
+            if let Some(a) = a {
+                a.disliked.retain(|d| d != id);
+            }
+        })
+    }
+
+    // ---- ending by itself ----
+
+    /// At start-up, once the queue is restored.
+    pub(crate) fn settle_moment(&self) {
+        let before = self.before();
+        if let Some(b) = &before {
+            // Also when the queue itself isn't kept between launches.
+            lock(&self.inner.queue).number_after(&b.queue);
+        }
+        if before.is_some() && self.stored_moment().is_none() {
+            // The app was closed while a moment started or ended.
+            let ended = lock(&self.inner.queue)
+                .current()
+                .is_none_or(|e| e.in_moment);
+            let done = if ended {
+                self.go_back()
+            } else {
+                self.forget_before()
+            };
+            if let Err(e) = done {
+                tracing::warn!(error = %e, "couldn't finish leaving a moment");
+            }
+        }
+        self.end_old_moment();
+        self.mark_new_entries();
     }
 
     /// A moment from long ago is over, and so are its songs in the queue. Checked at
@@ -197,6 +334,19 @@ impl Engine {
 
     fn forget_fetched(&self) {
         *lock(&self.inner.moment.fetched) = Fetched::default();
+    }
+}
+
+impl Active {
+    fn new(kind: MomentKind, loose: bool) -> Self {
+        Self {
+            kind,
+            last_heard: now_unix_ms(),
+            loose,
+            replaced: false,
+            since: 0,
+            disliked: Vec::new(),
+        }
     }
 }
 
@@ -224,20 +374,46 @@ impl Engine {
         Ok(self.inner.moment.turn.fetch_add(1, SeqCst) + 1)
     }
 
-    /// Stores the new moment. Switching from one to another still goes back to what was
-    /// queued before the first.
-    fn enter_moment(&self, kind: MomentKind, loose: bool, before: Before) -> Result<()> {
-        if self.moment().is_none() {
-            self.library().set_setting(BEFORE_KEY, &before)?;
+    fn before(&self) -> Option<Before> {
+        self.library()
+            .setting::<Option<Before>>(BEFORE_KEY)
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, "couldn't read the queue from before the moment");
+                None
+            })
+            .flatten()
+    }
+
+    fn forget_before(&self) -> Result<()> {
+        self.library().set_setting(BEFORE_KEY, &None::<Before>)
+    }
+
+    /// Stores moment `a` and empties the queue for it. The listener's own queue is stored
+    /// first; if that fails, nothing changes. Switching from one moment to another still
+    /// goes back to the queue from before the first.
+    fn replace_queue(&self, q: &mut Queue, a: Active, keep_current: bool) -> Result<()> {
+        let first = !self.stored_moment().is_some_and(|a| a.replaced);
+        if first {
+            let before = Before {
+                queue: q.without_moment(),
+                heard: keep_current && q.current().is_some_and(|e| !e.in_moment),
+            };
+            self.library().set_setting(BEFORE_KEY, &Some(before))?;
         }
-        self.change_moment(|a| {
-            *a = Some(Active {
-                kind,
-                last_heard: now_unix_ms(),
-                loose,
+        let entered = self.change_moment(|now| {
+            *now = Some(Active {
+                replaced: true,
+                ..a
             });
-        })?;
-        self.mark_new_entries();
+        });
+        if let Err(e) = entered {
+            if first && let Err(e) = self.forget_before() {
+                tracing::warn!(error = %e, "couldn't clear the stored queue");
+            }
+            return Err(e);
+        }
+        q.start_moment(keep_current);
+        self.inner.moment.swaps.fetch_add(1, SeqCst);
         Ok(())
     }
 
@@ -258,22 +434,18 @@ impl Engine {
             });
         }
         let loose = !lists.iter().any(|l| l.exact);
-        self.enter_moment(
-            MomentKind::Words(m.clone()),
-            loose,
-            self.to_go_back_to(false),
-        )?;
-        *lock(&self.inner.moment.fetched) = Fetched {
-            lists: Some(lists),
-            ..Default::default()
-        };
         let (first, rev) = {
             let mut q = lock(&self.inner.queue);
-            q.clear(None)?;
+            let kind = MomentKind::Words(m.clone());
+            self.replace_queue(&mut q, Active::new(kind, loose), false)?;
             q.append_picks(with_reason(&m.text, songs));
             // The moment goes on until it is turned off.
             q.set_end_behaviour(None, EndBehaviour::Radio)?;
             (q.current().map(|e| e.id), q.revision())
+        };
+        *lock(&self.inner.moment.fetched) = Fetched {
+            lists: Some(lists),
+            ..Default::default()
         };
         self.emit(EngineEvent::QueueUpdated { revision: rev });
         if let Some(first) = first {
@@ -298,41 +470,33 @@ impl Engine {
         if self.inner.moment.turn.load(SeqCst) != turn {
             return Err(Error::Cancelled);
         }
-        let playing = lock(&self.inner.queue)
-            .current()
-            .map(|e| e.track.id.clone());
-        let plays_on = songs
-            .first()
-            .is_some_and(|s| Some(&s.id) == playing.as_ref());
-        let before = self.to_go_back_to(plays_on);
-        self.enter_moment(MomentKind::Songs(songs.clone()), false, before)?;
-        self.forget_fetched();
+        let mut active = Active::new(MomentKind::Songs(songs.clone()), false);
         if songs.is_empty() {
+            {
+                let q = lock(&self.inner.queue);
+                active.since = q.mark();
+                self.change_moment(|a| {
+                    active.replaced = a.as_ref().is_some_and(|a| a.replaced);
+                    *a = Some(active);
+                })?;
+            }
+            self.forget_fetched();
+            self.mark_new_entries();
             return Ok(());
         }
-        if plays_on {
-            return self.edit_queue(|q| {
-                q.move_current_into_moment();
-                let current = q.current().map(|e| e.id);
-                for e in q.snapshot().entries {
-                    if Some(e.id) != current {
-                        q.remove(None, e.id)?;
-                    }
-                }
-                q.take_linked();
-                q.append(songs.split_off(1));
-                q.set_end_behaviour(None, EndBehaviour::Radio)
-            });
-        }
-        let (first, rev) = {
+        let (first, plays_on, rev) = {
             let mut q = lock(&self.inner.queue);
-            q.clear(None)?;
-            q.append(songs);
+            let plays_on = q.current().is_some_and(|e| e.track.id == songs[0].id);
+            self.replace_queue(&mut q, active, plays_on)?;
+            q.append(songs.split_off(usize::from(plays_on)));
             q.set_end_behaviour(None, EndBehaviour::Radio)?;
-            (q.current().map(|e| e.id), q.revision())
+            (q.current().map(|e| e.id), plays_on, q.revision())
         };
+        self.forget_fetched();
         self.emit(EngineEvent::QueueUpdated { revision: rev });
-        if let Some(first) = first
+        if plays_on {
+            self.after_queue_change();
+        } else if let Some(first) = first
             && let Err(e) = self.play_continuing(first, true).await
         {
             tracing::warn!(error = %e, "the moment's first song didn't play");
@@ -341,91 +505,62 @@ impl Engine {
         Ok(())
     }
 
-    /// The playing song (unless it plays on) and what the listener queued after it.
-    fn to_go_back_to(&self, plays_on: bool) -> Before {
-        let q = lock(&self.inner.queue);
-        let end = q.end_behaviour().clone();
-        let q = q.snapshot();
-        let songs = q
-            .entries
-            .iter()
-            .skip_while(|e| Some(e.id) != q.current)
-            .skip(usize::from(plays_on))
-            .filter(|e| e.origin != EntryOrigin::Radio && !e.in_moment)
-            .map(|e| e.track.clone())
-            .take(MAX_BEFORE)
-            .collect();
-        Before {
-            songs,
-            end,
-            linked: q.linked,
+    /// Turns the mode off and forgets it. The song that is playing finishes; after it the
+    /// queue from before goes on or, if nothing is left in it, "Made for you".
+    pub fn stop_moment(&self) -> Result<()> {
+        self.inner.moment.turn.fetch_add(1, SeqCst);
+        let was = self.change_moment(Option::take)?;
+        self.forget_fetched();
+        match was {
+            Some(a) if a.replaced => self.go_back(),
+            // Nothing was picked, so the queue was never touched.
+            _ => {
+                self.mark_new_entries();
+                Ok(())
+            }
         }
     }
 
-    /// Turns the mode off and forgets it. The song that is playing finishes; after it
-    /// comes what was queued before or, if nothing was, "Made for you".
-    pub fn stop_moment(&self) -> Result<()> {
-        let turn = self.inner.moment.turn.fetch_add(1, SeqCst) + 1;
-        let Some(was) = self.change_moment(Option::take)? else {
-            return Ok(());
-        };
-        self.forget_fetched();
-        let before = self
-            .library()
-            .setting::<Before>(BEFORE_KEY)
-            .unwrap_or_else(|e| {
-                tracing::warn!(error = %e, "couldn't read the queue from before the moment");
-                None
-            })
-            .unwrap_or_default();
-        self.library().set_setting(BEFORE_KEY, &Before::default())?;
-        if matches!(&was.kind, MomentKind::Songs(p) if p.is_empty()) {
-            // Nothing was picked, so the queue was never touched.
-            return Ok(());
+    fn go_back(&self) -> Result<()> {
+        let turn = self.inner.moment.turn.load(SeqCst);
+        let b = self.before().unwrap_or_default();
+        let nothing_follows = self.edit_queue(|q| {
+            self.inner.moment.swaps.fetch_add(1, SeqCst);
+            Ok(q.go_back_to(b.queue, b.heard))
+        })?;
+        // Kept until the queue is stored again. Otherwise the next start finishes this.
+        if self.save_session() {
+            self.forget_before()?;
         }
-        let nothing_left = {
-            let q = lock(&self.inner.queue).snapshot();
-            let mut after = q.entries.iter().skip_while(|e| Some(e.id) != q.current);
-            after.next().is_some() && after.all(|e| e.origin == EntryOrigin::Radio)
-        };
-        if !before.songs.is_empty() || !before.linked.is_empty() || !nothing_left {
-            return self.go_back(before, Vec::new());
+        if nothing_follows {
+            let me = self.clone();
+            runtime::spawn(async move {
+                let songs = me.made_for_you().await;
+                if let Err(e) = me.go_on_with(songs, turn) {
+                    tracing::warn!(error = %e, "couldn't leave the moment's queue");
+                }
+            });
         }
-        // Until the picks are there the queue keeps the moment's songs, so the music
-        // never runs out in between.
-        let me = self.clone();
-        runtime::spawn(async move {
-            let songs = me.made_for_you().await;
-            if me.inner.moment.turn.load(SeqCst) != turn {
-                return;
-            }
-            if let Err(e) = me.go_back(before, songs) {
-                tracing::warn!(error = %e, "couldn't leave the moment's queue");
-            }
-        });
         Ok(())
     }
 
-    fn go_back(&self, before: Before, picks: Vec<Track>) -> Result<()> {
+    /// Puts "Made for you" in place of what the moment `turn` had suggested, unless the
+    /// listener has gone on to something else.
+    fn go_on_with(&self, songs: Vec<Track>, turn: u64) -> Result<()> {
         let reason = Reason {
             code: "mix".into(),
             text: "Made for you".into(),
             source: "music-recommend".into(),
             algorithm_version: ALGORITHM_VERSION,
         };
-        let picks = picks.into_iter().map(|t| (t, reason.clone())).collect();
+        let picks = songs.into_iter().map(|t| (t, reason.clone())).collect();
         self.edit_queue(|q| {
-            q.clear_autoplay(None)?;
-            // Unless the listener chose another ending meanwhile.
-            if *q.end_behaviour() == EndBehaviour::Radio {
-                q.set_end_behaviour(None, before.end)?;
+            if self.inner.moment.turn.load(SeqCst) == turn
+                && q.current().is_some_and(|e| e.in_moment)
+            {
+                q.clear_autoplay(None)?;
+                q.append_picks(picks);
             }
-            // Songs added during the moment stay, ahead of the older ones.
-            if !before.songs.is_empty() {
-                q.append(before.songs);
-            }
-            q.append_picks(picks);
-            q.relink(before.linked);
             Ok(())
         })
     }
@@ -471,7 +606,7 @@ impl Engine {
         let turn = self.inner.moment.turn.load(SeqCst);
         let entries = lock(&self.inner.queue).snapshot().entries;
         let queued: HashSet<TrackId> = entries.iter().map(|e| e.track.id.clone()).collect();
-        let picks = match m.kind {
+        let mut picks = match m.kind {
             MomentKind::Words(m) => {
                 let lists = self.moment_lists(&m).await?;
                 with_reason(&m.text, self.pick_for_words(&m, &lists, &queued))
@@ -488,6 +623,12 @@ impl Engine {
                     .map(|e| e.track)
                     .collect();
                 add_picks(&mut picks, &added);
+                // One they turned down since doesn't decide what follows, unless it is all
+                // there is to go by.
+                let disliked = self.moment_dislikes();
+                if picks.iter().any(|p| !disliked.contains(&p.id)) {
+                    picks.retain(|p| !disliked.contains(&p.id));
+                }
                 let songs = self.similar_songs(&picks, &queued, SIMILAR_LEN).await?;
                 with_reason("the songs you picked", songs)
             }
@@ -498,8 +639,12 @@ impl Engine {
         if self.inner.moment.turn.load(SeqCst) != turn || self.moment() != Some(started_with) {
             return Ok(None);
         }
+        // Turned down while these were looked up.
+        let blocked = self.blocked();
+        picks.retain(|(t, _)| !blocked.blocks(t));
         let n = picks.len();
         if n > 0 {
+            q.set_in_moment(true);
             q.append_picks(picks);
         }
         Ok(Some(n))

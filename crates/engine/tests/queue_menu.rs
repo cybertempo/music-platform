@@ -816,3 +816,130 @@ async fn switched_off_they_refuse_and_leave_nothing_behind() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_playlist_still_waiting_when_the_moment_ends_belongs_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), None);
+    a.play(&["old"]).await;
+    a.e.start_moment_from_songs(
+        &tracks(&["m1", "m2", "m3", "m4", "m5"])
+            .iter()
+            .map(|t| t.id.clone())
+            .collect::<Vec<_>>(),
+    )
+    .await
+    .unwrap();
+    a.e.link_playlist(&pid("C")).await.unwrap();
+    assert_eq!(a.e.queue_snapshot().linked.len(), 1);
+    a.e.stop_moment().unwrap();
+    for _ in 0..6 {
+        if a.now() == "C1" {
+            break;
+        }
+        a.song_ends().await;
+    }
+    assert_eq!(a.now(), "C1");
+    let entry = a.entry("C1");
+    a.e.on_player_event(PlayerEvent::Position {
+        entry,
+        position_ms: 40000,
+        sampled_at_unix_ms: 0,
+    })
+    .await
+    .unwrap();
+    let events = a.e.library().history(None, 100).unwrap();
+    assert!(
+        !events.iter().any(|e| e.event.track == track("C1").id),
+        "C1 reached history"
+    );
+}
+
+#[tokio::test]
+async fn switching_to_a_moment_without_songs_keeps_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), None);
+    a.play(&["old", "old2"]).await;
+    a.e.start_moment_from_songs(&[track("m1").id])
+        .await
+        .unwrap();
+    a.e.start_moment_from_songs(&[]).await.unwrap();
+    a.e.stop_moment().unwrap();
+    assert!(a.titles().contains(&"old2".into()), "got {:?}", a.titles());
+}
+
+#[tokio::test]
+async fn a_dislike_in_a_moment_is_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), None);
+    a.play(&["old"]).await;
+    a.e.start_moment_from_songs(&[track("m1").id])
+        .await
+        .unwrap();
+    a.e.dislike(&track("m1").id).await.unwrap();
+    a.e.stop_moment().unwrap();
+    assert!(!a.e.library().disliked().unwrap().contains(&track("m1").id));
+}
+
+#[tokio::test]
+async fn where_a_playlist_was_linked_decides_wherever_it_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let marked = |a: &App, n: &str| {
+        let q = a.e.queue_snapshot();
+        q.entries
+            .iter()
+            .find(|e| e.track.title == n)
+            .map(|e| e.in_moment)
+    };
+    let picks: Vec<_> = tracks(&["m1", "m2", "m3", "m4"])
+        .iter()
+        .map(|t| t.id.clone())
+        .collect();
+    {
+        let a = open(dir.path(), None);
+        a.play(&["a", "b", "c", "d"]).await;
+        a.e.link_playlist(&pid("B")).await.unwrap();
+        // Waiting for the first pick, the listener's own queue goes on.
+        a.e.start_moment_from_songs(&[]).await.unwrap();
+        for _ in 0..3 {
+            a.song_ends().await;
+        }
+        a.until("B loads", |a| marked(a, "B1").is_some()).await;
+        assert_eq!(marked(&a, "B1"), Some(false), "linked before");
+        a.e.link_playlist(&pid("A")).await.unwrap();
+        a.e.start_moment_from_songs(&picks).await.unwrap();
+        a.e.link_playlist(&pid("C")).await.unwrap();
+    }
+    let a = open(dir.path(), None);
+    a.e.stop_moment().unwrap();
+    let left = a.e.queue_snapshot().linked;
+    assert!(
+        left.iter()
+            .any(|l| l.playlist.id == pid("C") && l.in_moment)
+    );
+    for _ in 0..12 {
+        a.song_ends().await;
+        if a.now() == "C1" {
+            break;
+        }
+    }
+    assert_eq!(marked(&a, "C1"), Some(true), "after the end and a restart");
+}
+
+#[tokio::test]
+async fn a_playlist_being_fetched_when_the_moment_ends_belongs_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), None);
+    a.e.start_moment_from_songs(&[track("m1").id])
+        .await
+        .unwrap();
+    a.e.link_playlist(&pid("C")).await.unwrap();
+    // The fetch was spawned and has not run yet.
+    assert_eq!(a.e.queue_snapshot().linked.len(), 1);
+    a.e.stop_moment().unwrap();
+    a.until("C loads", |a| a.titles().contains(&"C1".into()))
+        .await;
+    let q = a.e.queue_snapshot();
+    let c = q.entries.iter().find(|e| e.track.title == "C1").unwrap();
+    assert!(c.in_moment);
+}

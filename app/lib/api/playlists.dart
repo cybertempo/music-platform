@@ -27,10 +27,14 @@ class Playlists {
     ),
   );
 
+  /// Reads the dislikes again: those of a moment come and go with it.
+  void loadDisliked() {
+    if (!_api.has('dislikes')) return;
+    dislikedValue.set(Set.unmodifiable(_port.dislikedTrackIds()));
+  }
+
   Future<void> start() async {
-    if (_api.has('dislikes')) {
-      dislikedValue.set(Set.unmodifiable(_port.dislikedTrackIds()));
-    }
+    loadDisliked();
     if (_api.has('playlists')) await load();
   }
 

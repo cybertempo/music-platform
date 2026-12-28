@@ -187,7 +187,7 @@ impl Engine {
         if engine.has(Feature::ResumeQueue) {
             engine.restore_session();
         }
-        engine.end_old_moment();
+        engine.settle_moment();
         engine.purge_playlists();
         if let Ok(Some(limit)) = engine.inner.library.setting::<u64>(CACHE_LIMIT_KEY) {
             engine.inner.media.set_limit(limit);
@@ -303,6 +303,7 @@ impl Engine {
     /// new current entry loads, or playback stops when there is none. Edits that leave
     /// the current entry alone never restart playback.
     pub fn edit_queue<T>(&self, edit: impl FnOnce(&mut Queue) -> Result<T>) -> Result<T> {
+        self.end_old_moment();
         self.mark_new_entries();
         let (out, rev, before, after) = {
             let mut q = lock(&self.inner.queue);
@@ -362,6 +363,7 @@ impl Engine {
     /// still belongs to the latest selection leaves playback in `Error` (never stuck in
     /// `Loading`) and is announced with [`EngineEvent::PlaybackFailed`].
     pub async fn play_entry(&self, entry: QueueEntryId, start_ms: u64) -> Result<()> {
+        self.carry_on_old_moment(entry);
         self.load_entry(entry, start_ms, true).await
     }
 
@@ -585,6 +587,7 @@ impl Engine {
     }
 
     pub async fn next(&self) -> Result<()> {
+        self.end_old_moment();
         let step = lock(&self.inner.queue).advance(Trigger::Skip);
         self.follow(step, true).await
     }
@@ -722,7 +725,7 @@ impl Engine {
             return Ok(0);
         }
         let mut cursor = self.inner.radio.lock().await;
-        self.mark_new_entries();
+        let queue = self.which_queue();
         let (seed, last) = {
             let q = lock(&self.inner.queue);
             if !q.wants_radio(low_water) {
@@ -786,6 +789,11 @@ impl Engine {
         let blocks = self.blocked();
         let added = {
             let mut q = lock(&self.inner.queue);
+            if self.which_queue() != queue {
+                // A moment started or ended meanwhile, and its queue is another one.
+                return Ok(0);
+            }
+            self.mark_suggestions(&mut q, Some(&seed.id));
             let mut seen = std::collections::HashSet::new();
             let tracks: Vec<_> = page
                 .items
@@ -804,13 +812,14 @@ impl Engine {
 
     /// Adds the fallback playlist after the queue and returns how many tracks it added.
     async fn fetch_fallback(&self, id: &PlaylistId) -> Result<usize> {
+        let queue = self.which_queue();
         let tracks = self.playlist_songs(id).await?;
-        let n = tracks.len();
-        if n > 0 {
-            self.mark_new_entries();
-            lock(&self.inner.queue).append_fallback(tracks);
+        let mut q = lock(&self.inner.queue);
+        if tracks.is_empty() || self.which_queue() != queue {
+            return Ok(0);
         }
-        Ok(n)
+        self.mark_suggestions(&mut q, None);
+        Ok(q.append_fallback(tracks).len())
     }
 
     /// A playlist's songs: from the library, its source, else a playlist provider.
@@ -1191,7 +1200,8 @@ struct Session {
 impl Engine {
     /// Saves the queue and position, so reopening the app (after Android closed
     /// it, or a restart) continues where the listener was. Only on this device.
-    fn save_session(&self) {
+    /// False if that failed; it is tried again with the next change.
+    fn save_session(&self) -> bool {
         let queue = lock(&self.inner.queue).clone();
         let position_ms = {
             let mut p = lock(&self.inner.play);
@@ -1199,9 +1209,11 @@ impl Engine {
             p.resume_at.unwrap_or(p.position_ms)
         };
         let session = Session { queue, position_ms };
-        if let Err(e) = self.inner.library.set_setting(SESSION_KEY, &session) {
+        let saved = self.inner.library.set_setting(SESSION_KEY, &session);
+        if let Err(e) = &saved {
             tracing::warn!(error = %e, "couldn't save the queue");
         }
+        saved.is_ok()
     }
 
     /// Restores the saved queue, paused: nothing plays until the listener

@@ -1602,7 +1602,7 @@ void main() {
     late Commands c;
     Moment m() => api.moment.current;
     setUp(() {
-      port.features = {'moment_mode'};
+      port.features = {'moment_mode', 'dislikes'};
       api.start();
       c = api.commands;
     });
@@ -1648,6 +1648,16 @@ void main() {
       port.events$.add(EngineEventDto.trackChanged(seq: BigInt.one));
       await settle();
       expect(m().picks.single.trackId, 'ytmusic:a');
+    });
+
+    test('a dislike in it is gone after it, and a like stays', () async {
+      await c.like(commandId: '1', trackId: 'ytmusic:a');
+      await c.startMoment(commandId: '2', text: 'party');
+      await c.dislike(commandId: '3', trackId: 'ytmusic:a');
+      expect(api.dislikedTracks.current, {'ytmusic:a'});
+      expect(api.liked, contains('ytmusic:a'));
+      await c.stopMoment(commandId: '4');
+      expect(api.dislikedTracks.current, isEmpty);
     });
   });
 

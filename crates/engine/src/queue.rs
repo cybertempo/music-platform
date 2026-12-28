@@ -20,6 +20,7 @@
 //!
 //! The planner is plain data with no I/O, so it can be persisted (serde) and tested alone.
 
+mod moment;
 mod points;
 
 use std::collections::HashMap;
@@ -193,6 +194,9 @@ pub struct Queue {
     /// Playlists that play after the queue, in order.
     #[serde(default)]
     linked: Vec<LinkedPlaylist>,
+    /// Songs left from a moment that ended. They play once, whatever repeats.
+    #[serde(default)]
+    passing: Vec<QueueEntryId>,
     #[serde(skip)]
     dragging: bool,
     #[serde(skip)]
@@ -270,6 +274,7 @@ impl Queue {
     /// the queue has a stop or loop point, or it might never get there.
     fn repeats_after(&self, plays: u32) -> bool {
         self.point.is_none()
+            && !self.is_passing()
             && match self.repeat {
                 RepeatMode::One => true,
                 RepeatMode::Count(n) => plays < n,
@@ -297,13 +302,17 @@ impl Queue {
     }
 
     /// The track radio continues from: the last entry that the listener chose
-    /// (manual, linked or fallback), or the last entry when all are radio.
+    /// (manual, linked or fallback), or the last entry when all are radio. What is left
+    /// of a moment is used only when there is nothing else.
     pub fn radio_seed(&self) -> Option<&Track> {
-        self.entries
-            .iter()
-            .rev()
+        let general = self.entries.iter().any(|e| !e.in_moment);
+        let from_last = || {
+            let entries = self.entries.iter().rev();
+            entries.filter(move |e| !general || !e.in_moment)
+        };
+        from_last()
             .find(|e| e.origin != EntryOrigin::Radio)
-            .or_else(|| self.entries.last())
+            .or_else(|| from_last().next())
             .map(|e| &e.track)
     }
 
@@ -421,6 +430,7 @@ impl Queue {
             return;
         };
         let track_id = &self.entries[i].track.id;
+        let in_moment = self.entries[i].in_moment;
         let Some(rule) = self.links.iter().find(|r| &r.a == track_id).cloned() else {
             return;
         };
@@ -431,7 +441,8 @@ impl Queue {
         {
             return;
         }
-        let entry = self.new_entry(rule.b, EntryOrigin::Linked, None);
+        let mut entry = self.new_entry(rule.b, EntryOrigin::Linked, None);
+        entry.in_moment = in_moment;
         self.insert_entries(i + 1, vec![entry]);
     }
 
@@ -545,6 +556,7 @@ impl Queue {
         }
         self.repeat = mode;
         self.plays_of_current = 0;
+        self.passing.clear();
         self.bump();
         Ok(())
     }
@@ -653,18 +665,6 @@ impl Queue {
         self.autoplay_blocked = on;
     }
 
-    /// Whether entries added from now on belong to a moment.
-    pub fn set_in_moment(&mut self, on: bool) {
-        self.in_moment = on;
-    }
-
-    /// The current song becomes part of the moment: the listener picked it for one.
-    pub fn move_current_into_moment(&mut self) {
-        if let Some(i) = self.current_index() {
-            self.entries[i].in_moment = true;
-        }
-    }
-
     // ---- automatic edits -----------------------------------------------------
 
     /// Replaces unpinned radio entries after the committed next entry with `tracks`.
@@ -740,7 +740,9 @@ impl Queue {
         self.index_of(id)
             .ok_or_else(|| Error::not_found("queue entry"))?;
         if self.current != Some(id) {
+            let last = self.current;
             self.make_current(id);
+            self.let_pass(last);
             self.bump();
         }
         Ok(())
@@ -748,6 +750,13 @@ impl Queue {
 
     /// Decides what plays after the current entry ends or is skipped.
     pub fn advance(&mut self, trigger: Trigger) -> Advance {
+        let last = self.current;
+        let step = self.step(trigger);
+        self.let_pass(last);
+        step
+    }
+
+    fn step(&mut self, trigger: Trigger) -> Advance {
         let Some(i) = self.current_index() else {
             return Advance::Stop;
         };
@@ -833,6 +842,7 @@ impl Queue {
             next_link_id,
             revision,
             saved: Some(saved),
+            in_moment: self.in_moment,
             ..Queue::default()
         };
         let ids = self.append(tracks);

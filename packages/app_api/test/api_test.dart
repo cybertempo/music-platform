@@ -509,6 +509,17 @@ void main() {
     expect(list().title, 'Mine');
     expect(f.notices.current, isEmpty);
   });
+  test('a dislike in a moment is gone after it, and the like stays', () async {
+    final f = FakeAppApi();
+    final id = f.queue.current.entries.first.track.trackId;
+    await f.commands.like(commandId: '1', trackId: id);
+    await f.commands.startMoment(commandId: '2', text: 'party');
+    await f.commands.dislike(commandId: '3', trackId: id);
+    expect(f.dislikedTracks.current, {id});
+    await f.commands.stopMoment(commandId: '4');
+    expect(f.dislikedTracks.current, isEmpty);
+  });
+
   test('a disliked song loses its like and leaves the suggestions', () async {
     final radio = f.queue.current.entries.last;
     expect(radio.origin, Origin.radio);

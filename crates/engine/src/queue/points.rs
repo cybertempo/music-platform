@@ -41,6 +41,9 @@ impl QueuePoint {
 pub struct LinkedPlaylist {
     pub id: u64,
     pub playlist: Playlist,
+    /// Linked while a moment was on. Its songs belong to that moment, whenever they load.
+    #[serde(default)]
+    pub in_moment: bool,
 }
 
 impl Queue {
@@ -82,6 +85,7 @@ impl Queue {
             if !self.reaches(p) {
                 return Err(Error::invalid("the queue is already past this song"));
             }
+            self.passing.retain(|e| *e != p.entry());
         }
         self.point = point;
         self.bump();
@@ -148,7 +152,11 @@ impl Queue {
         }
         self.next_link_id += 1;
         let id = self.next_link_id;
-        self.linked.push(LinkedPlaylist { id, playlist });
+        self.linked.push(LinkedPlaylist {
+            id,
+            playlist,
+            in_moment: self.in_moment,
+        });
         self.bump();
         Ok(id)
     }
@@ -197,8 +205,10 @@ impl Queue {
         let Ok(at) = self.linked_index(id) else {
             return false;
         };
-        self.linked.remove(at);
+        let link = self.linked.remove(at);
+        let now = std::mem::replace(&mut self.in_moment, link.in_moment);
         self.append(tracks);
+        self.in_moment = now;
         true
     }
 

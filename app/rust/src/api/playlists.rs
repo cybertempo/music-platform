@@ -305,11 +305,11 @@ pub async fn dislike(track_id: String) -> Result<(), BridgeError> {
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn undislike(track_id: String) -> Result<(), BridgeError> {
-    Ok(engine()?.library().undislike(&self::track_id(&track_id)?)?)
+    Ok(engine()?.undislike(&self::track_id(&track_id)?)?)
 }
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn disliked_track_ids() -> Result<Vec<String>, BridgeError> {
-    let ids = engine()?.library().disliked()?;
+    let ids = engine()?.disliked()?;
     Ok(ids.into_iter().map(|t| t.to_string()).collect())
 }

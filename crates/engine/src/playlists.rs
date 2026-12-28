@@ -254,7 +254,6 @@ impl Engine {
                 });
             }
             self.remember(&songs);
-            self.mark_new_entries();
             let revision = {
                 let mut q = lock(&self.inner.queue);
                 q.load_linked(next.id, songs);
@@ -277,15 +276,42 @@ impl Engine {
         Ok(block)
     }
 
-    /// Like blocking, and it counts against the song's artists in what is suggested.
+    /// Like blocking, and it counts against the song's artists in what is suggested. While
+    /// a moment is on it counts only in that moment, and nothing about it is kept after.
     pub async fn dislike(&self, id: &TrackId) -> Result<()> {
         if !self.has(Feature::Dislikes) {
             return Err(Error::unsupported("disliking songs"));
         }
         let t = self.track(id).await?;
-        self.library().dislike(&t)?;
+        if !self.dislike_in_moment(id)? {
+            self.library().dislike(&t)?;
+        }
         self.drop_unwanted();
         Ok(())
+    }
+
+    /// Takes a dislike back, in the moment that is on and for good.
+    pub fn undislike(&self, id: &TrackId) -> Result<()> {
+        self.undislike_in_moment(id)?;
+        self.library().undislike(id)
+    }
+
+    /// The songs that count as disliked now: with those of the moment that is on.
+    pub fn disliked(&self) -> Result<Vec<TrackId>> {
+        let mut all = self.moment_dislikes();
+        for id in self.library().disliked()? {
+            if !all.contains(&id) {
+                all.push(id);
+            }
+        }
+        Ok(all)
+    }
+
+    /// Likes a song, also when a moment is on. It takes back a dislike.
+    pub async fn like(&self, id: &TrackId) -> Result<()> {
+        let t = self.track(id).await?;
+        self.undislike_in_moment(id)?;
+        self.library().like(&t)
     }
 
     fn drop_unwanted(&self) {

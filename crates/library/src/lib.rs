@@ -1192,6 +1192,11 @@ impl BlockFilter {
                 .any(|a| self.artists.contains(a))
     }
 
+    /// For songs that are unwanted only for now, which the library doesn't store.
+    pub fn add_tracks(&mut self, ids: impl IntoIterator<Item = TrackId>) {
+        self.tracks.extend(ids);
+    }
+
     pub fn blocks_artist(&self, id: &ArtistId) -> bool {
         self.artists.contains(id)
     }

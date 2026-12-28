@@ -337,11 +337,7 @@ pub fn queue_set_end_behaviour(
 
 pub async fn like(track_id: String) -> Result<(), BridgeError> {
     let id = self::track_id(&track_id)?;
-    on_engine(move |e| async move {
-        let t = e.track(&id).await?;
-        e.library().like(&t)
-    })
-    .await
+    on_engine(move |e| async move { e.like(&id).await }).await
 }
 
 #[flutter_rust_bridge::frb(sync)]

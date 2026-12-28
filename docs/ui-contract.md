@@ -257,7 +257,15 @@ loaded, for example offline, stays linked and is tried again; one that is empty 
 
 **Dislike.** The song is never suggested again and its artists are suggested less. `blockTrack` ("Don't recommend") only
 does the first. Both take upcoming suggestions of the song out of the queue; songs the listener queued stay. A like takes
-back a dislike and the other way round.
+back a dislike and the other way round. While a moment is on, a dislike counts only in that moment: `dislikedTracks` holds
+the song until the moment ends or another starts, its artists aren't affected, and a like stays. Likes and `blockTrack`
+count for good, also in a moment.
+
+**Moment and the queue.** A moment plays from a queue of its own, with repeat and shuffle off. The first pick, or the
+start of a typed moment, sets the listener's queue aside, and songs added while waiting for that pick play after it. When
+the moment ends the queue comes back as it was: songs, order, pins, stop or loop point, repeat, shuffle and linked
+playlists. The song that is playing finishes first, then the songs the listener added in the moment, each once. Playlists
+linked in the moment follow the ones from before.
 
 **Sleep timer.** `{ mode: off | minutes | endOfTrack | afterTracks, value?, fadeOut: bool }`. `value` is 1 to 1440 minutes, or
 1 to 999 songs played to their end, counting the current one (skipped songs don't count).

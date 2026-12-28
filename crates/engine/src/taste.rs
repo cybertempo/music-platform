@@ -365,7 +365,10 @@ impl Engine {
     /// listener queues. If it can't be read they go on unfiltered rather than stopping.
     pub(crate) fn blocked(&self) -> BlockFilter {
         let filter = if self.has(Feature::Dislikes) {
-            self.library().block_and_dislike_filter()
+            self.library().block_and_dislike_filter().map(|mut f| {
+                f.add_tracks(self.moment_dislikes());
+                f
+            })
         } else {
             self.library().block_filter()
         };

@@ -314,6 +314,7 @@ class FakeAppApi implements AppApi {
     if (moment.current.status == MomentStatus.off) {
       _beforeMoment = [for (final e in queue.current.entries) e.track];
     }
+    _forgetMomentDislikes();
     _moment.emit(started);
     if (songs.isEmpty) return ack;
     _edit([for (final t in songs) _make(t)]);
@@ -1473,6 +1474,15 @@ class FakeAppApi implements AppApi {
   @override
   Read<Library> get library => _library;
   late final _disliked = _value<Set<String>>(const {});
+
+  /// Disliked in the moment that is on, which counts only there.
+  final _momentDislikes = <String>{};
+  void _forgetMomentDislikes() {
+    if (_momentDislikes.isEmpty) return;
+    _disliked.emit(dislikedTracks.current.difference(_momentDislikes));
+    _momentDislikes.clear();
+  }
+
   @override
   Read<Set<String>> get dislikedTracks => _disliked;
   final _blockedTracks = <String>{};
@@ -2880,6 +2890,7 @@ class _Commands implements Commands {
       if (at >= 0 && at < q.entries.length) q.entries[at],
       for (final t in f._beforeMoment) f._make(t),
     ]);
+    f._forgetMomentDislikes();
     f._moment.emit(f._newMoment(MomentStatus.off));
     return ack;
   }
@@ -4298,7 +4309,11 @@ class _Commands implements Commands {
   }) async {
     final t = track(trackId);
     if (t == null) return invalid;
-    if (t.liked) f._like(t, false);
+    if (f.moment.current.status == MomentStatus.on) {
+      f._momentDislikes.add(trackId);
+    } else if (t.liked) {
+      f._like(t, false);
+    }
     f._disliked.emit({...f.dislikedTracks.current, trackId});
     f._unsuggest(trackId);
     return ack;
