@@ -35,7 +35,7 @@ async fn setup_and_home() {
                 a.into_iter().take(8).map(|a| a.name).collect::<Vec<_>>(),
             )
         });
-        println!("{} {:?} {names:?}", l.name, start.elapsed());
+        eprintln!("LANG {} {:?} {names:?}", l.name, start.elapsed());
     }
 
     e.set_taste_languages(vec!["ml".into(), "ta".into(), "en".into()])

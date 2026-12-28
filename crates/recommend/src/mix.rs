@@ -117,8 +117,9 @@ pub fn mix(
         from.find(|t| {
             let lead = t.artists.first().map(|a| a.name.to_lowercase());
             // The same song often exists as both a video and an album track.
-            let title = (t.title.to_lowercase(), lead.clone());
-            if titles.contains(&title) {
+            let title = plain_title(&t.title);
+            let names = || t.artists.iter().map(|a| a.name.to_lowercase());
+            if names().any(|n| titles.contains(&(title.clone(), n))) {
                 return false;
             }
             if let Some(lead) = lead {
@@ -128,7 +129,7 @@ pub fn mix(
                 }
                 *n += 1;
             }
-            titles.insert(title);
+            titles.extend(names().map(|n| (title.clone(), n)));
             true
         })
     };
@@ -153,6 +154,19 @@ pub fn mix(
         out.push(t);
     }
     out
+}
+
+/// The title without what a second release adds: `Asalayavale (From "Khalifa")` is the
+/// same song as `Asalayavale`.
+fn plain_title(title: &str) -> String {
+    let lower = title.to_lowercase();
+    let plain = lower.split(['(', '[']).next().unwrap_or_default().trim();
+    // A title that is all brackets keeps them.
+    if plain.is_empty() {
+        lower
+    } else {
+        plain.into()
+    }
 }
 
 /// 0 to 1, from the song and the seed only (FNV-1a, then a SplitMix64 finish).
@@ -276,7 +290,9 @@ pub(crate) mod tests {
             MAX_PER_ARTIST
         );
         let mut twin = track("other-id", &["fav0"]);
-        twin.title = "song FAV0".into();
+        twin.title = "song FAV0 (From \"Film\")".into();
+        twin.artists
+            .insert(0, track("x", &["composer"]).artists[0].clone());
         let pair = vec![
             Candidate {
                 track: track("fav0", &["fav0"]),
