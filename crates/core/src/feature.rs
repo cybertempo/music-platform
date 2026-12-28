@@ -48,6 +48,10 @@ features! {
     Radio = "radio": on,
     /// Rows from online sources on the home page. Recent and liked songs stay.
     HomeSuggestions = "home_suggestions": on,
+    /// First-launch questions about languages and artists, editable later.
+    TasteSetup = "taste_setup": on,
+    /// Home rows picked for the listener from their taste and listening.
+    Recommendations = "recommendations": on,
     /// Saving songs for offline use. Songs already saved still play.
     Downloads = "downloads": on,
     /// Reopening the app restores the queue and position.
