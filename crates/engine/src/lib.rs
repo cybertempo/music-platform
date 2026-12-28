@@ -13,6 +13,7 @@ pub mod bus;
 pub mod cadence;
 mod commands;
 mod media;
+pub mod moment;
 pub mod queue;
 pub mod registry;
 pub mod runtime;
@@ -33,6 +34,7 @@ pub use commands::{
     RESTART_THRESHOLD_MS, SEARCH_TIMEOUT, SourceResults,
 };
 pub use media::HandleRole;
+pub use moment::{ActiveMoment, MomentKind};
 pub use music_library::Library;
 pub use queue::{
     Advance, EndBehaviour, EntryOrigin, LinkRule, Queue, QueueEntry, QueueSnapshot, Reason,
@@ -136,6 +138,7 @@ struct Inner {
     radio: tokio::sync::Mutex<RadioCursor>,
     /// Held while the taste settings are read, changed and written back.
     taste: Mutex<()>,
+    moment: moment::Runtime,
 }
 
 /// Cheap to clone; all clones share state.
@@ -172,6 +175,7 @@ impl Engine {
         if engine.has(Feature::ResumeQueue) {
             engine.restore_session();
         }
+        engine.end_old_moment();
         if let Ok(Some(limit)) = engine.inner.library.setting::<u64>(CACHE_LIMIT_KEY) {
             engine.inner.media.set_limit(limit);
         }
@@ -220,6 +224,7 @@ impl Engine {
                 preload_turn: tokio::sync::Mutex::new(()),
                 radio: tokio::sync::Mutex::new(RadioCursor::default()),
                 taste: Mutex::new(()),
+                moment: Default::default(),
             }),
         };
         let warm = engine.clone();
@@ -731,7 +736,8 @@ impl Engine {
     /// are left, and returns how many tracks it added. Radio continues from the last track the listener chose; when that seed's
     /// radio runs out it reseeds from the last track. Tracks already queued are skipped.
     async fn fetch_radio(&self, low_water: usize) -> Result<usize> {
-        if !self.has(Feature::Radio) {
+        let in_moment = self.moment().is_some();
+        if !self.has(Feature::Radio) && !in_moment {
             return Ok(0);
         }
         let mut cursor = self.inner.radio.lock().await;
@@ -746,6 +752,18 @@ impl Engine {
                 q.snapshot().entries.last().map(|e| e.track.clone()),
             )
         };
+        if in_moment {
+            match self.continue_moment().await {
+                Ok(None) => return Ok(0),
+                Ok(Some(n)) if n > 0 => return Ok(n),
+                // Radio from its last song stays closest to the mood.
+                Ok(_) => tracing::info!("no more songs for this moment"),
+                Err(e) => tracing::warn!(error = %e, "couldn't continue the moment"),
+            }
+            if !self.has(Feature::Radio) {
+                return Ok(0);
+            }
+        }
         let Some(mut seed) = seed else {
             return Ok(0);
         };
@@ -854,7 +872,8 @@ impl Engine {
     /// Tops up radio in the background when it is running low, and preloads whatever
     /// plays next.
     fn after_queue_change(&self) {
-        if self.has(Feature::Radio) && lock(&self.inner.queue).wants_radio(RADIO_LOW_WATER) {
+        let refills = self.has(Feature::Radio) || self.moment().is_some();
+        if refills && lock(&self.inner.queue).wants_radio(RADIO_LOW_WATER) {
             let me = self.clone();
             runtime::spawn(async move {
                 match me.fetch_radio(RADIO_LOW_WATER).await {
@@ -1079,6 +1098,10 @@ impl Engine {
         let Some(entry) = lock(&self.inner.queue).current().cloned() else {
             return;
         };
+        // A moment is not the listener's general taste: nothing about it is written down.
+        if self.heard_in_moment(&entry) {
+            return;
+        }
         let event = music_library::ListenEvent {
             track: entry.track.id.clone(),
             played_at: now_unix_ms() as i64,

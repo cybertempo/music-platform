@@ -146,6 +146,14 @@ impl Engine {
             return Err(Error::invalid("nothing to play"));
         }
         let start_id = ids.get(start).unwrap_or(&ids[0]).clone();
+        // A moment that follows the listener's picks wants the song they tapped, not the
+        // list around it.
+        let picking = self.moment_follows_picks();
+        let ids = if picking {
+            std::slice::from_ref(&start_id)
+        } else {
+            ids
+        };
         let mut tracks = Vec::with_capacity(ids.len());
         for id in ids {
             match self.track(id).await {
@@ -157,6 +165,9 @@ impl Engine {
             return Err(Error::NotFound {
                 what: "any of these tracks".into(),
             });
+        }
+        if picking {
+            self.moment_picked(&tracks)?;
         }
         // One queue edit that never restarts playback by itself: a separate
         // "current changed, play it" here raced the explicit play below, and the
@@ -292,7 +303,7 @@ impl Engine {
                 Default::default()
             }
         };
-        let (picks, (sources, failures)) = tokio::join!(self.recommended(), online);
+        let (picks, (sources, failures)) = tokio::join!(self.picks(), online);
 
         let mut shelves = Vec::new();
         shelves.extend(picks.mix);
@@ -307,6 +318,15 @@ impl Engine {
         shelves.extend(picks.more);
         shelves.extend(sources);
         HomeView { shelves, failures }
+    }
+
+    /// While a moment is on, its songs take the place of "Made for you".
+    async fn picks(&self) -> crate::taste::Recommended {
+        let (moment, mut picks) = tokio::join!(self.moment_shelf(), self.recommended());
+        if moment.is_some() {
+            picks.mix = moment;
+        }
+        picks
     }
 
     /// Each source's own rows (charts, new releases), and the sources that failed.

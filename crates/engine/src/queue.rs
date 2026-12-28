@@ -643,6 +643,17 @@ impl Queue {
         Ok(())
     }
 
+    /// Adds automatic picks at the end.
+    pub fn append_picks(&mut self, picks: Vec<(Track, Reason)>) {
+        let new = picks
+            .into_iter()
+            .map(|(t, r)| self.new_entry(t, EntryOrigin::Radio, Some(r)))
+            .collect();
+        let at = self.entries.len();
+        self.insert_entries(at, new);
+        self.bump();
+    }
+
     /// Adds the fallback playlist's tracks at the end.
     pub fn append_fallback(&mut self, tracks: Vec<Track>) -> Vec<QueueEntryId> {
         let new: Vec<_> = tracks

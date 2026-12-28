@@ -134,6 +134,9 @@ pub enum SearchKind {
     Albums,
     Artists,
     Playlists,
+    /// Playlists made by other listeners rather than by the service. Many more, about
+    /// far more specific things. A source without them answers as for `Playlists`.
+    ListenerPlaylists,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
