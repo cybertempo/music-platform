@@ -67,8 +67,9 @@ pub struct QueueEntry {
     /// Protected from radio refreshes and "clear autoplay".
     pub pinned: bool,
     pub reason: Option<Reason>,
-    /// Queued while a moment was on, by the listener or by the moment. Such an entry
-    /// never counts as general taste, also when it plays after the moment ended.
+    /// Belongs to a moment, not to the listener's own queue: queued while one was on, by
+    /// them or by the app. Such an entry never counts as general taste, also when it plays
+    /// after the moment ended. See [`Queue::plays_for_moment`] for the listener's own.
     #[serde(default)]
     pub in_moment: bool,
 }
@@ -197,6 +198,9 @@ pub struct Queue {
     /// Songs left from a moment that ended. They play once, whatever repeats.
     #[serde(default)]
     passing: Vec<QueueEntryId>,
+    /// See [`Queue::plays_for_moment`].
+    #[serde(default)]
+    shared_play: bool,
     #[serde(skip)]
     dragging: bool,
     #[serde(skip)]
@@ -418,6 +422,7 @@ impl Queue {
     fn make_current(&mut self, id: QueueEntryId) {
         if self.current != Some(id) {
             self.plays_of_current = 0;
+            self.shared_play = false;
         }
         self.current = Some(id);
         self.apply_links();
@@ -751,6 +756,9 @@ impl Queue {
     /// Decides what plays after the current entry ends or is skipped.
     pub fn advance(&mut self, trigger: Trigger) -> Advance {
         let last = self.current;
+        if trigger == Trigger::Ended {
+            self.shared_play = false;
+        }
         let step = self.step(trigger);
         self.let_pass(last);
         step

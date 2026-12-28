@@ -943,3 +943,21 @@ async fn a_playlist_being_fetched_when_the_moment_ends_belongs_to_it() {
     let c = q.entries.iter().find(|e| e.track.title == "C1").unwrap();
     assert!(c.in_moment);
 }
+
+#[tokio::test]
+async fn the_next_moment_leaves_a_shared_song_and_its_stop_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), None);
+    a.play(&["a", "b"]).await;
+    let first = a.entry("a");
+    a.e.edit_queue(|q| q.set_point(None, Some(QueuePoint::StopAfter(first))))
+        .unwrap();
+    a.e.start_moment_from_songs(&[track("a").id]).await.unwrap();
+    a.e.stop_moment().unwrap();
+    a.e.start_moment_from_songs(&[track("x").id]).await.unwrap();
+    a.e.stop_moment().unwrap();
+    assert_eq!(
+        a.e.queue_snapshot().point,
+        Some(QueuePoint::StopAfter(first))
+    );
+}

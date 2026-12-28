@@ -202,7 +202,7 @@ impl Engine {
     /// down. One queued in a moment still does when it plays after the mode ended.
     pub(crate) fn heard_in_moment(&self, entry: &QueueEntry) -> bool {
         if self.moment().is_none() {
-            return entry.in_moment;
+            return entry.in_moment || lock(&self.inner.queue).plays_for_moment();
         }
         self.touch_moment();
         true
@@ -233,8 +233,17 @@ impl Engine {
         self.inner.moment.swaps.load(SeqCst)
     }
 
-    /// The listener chose a song of a moment that ran out: it goes on.
+    /// The listener chose `entry` to play. If it is from a moment that ran out, that
+    /// goes on.
     pub(crate) fn carry_on_old_moment(&self, entry: QueueEntryId) {
+        // Chosen while it plays, it starts again. With nothing loaded it goes on from
+        // where it was, for example after a restart.
+        if lock(&self.inner.play).loaded {
+            let mut q = lock(&self.inner.queue);
+            if q.current().is_some_and(|e| e.id == entry) {
+                q.plays_anew();
+            }
+        }
         if !self.stored_moment().is_some_and(|a| is_old(&a)) {
             return;
         }
@@ -555,9 +564,7 @@ impl Engine {
         };
         let picks = songs.into_iter().map(|t| (t, reason.clone())).collect();
         self.edit_queue(|q| {
-            if self.inner.moment.turn.load(SeqCst) == turn
-                && q.current().is_some_and(|e| e.in_moment)
-            {
+            if self.inner.moment.turn.load(SeqCst) == turn && q.plays_for_moment() {
                 q.clear_autoplay(None)?;
                 q.append_picks(picks);
             }

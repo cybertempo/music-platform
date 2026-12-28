@@ -934,3 +934,154 @@ async fn a_dislike_counts_only_in_its_moment() {
     a.e.dislike(&track("common0").id).await.unwrap();
     assert_eq!(a.e.library().disliked().unwrap(), [track("common0").id]);
 }
+
+/// The queue the listener left, whatever moments come in between.
+#[derive(Debug, PartialEq)]
+struct Own {
+    entries: Vec<music_engine::QueueEntry>,
+    point: Option<QueuePoint>,
+    links: usize,
+}
+
+fn own(a: &App) -> Own {
+    let q = a.e.queue_snapshot();
+    Own {
+        entries: q.entries.into_iter().filter(|e| !e.in_moment).collect(),
+        point: q.point,
+        links: q.links.len(),
+    }
+}
+
+/// Moments in a row, from the song that is playing and from others, each ended while its
+/// first song plays, with and without a restart after every step.
+#[tokio::test]
+async fn moments_in_a_row_leave_the_listeners_queue_alone() {
+    type Point = fn(QueueEntryId) -> QueuePoint;
+    let points: [Option<Point>; 3] = [None, Some(QueuePoint::StopAfter), Some(QueuePoint::LoopTo)];
+    for restart in [false, true] {
+        for picks in [
+            &["a", "x"][..],
+            &["a", "a"],
+            &["x", "a"],
+            &["a", "x", "a"],
+            &["a", "a", "a"],
+            &["x", "y", "a"],
+        ] {
+            for point in points {
+                // On the shared song, and on the same song further on.
+                for on in [0, 3] {
+                    let case = format!("{picks:?}, {:?} on {on}, {restart}", {
+                        point.map(|p| p(QueueEntryId(0)))
+                    });
+                    let dir = tempfile::tempdir().unwrap();
+                    let mut a = open(&dir);
+                    a.play(&["a", "b", "a", "c"]).await;
+                    let link =
+                        |q: &mut music_engine::Queue| q.link(None, track("a").id, track("partner"));
+                    a.e.edit_queue(link).unwrap();
+                    assert_eq!(a.queue(), ["a", "partner", "b", "a", "c"]);
+                    a.e.edit_queue(|q| {
+                        let e = q.snapshot().entries[on].id;
+                        q.pin(None, e, true)?;
+                        q.set_point(None, point.map(|p| p(e)))
+                    })
+                    .unwrap();
+                    let was = own(&a);
+                    for pick in picks {
+                        a.e.start_moment_from_songs(&[track(pick).id])
+                            .await
+                            .unwrap();
+                        if restart {
+                            drop(a);
+                            a = open(&dir);
+                        }
+                        assert_eq!(a.playing(), *pick, "{case}");
+                        a.e.stop_moment().unwrap();
+                        assert_eq!(own(&a), was, "{case}");
+                        if restart {
+                            drop(a);
+                            a = open(&dir);
+                        }
+                        assert_eq!(a.playing(), *pick, "{case}");
+                        assert_eq!(own(&a), was, "{case}");
+                    }
+                    a.hear().await;
+                    assert_eq!(a.heard(), 0, "{case}: still the moment's play");
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_the_shared_play_stays_out_of_history() {
+    let ended = async |a: &App| {
+        let entry = a.e.queue_snapshot().current.unwrap();
+        a.e.on_player_event(PlayerEvent::Ended { entry })
+            .await
+            .unwrap();
+    };
+    let shared = async |a: &App| {
+        a.play(&["a", "b"]).await;
+        a.e.start_moment_from_songs(&[track("a").id]).await.unwrap();
+        a.e.stop_moment().unwrap();
+        a.hear().await;
+        assert_eq!(a.heard(), 0);
+        let home = a.e.home().await.shelves;
+        assert!(home.iter().all(|s| s.id != "me:recent"));
+    };
+    // It repeats.
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    shared(&a).await;
+    a.e.edit_queue(|q| q.set_repeat(None, RepeatMode::One))
+        .unwrap();
+    ended(&a).await;
+    assert_eq!(a.playing(), "a");
+    a.hear().await;
+    assert_eq!(a.heard(), 1);
+
+    // The listener goes back to it.
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    shared(&a).await;
+    a.e.next().await.unwrap();
+    a.e.previous().await.unwrap();
+    assert_eq!(a.playing(), "a");
+    a.hear().await;
+    assert_eq!(a.heard(), 1);
+
+    // They tap it while it plays.
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    shared(&a).await;
+    let entry = a.e.queue_snapshot().current.unwrap();
+    a.e.play_entry(entry, 0).await.unwrap();
+    a.hear().await;
+    assert_eq!(a.heard(), 1);
+
+    // Another moment interrupts it, and it plays again after that.
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    shared(&a).await;
+    a.e.start_moment_from_songs(&[track("x").id]).await.unwrap();
+    a.e.stop_moment().unwrap();
+    ended(&a).await;
+    assert_eq!(a.playing(), "a");
+    a.hear().await;
+    assert_eq!(a.heard(), 1);
+
+    // After a restart in the middle, it is still the same play.
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let a = open(&dir);
+        a.play(&["a", "b"]).await;
+        a.e.start_moment_from_songs(&[track("a").id]).await.unwrap();
+        a.e.stop_moment().unwrap();
+    }
+    let mut a = open(&dir);
+    a.e.resume();
+    until("it plays", || a.loads() == 1).await;
+    a.hear().await;
+    assert_eq!(a.heard(), 0);
+}

@@ -12,6 +12,18 @@ impl Queue {
         self.in_moment = on;
     }
 
+    /// Whether what is playing now is part of a moment, also after that ended. The entry
+    /// itself can be the listener's own: a moment can start from the song that is playing,
+    /// and then only this one play is the moment's.
+    pub(crate) fn plays_for_moment(&self) -> bool {
+        self.shared_play || self.current().is_some_and(|e| e.in_moment)
+    }
+
+    /// The current song starts from the beginning, so that is another play of it.
+    pub(crate) fn plays_anew(&mut self) {
+        self.shared_play = false;
+    }
+
     /// Where the listener's next addition will be counted from, for [`Queue::added_since`].
     pub(crate) fn mark(&self) -> u64 {
         self.next_id
@@ -49,6 +61,7 @@ impl Queue {
         q.drop_ids(&gone);
         q.linked.retain(|l| !l.in_moment);
         q.passing.clear();
+        q.shared_play = false;
         q
     }
 
@@ -119,10 +132,12 @@ impl Queue {
         coming.retain(|e| q.index_of(e.id).is_none());
 
         let mut new = Vec::new();
+        q.shared_play = false;
         if let Some(e) = playing.clone() {
             match q.index_of(e.id) {
+                // The listener's own entry stays theirs, or the next moment would take it.
                 Some(i) => {
-                    q.entries[i] = e;
+                    q.shared_play = true;
                     at = i + 1;
                 }
                 None => new.push(e),
