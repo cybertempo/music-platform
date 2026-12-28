@@ -1464,11 +1464,27 @@ class FakeAppApi implements AppApi {
   @override
   Read<Loudness> get loudness => _loudness;
   static const _hearingSteps = 8;
+
+  /// How many beeps each step of the hearing check takes. The real one takes about six.
+  int hearingBeeps = 1;
+
+  /// Whether the check starts with setting the phone's volume. The real one always does.
+  bool hearingVolumeStep = false;
+
+  /// For tests: the phone's volume changed during the check.
+  void changeHearingVolume() =>
+      _Commands(this)._hearingStep(0, volume: true, changed: true);
   static const HearingCheck _noHearing = (
     saved: false,
     enabled: false,
     step: null,
     steps: _hearingSteps,
+    beep: 0,
+    progress: 0,
+    playing: false,
+    settingVolume: false,
+    volumeChanged: false,
+    phoneVolume: null,
     rightEar: false,
     helps: null,
     largeDifference: false,
@@ -3496,12 +3512,26 @@ class _Commands implements Commands {
     required bool speaker,
   }) async => f._setTuning(speaker: speaker);
 
-  Reply _hearingStep(int? step, {bool saved = false}) {
+  Reply _hearingStep(
+    int? step, {
+    int beep = 1,
+    bool volume = false,
+    bool changed = false,
+    bool saved = false,
+  }) {
     f._hearing.emit((
       saved: saved || f.hearing.current.saved,
       enabled: saved || f.hearing.current.enabled,
       step: step,
       steps: FakeAppApi._hearingSteps,
+      beep: step == null || volume ? 0 : beep,
+      progress: step == null || volume
+          ? 0
+          : (step + (beep - 1) / f.hearingBeeps) / FakeAppApi._hearingSteps,
+      playing: false,
+      settingVolume: volume,
+      volumeChanged: changed,
+      phoneVolume: step == null ? null : 0.5,
       rightEar: (step ?? 0) >= FakeAppApi._hearingSteps ~/ 2,
       helps: saved ? true : null,
       largeDifference: false,
@@ -3517,14 +3547,14 @@ class _Commands implements Commands {
   Reply _startHearing() {
     if (f.tuning.current.speaker) return invalid;
     f._state(Status.paused);
-    return _hearingStep(0);
+    return _hearingStep(0, volume: f.hearingVolumeStep);
   }
 
   @override
   Future<Reply> replayHearingBeep({required String commandId}) async =>
       f.hearing.current.step == null ? invalid : ack;
 
-  /// In the fake, each answer finishes a pitch.
+  /// In the fake, `hearingBeeps` answers finish a pitch.
   @override
   Future<Reply> answerHearingCheck({
     required String commandId,
@@ -3532,6 +3562,9 @@ class _Commands implements Commands {
   }) async {
     final step = f.hearing.current.step;
     if (step == null) return invalid;
+    if (f.hearing.current.settingVolume) return _hearingStep(0, volume: !heard);
+    final beep = f.hearing.current.beep;
+    if (beep < f.hearingBeeps) return _hearingStep(step, beep: beep + 1);
     return step + 1 < FakeAppApi._hearingSteps
         ? _hearingStep(step + 1)
         : _hearingStep(null, saved: true);
@@ -3552,6 +3585,12 @@ class _Commands implements Commands {
       enabled: on && h.saved,
       step: h.step,
       steps: h.steps,
+      beep: h.beep,
+      progress: h.progress,
+      playing: h.playing,
+      settingVolume: h.settingVolume,
+      volumeChanged: h.volumeChanged,
+      phoneVolume: h.phoneVolume,
       rightEar: h.rightEar,
       helps: h.helps,
       largeDifference: h.largeDifference,

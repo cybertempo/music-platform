@@ -161,6 +161,7 @@ abstract interface class EnginePort {
   /// The current question's sound as a WAV file, or null when no check runs.
   Uint8List? hearingBeep();
   void hearingAnswer(bool heard);
+  void hearingVolumeChanged();
   void hearingCancel();
   void hearingSetEnabled(bool on);
   void hearingRemove();
@@ -379,6 +380,8 @@ class FrbEnginePort implements EnginePort {
   Uint8List? hearingBeep() => rust_tuning.hearingBeep();
   @override
   void hearingAnswer(bool heard) => rust_tuning.hearingAnswer(heard: heard);
+  @override
+  void hearingVolumeChanged() => rust_tuning.hearingVolumeChanged();
   @override
   void hearingCancel() => rust_tuning.hearingCancel();
   @override

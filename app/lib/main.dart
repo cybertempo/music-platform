@@ -21,6 +21,7 @@ import 'platform/beep_player.dart';
 import 'platform/media_session.dart';
 import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
+import 'platform/phone_volume.dart';
 import 'update/updater.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
@@ -52,6 +53,10 @@ Future<void> main() async {
     crashEntries: crashes.entries,
     exportText: exportText,
     beeps: MediaKitBeepPlayer(await getTemporaryDirectory()),
+    phoneVolume: Platform.isAndroid ? const SystemPhoneVolume() : null,
+    checkVolumeFile: File(
+      '${(await getApplicationSupportDirectory()).path}/hearing-check-volume.json',
+    ),
     appVersion: engineVersion(),
     osLabel: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
     pickFolder: pickFolder,

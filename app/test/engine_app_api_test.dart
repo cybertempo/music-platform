@@ -1,20 +1,43 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:app_api/app_api.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:music_app/api/check_volume.dart';
 import 'package:music_app/api/engine_app_api.dart';
 import 'package:music_app/api/engine_port.dart';
 import 'package:music_app/platform/beep_player.dart';
 import 'package:music_app/platform/crash_log.dart';
+import 'package:music_app/platform/phone_volume.dart';
 import 'package:music_app/player/player_backend.dart';
+
+class FakePhone implements PhoneVolume {
+  String output = 'buds';
+  int step = 5;
+  void Function(int)? onSet;
+  @override
+  Future<VolumeStep?> read() async => (output: output, step: step, top: 20);
+  @override
+  Future<void> set(int v) async {
+    step = v;
+    onSet?.call(v);
+  }
+}
 
 class FakeBeeps implements BeepPlayer {
   final heard = <int>[];
+  final done = <void Function()>[];
   int stops = 0;
+  bool broken = false;
   @override
-  Future<void> play(Uint8List wav) async => heard.add(wav.length);
+  Future<void> play(Uint8List wav, {required void Function() onDone}) async {
+    if (broken) throw StateError('no sound');
+    heard.add(wav.length);
+    done.add(onDone);
+  }
+
   @override
   Future<void> stop() async => stops++;
 }
@@ -137,6 +160,8 @@ class FakePort implements EnginePort {
     beepsLeft--;
   }
 
+  @override
+  void hearingVolumeChanged() => check('hearingVolumeChanged');
   @override
   void hearingCancel() => check('hearingCancel');
   @override
@@ -384,7 +409,12 @@ class FakeBackend implements PlayerBackend {
     completed: false,
   );
   @override
-  Future<void> setVolume(double v) async => volume = v;
+  Future<void> setVolume(double v) async {
+    volume = v;
+    onVolume?.call(v);
+  }
+
+  void Function(double)? onVolume;
   @override
   Future<void> open(
     String url, {
@@ -574,11 +604,8 @@ void main() {
         page('ytmusic', [SearchItemDto.track(t('old'))]),
       ],
     };
-    Future<Reply> search(String q) => api.commands.search(
-      commandId: q,
-      query: q,
-      kind: SearchKind.songs,
-    );
+    Future<Reply> search(String q) =>
+        api.commands.search(commandId: q, query: q, kind: SearchKind.songs);
     final first = search('old');
     await settle();
     await search('');
@@ -1011,12 +1038,8 @@ void main() {
   });
 
   test('lyrics from before they were turned off and on are dropped', () async {
-    LyricsDto words(String s) => LyricsDto(
-      plain: s,
-      lines: [],
-      sourceLabel: '',
-      instrumental: false,
-    );
+    LyricsDto words(String s) =>
+        LyricsDto(plain: s, lines: [], sourceLabel: '', instrumental: false);
     for (final fails in [false, true]) {
       final id = 'ytmusic:$fails';
       final gate = port.lyricsGate = Completer<LyricsDto>();
@@ -1216,6 +1239,10 @@ void main() {
           saved: true,
           enabled: true,
           steps: 8,
+          beep: 0,
+          progress: 0,
+          settingVolume: false,
+          volumeChanged: false,
           rightEar: false,
           largeDifference: false,
           problem: HearingProblemDto.tooQuiet,
@@ -1261,6 +1288,156 @@ void main() {
         'hearingAnswer false',
       ]),
     );
+  });
+
+  TuningDto checking(int? step, {bool volume = false, int beep = 1}) =>
+      TuningDto(
+        mode: TuningModeDto.normal,
+        enabled: false,
+        comparing: false,
+        savedModes: const [],
+        hasTaste: false,
+        speaker: false,
+        hearing: HearingDto(
+          saved: false,
+          enabled: false,
+          step: step,
+          steps: 8,
+          beep: beep,
+          progress: 0.02,
+          settingVolume: volume,
+          volumeChanged: false,
+          rightEar: false,
+          largeDifference: false,
+        ),
+        loudness: const LoudnessDto(on_: true, limitDb: 85, weekShare: 0),
+      );
+
+  test('says when a beep plays, and ends the check if none can', () async {
+    final beeps = FakeBeeps();
+    final api = EngineAppApi(port, player: backend, beeps: beeps);
+    final c = api.commands;
+    api.onTuning(checking(0, beep: 2));
+    expect(api.hearing.current.beep, 2);
+    expect(api.hearing.current.progress, 0.02);
+    await c.startHearingCheck(commandId: '1');
+    expect(api.hearing.current.playing, isTrue);
+    await c.replayHearingBeep(commandId: '2');
+    // The first one was cut off by the second, which still plays.
+    beeps.done[0]();
+    expect(api.hearing.current.playing, isTrue);
+    beeps.done[1]();
+    expect(api.hearing.current.playing, isFalse);
+
+    beeps.broken = true;
+    expect(await c.replayHearingBeep(commandId: '3'), isA<Rejected>());
+    expect(api.hearing.current.playing, isFalse);
+    expect(port.calls.last, 'hearingCancel');
+    expect(beeps.stops, 1);
+    await api.checkVolume.end();
+  });
+
+  test("music never comes back at the hearing check's volume", () async {
+    final phone = FakePhone();
+    final log = <String>[];
+    phone.onSet = (v) => log.add('phone $v');
+    backend.onVolume = (v) => log.add('music $v');
+    final api = EngineAppApi(
+      port,
+      player: backend,
+      beeps: FakeBeeps(),
+      phoneVolume: phone,
+    )..setOutput((id: 'buds', name: 'Buds', kind: 'bluetooth'));
+    Future<void> look() async {
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+    }
+
+    api.onTuning(checking(0, volume: true));
+    await api.commands.startHearingCheck(commandId: '1');
+    expect(log, ['music 0.0']);
+    expect(api.hearing.current.phoneVolume, 0.25);
+    // Setting it is what the first step is for.
+    phone.step = 10;
+    await look();
+    expect(api.hearing.current.phoneVolume, 0.5);
+    expect(port.calls, isNot(contains('hearingVolumeChanged')));
+    // After that it must stay.
+    api.onTuning(checking(0));
+    await look();
+    expect(port.calls, isNot(contains('hearingVolumeChanged')));
+    phone.step = 12;
+    await look();
+    expect(port.calls, contains('hearingVolumeChanged'));
+
+    api.onTuning(checking(null));
+    await settle();
+    expect(log, ['music 0.0', 'phone 5', 'music 1.0']);
+    expect(api.hearing.current.phoneVolume, isNull);
+
+    // The headphones go during a check: theirs is put back when they return.
+    log.clear();
+    api.onTuning(checking(0, volume: true));
+    await api.commands.startHearingCheck(commandId: '2');
+    phone.step = 11;
+    await look();
+    // The phone switches, and is asked for its volume, before it announces it.
+    phone
+      ..output = 'speaker'
+      ..step = 3;
+    await look();
+    api.setOutput((id: 'speaker', name: 'This device', kind: 'speaker'));
+    api.onTuning(checking(null));
+    await settle();
+    expect(log, ['music 0.0', 'music 1.0']);
+    phone
+      ..output = 'buds'
+      ..step = 11;
+    api.setOutput((id: 'buds', name: 'Buds', kind: 'bluetooth'));
+    await settle();
+    expect(log.last, 'phone 5');
+  });
+
+  test("an app closed during a check puts the volume back later", () async {
+    final dir = Directory.systemTemp.createTempSync('check');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final phone = FakePhone();
+    CheckVolume open() => CheckVolume(
+      phone,
+      file: File('${dir.path}/v.json'),
+      mute: () async {},
+      unmute: () async {},
+      onRead: (_, {required moved}) {},
+      onFailed: () {},
+      every: const Duration(milliseconds: 5),
+    );
+    await open().begin();
+    phone.step = 14;
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    phone.output = 'speaker';
+    await open().outputChanged();
+    expect(phone.step, 14);
+    phone.output = 'buds';
+    await open().outputChanged();
+    expect(phone.step, 5);
+    // Only once: a volume the listener picks later stays.
+    phone.step = 14;
+    await open().outputChanged();
+    expect(phone.step, 14);
+  });
+
+  test('music that starts during a hearing check ends it', () async {
+    final api = EngineAppApi(port, player: backend, beeps: FakeBeeps())
+      ..start()
+      ..setOutput((id: 'buds', name: 'Buds', kind: 'bluetooth'));
+    await api.commands.startHearingCheck(commandId: '1');
+    port.events$.add(
+      EngineEventDto.playbackStateChanged(
+        seq: BigInt.two,
+        state: PlaybackStateDto.playing,
+      ),
+    );
+    await settle();
+    expect(port.calls, contains('hearingCancel'));
   });
 
   test('loudness reaches the engine and its warnings can be set', () async {

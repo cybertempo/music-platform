@@ -15,7 +15,8 @@ import io.flutter.plugin.common.MethodChannel
  * Tells the app which speaker or headphones music comes out of, now ("current") and
  * whenever a device connects or disconnects ("changed"), so each can have its own
  * tuning. Also says how far the music volume is below full ("volumeDb"), for the
- * loudness warnings. Needs no permission. Sends the device's name, never its address.
+ * loudness warnings, and reads and sets its step ("volume", "setVolume") for the hearing
+ * check. Needs no permission. Sends the device's name, never its address.
  */
 object OutputChannel {
     private const val CHANNEL = "dev.cybertempo.xendale/output"
@@ -34,6 +35,19 @@ object OutputChannel {
             when (call.method) {
                 "current" -> result.success(current(audio))
                 "volumeDb" -> result.success(volumeDb(audio))
+                "volume" -> result.success(
+                    mapOf(
+                        "output" to current(audio)["id"],
+                        "step" to audio.getStreamVolume(AudioManager.STREAM_MUSIC),
+                        "top" to audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
+                    ),
+                )
+                "setVolume" -> try {
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, call.arguments as Int, 0)
+                    result.success(null)
+                } catch (e: SecurityException) {
+                    result.error("refused", e.message, null) // "Do not disturb" can forbid it.
+                }
                 else -> result.notImplemented()
             }
         }

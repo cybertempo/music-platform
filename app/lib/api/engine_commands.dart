@@ -280,10 +280,34 @@ class EngineCommands extends UnsupportedCommands {
 
   // ---- hearing check ---------------------------------------------------------------
 
+  /// Goes up with every beep, so the end of an older one isn't taken for the newest's.
+  int _beepSeq = 0;
+
   /// Plays the current question's beep; when the check just ended, stops the last one.
+  /// If the phone can't play it the check ends: "not heard" would be a wrong answer.
   Future<void> _beep(BeepPlayer beeps) async {
+    final seq = ++_beepSeq;
     final wav = _e.hearingBeep();
-    await (wav == null ? beeps.stop() : beeps.play(wav));
+    if (wav == null) {
+      api.setBeepPlaying(false);
+      return beeps.stop();
+    }
+    api.setBeepPlaying(true);
+    try {
+      await beeps.play(
+        wav,
+        onDone: () {
+          if (seq == _beepSeq) api.setBeepPlaying(false);
+        },
+      );
+    } on Object {
+      // Replaced by a newer beep, or the check was closed.
+      if (seq != _beepSeq) return;
+      api.setBeepPlaying(false);
+      _e.hearingCancel();
+      await beeps.stop();
+      rethrow;
+    }
   }
 
   /// Pauses the music first: it would cover the beeps.
@@ -292,8 +316,15 @@ class EngineCommands extends UnsupportedCommands {
     final beeps = api.beeps;
     if (beeps == null) return unsupported;
     return _run(() async {
-      _e.hearingStart();
+      final again = api.checkVolume.running;
       await api.player.pause();
+      await api.checkVolume.begin();
+      try {
+        _e.hearingStart();
+      } on BridgeError {
+        if (!again) await api.checkVolume.end();
+        rethrow;
+      }
       await _beep(beeps);
     });
   }
@@ -317,9 +348,21 @@ class EngineCommands extends UnsupportedCommands {
     });
   }
 
+  /// Back to setting the volume, with its beep.
+  Future<void> hearingVolumeChanged() async {
+    final beeps = api.beeps;
+    if (beeps == null) return;
+    await _run(() async {
+      _e.hearingVolumeChanged();
+      await _beep(beeps);
+    });
+  }
+
   @override
   Future<Reply> cancelHearingCheck({required String commandId}) =>
       _run(() async {
+        _beepSeq++;
+        api.setBeepPlaying(false);
         _e.hearingCancel();
         await api.beeps?.stop();
       });
@@ -456,8 +499,9 @@ class EngineCommands extends UnsupportedCommands {
   Future<Reply> setVolume({required String commandId, required int volume}) =>
       _run(() async {
         final v = volume.clamp(0, 100);
-        await api.player.setVolume(v / 100);
         api.volume = v;
+        // Muted during a hearing check, which sets this when it ends.
+        if (!api.checkVolume.running) await api.player.setVolume(v / 100);
         api.publishPlayback();
       });
 
