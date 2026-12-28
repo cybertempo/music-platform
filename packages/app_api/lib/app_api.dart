@@ -484,6 +484,27 @@ typedef Taste = ({
   bool loading,
   ErrorCode? error,
 });
+
+/// `unavailable`: this build doesn't have moment mode, so show nothing. `starting`: looking
+/// for songs; the music so far goes on.
+enum MomentStatus { off, starting, on, unavailable }
+
+/// Moment mode: music for what the listener wants right now, kept apart from their
+/// general taste. `text`: the description it goes by; null while it goes by `picks`, the
+/// songs the listener chose (empty: the next song they play is the first). `understood`:
+/// labels for what the app read in `text`. `loose`: the songs are only close to it.
+/// `examples`: descriptions to offer. `preview`: labels for the text being typed.
+/// `error`: why the last start failed.
+typedef Moment = ({
+  MomentStatus status,
+  String? text,
+  List<String> understood,
+  bool loose,
+  List<TrackView> picks,
+  List<String> examples,
+  List<String> preview,
+  ErrorCode? error,
+});
 typedef LinkRule = ({String ruleId, TrackView trackA, TrackView trackB});
 typedef Notice = ({
   String noticeId,
@@ -634,6 +655,7 @@ abstract interface class AppApi {
   Read<List<Notice>> get notices;
   Read<List<Shelf>> get home;
   Read<Taste> get taste;
+  Read<Moment> get moment;
   Read<List<Shelf>> get explore;
   Read<List<String>> get recentSearches;
   Read<Artist?> artist(String artistId);
@@ -1074,6 +1096,26 @@ abstract interface class Commands {
   /// Saves the setup and reloads home; answers when the new rows are there.
   Future<Reply> finishTasteSetup({required String commandId});
   Future<Reply> skipTasteSetup({required String commandId});
+
+  /// Turns moment mode on for a short description, or switches to it, and plays. When it
+  /// is rejected, the music and the mode stay as they were.
+  Future<Reply> startMoment({required String commandId, required String text});
+
+  /// Turns moment mode on for picked songs and plays them, then the most similar ones.
+  /// With none, the music goes on and the next song played is the first pick.
+  Future<Reply> startMomentFromSongs({
+    required String commandId,
+    required List<String> trackIds,
+  });
+
+  /// Turns it off: the song finishes, then the queue from before comes back.
+  Future<Reply> stopMoment({required String commandId});
+
+  /// Updates `moment.preview` for the text being typed.
+  Future<Reply> previewMoment({
+    required String commandId,
+    required String text,
+  });
   Future<Reply> loadExplore({
     required String commandId,
     required String section,

@@ -410,6 +410,40 @@ class EngineCommands extends UnsupportedCommands {
       _run(() => api.tasteSetup.end(skipped: true));
 
   @override
+  Future<Reply> startMoment({
+    required String commandId,
+    required String text,
+  }) => _moment(() => api.momentMode.fromWords(text));
+
+  @override
+  Future<Reply> startMomentFromSongs({
+    required String commandId,
+    required List<String> trackIds,
+  }) => _moment(() => api.momentMode.fromSongs(trackIds));
+
+  @override
+  Future<Reply> stopMoment({required String commandId}) =>
+      _moment(api.momentMode.stop);
+
+  @override
+  Future<Reply> previewMoment({
+    required String commandId,
+    required String text,
+  }) async => api.has('moment_mode')
+      ? _run(() => api.momentMode.preview(text))
+      : unsupported;
+
+  /// Home's first row is the moment's while it is on, so home follows.
+  Future<Reply> _moment(FutureOr<void> Function() change) async {
+    if (!api.has('moment_mode')) return unsupported;
+    final r = await _run(change);
+    if (r is Ack && api.home.current.isNotEmpty) {
+      unawaited(loadHome(commandId: 'moment'));
+    }
+    return r;
+  }
+
+  @override
   Future<Reply> setMixRatio({
     required String commandId,
     required int familiarPercent,

@@ -342,6 +342,42 @@ class FakePort implements EnginePort {
     _taste(percent: percent);
   }
 
+  MomentDto? savedMoment;
+  Completer<void>? momentGate;
+  @override
+  MomentDto? moment() => savedMoment;
+  @override
+  List<String> understandMoment(String text) => text.split(' ');
+  @override
+  List<String> momentExamples() => const ['celebration'];
+  @override
+  Future<void> startMomentFromWords(String text) async {
+    await momentGate?.future;
+    check('moment $text');
+    savedMoment = MomentDto(
+      text: text,
+      understood: understandMoment(text),
+      loose: true,
+      picks: const [],
+    );
+  }
+
+  @override
+  Future<void> startMomentFromSongs(List<String> ids) async {
+    check('momentSongs ${ids.join(',')}');
+    savedMoment = MomentDto(
+      understood: const [],
+      loose: false,
+      picks: [for (final i in ids) t(i)],
+    );
+  }
+
+  @override
+  void stopMoment() {
+    check('stopMoment');
+    savedMoment = null;
+  }
+
   static TasteArtistDto person(String id, [String kind = 'cover']) =>
       TasteArtistDto(id: id, name: id, artworkUrl: 'https://$kind.invalid/$id');
   @override
@@ -1189,6 +1225,67 @@ void main() {
       );
       expect(port.calls.last, 'playTracks ytmusic:r1 0');
     });
+  });
+
+  group('moment mode', () {
+    late Commands c;
+    Moment m() => api.moment.current;
+    setUp(() {
+      port.features = {'moment_mode'};
+      api.start();
+      c = api.commands;
+    });
+
+    test('starts from words, shows what it understood, and stops', () async {
+      expect(m().status, MomentStatus.off);
+      expect(m().examples, ['celebration']);
+      await c.previewMoment(commandId: '1', text: 'chill rap');
+      expect(m().preview, ['chill', 'rap']);
+
+      port.momentGate = Completer();
+      final reply = c.startMoment(commandId: '2', text: 'chill rap');
+      expect(m().status, MomentStatus.starting);
+      port.momentGate!.complete();
+      expect(await reply, isA<Ack>());
+      expect(m().status, MomentStatus.on);
+      expect((m().text, m().loose), ('chill rap', true));
+      expect(m().understood, ['chill', 'rap']);
+
+      expect(await c.stopMoment(commandId: '3'), isA<Ack>());
+      expect((m().status, m().text), (MomentStatus.off, null));
+    });
+
+    test('a failed start says why and changes nothing', () async {
+      port.fail = blocked;
+      expect(
+        await c.startMoment(commandId: '1', text: 'party'),
+        isA<Rejected>(),
+      );
+      expect(m().status, MomentStatus.off);
+      expect(m().error, ErrorCode.blocked_by_provider);
+    });
+
+    test('follows picks the engine adds as songs are played', () async {
+      await c.startMomentFromSongs(commandId: '1', trackIds: []);
+      expect(m().status, MomentStatus.on);
+      expect(m().picks, isEmpty);
+      port.savedMoment = MomentDto(
+        understood: const [],
+        loose: false,
+        picks: [t('a')],
+      );
+      port.events$.add(EngineEventDto.trackChanged(seq: BigInt.one));
+      await settle();
+      expect(m().picks.single.trackId, 'ytmusic:a');
+    });
+  });
+
+  test('without moment mode in the build, it is unavailable', () async {
+    port.features = {};
+    api.start();
+    expect(api.moment.current.status, MomentStatus.unavailable);
+    final r = await api.commands.startMoment(commandId: '1', text: 'party');
+    expect((r as Rejected).reason, ErrorCode.unsupported);
   });
 
   test('without the setup in the build, nothing is offered', () {

@@ -1,0 +1,464 @@
+//! Moment mode: plays for a description or for picked songs, writes nothing about it
+//! into the listener's taste, and goes back afterwards.
+#![allow(clippy::unwrap_used)]
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use music_core::*;
+use music_engine::moment::{MAX_PICKS, MOMENT_IDLE_MS, MOMENT_LEN};
+use music_engine::{EndBehaviour, Engine, EntryOrigin, MomentKind, PlayerCommands, Registry};
+
+struct Resolver;
+
+#[async_trait]
+impl StreamResolver for Resolver {
+    fn id(&self) -> &str {
+        "fake"
+    }
+    fn handles(&self, _: &TrackId) -> bool {
+        true
+    }
+    async fn resolve(&self, t: &TrackId, _: &AudioPreference) -> Result<ResolvedStream> {
+        Ok(ResolvedStream {
+            url: format!("https://example.invalid/{}", t.local()),
+            headers: vec![],
+            codec: AudioCodec::Opus,
+            container: Container::Webm,
+            bitrate_kbps: None,
+            content_length: None,
+            expires_at_unix_ms: None,
+            fetch: FetchStrategy::Whole,
+            loudness_db: None,
+            resolved_by: "fake".into(),
+        })
+    }
+}
+
+/// Every playlist search returns the same titles; list `L` holds songs `L-0`..`L-59`.
+/// The radio of `x` is `x-like`, then songs every radio has.
+struct Source(SourceId, Arc<AtomicBool>);
+
+const LISTS: &[&str] = &[
+    "Mollywood Party",
+    "K-Pop Party",
+    "Malayalam Hits 2024",
+    "Chill Rap",
+];
+
+const BY_LISTENERS: &[&str] = &["old malayalam gems"];
+
+impl Source {
+    fn answer(&self) -> Result<()> {
+        if self.1.load(SeqCst) {
+            Err(Error::Offline)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[async_trait]
+impl MusicSource for Source {
+    fn id(&self) -> &SourceId {
+        &self.0
+    }
+    fn display_name(&self) -> &str {
+        "Fake"
+    }
+    fn capabilities(&self) -> SourceCapabilities {
+        SourceCapabilities {
+            search: true,
+            radio: true,
+            playlists: true,
+            ..Default::default()
+        }
+    }
+    async fn track(&self, id: &TrackId) -> Result<Track> {
+        Ok(track(id.local()))
+    }
+    async fn search(&self, q: &SearchQuery) -> Result<Page<SearchItem>> {
+        self.answer()?;
+        let lists = match q.kind {
+            SearchKind::Playlists => LISTS,
+            SearchKind::ListenerPlaylists => BY_LISTENERS,
+            _ => return Ok(Page::last(vec![SearchItem::Track(track("hit"))])),
+        };
+        Ok(Page::last(
+            lists
+                .iter()
+                .enumerate()
+                .map(|(i, title)| {
+                    SearchItem::Playlist(Playlist {
+                        id: format!("fake:{}{i}", if lists == LISTS { "" } else { "by" })
+                            .parse()
+                            .unwrap(),
+                        title: (*title).into(),
+                        owner: None,
+                        description: None,
+                        track_count: None,
+                        artwork: vec![],
+                        revision: None,
+                    })
+                })
+                .collect(),
+        ))
+    }
+    async fn playlist_tracks(
+        &self,
+        id: &PlaylistId,
+        _: Option<&Continuation>,
+    ) -> Result<Page<Track>> {
+        self.answer()?;
+        Ok(Page::last(
+            (0..60)
+                .map(|i| track(&format!("{}-{i}", id.local())))
+                .collect(),
+        ))
+    }
+    async fn radio(&self, seed: &TrackId, _: Option<&Continuation>) -> Result<Page<Track>> {
+        self.answer()?;
+        let own = track(&format!("{}-like", seed.local()));
+        Ok(Page::last(
+            std::iter::once(own)
+                .chain((0..30).map(|i| track(&format!("common{i}"))))
+                .collect(),
+        ))
+    }
+}
+
+/// Every song has its own artist.
+fn track(n: &str) -> Track {
+    serde_json::from_value(serde_json::json!({
+        "id": format!("fake:{n}"), "title": n,
+        "artists": [{"id": format!("fake:by-{n}"), "name": format!("by {n}")}],
+        "album": null, "duration_ms": null, "track_number": null, "disc_number": null,
+        "year": null, "isrc": null, "artwork": [], "bpm": null, "loudness_db": null,
+        "explicit": false
+    }))
+    .unwrap()
+}
+
+struct App {
+    e: Engine,
+    cmds: PlayerCommands,
+    offline: Arc<AtomicBool>,
+}
+
+fn open_with(dir: &tempfile::TempDir, features: Features) -> App {
+    let offline = Arc::new(AtomicBool::new(false));
+    let source = Source(SourceId::new("fake").unwrap(), offline.clone());
+    let reg = Registry::new()
+        .with_features(features)
+        .with_resolver(Arc::new(Resolver))
+        .unwrap()
+        .with_source(Arc::new(source))
+        .unwrap();
+    std::fs::create_dir_all(dir.path().join("data")).unwrap();
+    let env = HostEnv {
+        os: Os::Linux,
+        device_id: DeviceId("test".into()),
+        device_name: "test".into(),
+        data_dir: dir.path().join("data"),
+        cache_dir: dir.path().join("cache"),
+        music_root: dir.path().join("music"),
+        library_dirs: vec![],
+    };
+    let (e, cmds) = Engine::new(env, reg);
+    App { e, cmds, offline }
+}
+
+fn open(dir: &tempfile::TempDir) -> App {
+    open_with(dir, Features::default())
+}
+
+impl App {
+    fn queue(&self) -> Vec<String> {
+        let q = self.e.queue_snapshot();
+        q.entries
+            .iter()
+            .map(|e| e.track.id.local().into())
+            .collect()
+    }
+    fn playing(&self) -> String {
+        let q = self.e.queue_snapshot();
+        let e = q.entries.iter().find(|e| Some(e.id) == q.current).unwrap();
+        e.track.id.local().into()
+    }
+    fn loads(&mut self) -> usize {
+        let mut n = 0;
+        while let Ok(c) = self.cmds.0.try_recv() {
+            n += usize::from(matches!(c, PlayerCommand::Load { .. }));
+        }
+        n
+    }
+    /// The current song plays past the point where it counts as heard.
+    async fn hear(&self) {
+        let entry = self.e.queue_snapshot().current.unwrap();
+        self.e
+            .on_player_event(PlayerEvent::Position {
+                entry,
+                position_ms: 40_000,
+                sampled_at_unix_ms: 0,
+            })
+            .await
+            .unwrap();
+    }
+    fn heard(&self) -> usize {
+        self.e.library().history(None, 100).unwrap().len()
+    }
+    async fn play(&self, ids: &[&str]) {
+        let ids: Vec<_> = ids.iter().map(|i| track(i).id).collect();
+        self.e.play_tracks(&ids, 0).await.unwrap();
+    }
+}
+
+/// Waits for background queue work.
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never happened: {what}");
+}
+
+#[tokio::test]
+async fn a_description_plays_fitting_songs_and_leaves_no_trace() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = open(&dir);
+    a.play(&["mine1", "mine2"]).await;
+    a.hear().await;
+    assert_eq!(a.heard(), 1);
+    a.loads();
+
+    a.e.start_moment_from_words("malayalam celebration")
+        .await
+        .unwrap();
+    let m = a.e.moment().unwrap();
+    assert!(!m.loose);
+    assert_eq!(a.loads(), 1, "plays right away");
+    let q = a.queue();
+    assert_eq!(q.len(), MOMENT_LEN);
+    assert!(
+        q.iter().all(|t| t.starts_with("0-")),
+        "only Mollywood Party"
+    );
+    let home = a.e.home().await;
+    assert_eq!(home.shelves[0].id, "me:moment");
+
+    a.hear().await;
+    a.e.next().await.unwrap();
+    a.hear().await;
+    assert_eq!(a.heard(), 1, "nothing heard in the moment is written down");
+
+    a.e.stop_moment().unwrap();
+    assert!(a.e.moment().is_none());
+    assert_eq!(
+        a.queue()[2..],
+        ["mine1", "mine2"],
+        "back to the queue from before"
+    );
+    assert_eq!(
+        a.e.library().setting::<Option<u8>>("moment").unwrap(),
+        Some(None)
+    );
+    a.e.next().await.unwrap();
+    assert_eq!(a.playing(), "mine1");
+    a.hear().await;
+    assert_eq!(a.heard(), 2, "and listens count again");
+}
+
+#[tokio::test]
+async fn a_moment_goes_on_past_its_first_songs() {
+    let dir = tempfile::tempdir().unwrap();
+    // Also in a build without radio.
+    let a = open_with(&dir, Features::default().without(Feature::Radio));
+    a.e.start_moment_from_words("malayalam party")
+        .await
+        .unwrap();
+    let last = a.e.queue_snapshot().entries.last().unwrap().id;
+    a.e.play_entry(last, 0).await.unwrap();
+    until("more songs", || a.queue().len() == 60).await;
+    let q = a.queue();
+    assert_eq!(q.iter().collect::<std::collections::HashSet<_>>().len(), 60);
+}
+
+#[tokio::test]
+async fn close_songs_are_marked_and_a_failure_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["mine"]).await;
+    a.e.start_moment_from_words("sad malayalam").await.unwrap();
+    assert!(a.e.moment().unwrap().loose);
+    assert!(
+        a.queue().iter().all(|t| t.starts_with("2-")),
+        "Malayalam Hits"
+    );
+    a.e.start_moment_from_words("old malayalam songs for my parents")
+        .await
+        .unwrap();
+    assert!(!a.e.moment().unwrap().loose);
+    assert!(
+        a.queue().iter().all(|t| t.starts_with("by0-")),
+        "made by a listener"
+    );
+    a.e.start_moment_from_words("ghazal").await.unwrap();
+    assert!(a.e.moment().unwrap().loose);
+    assert!(
+        a.queue().contains(&"hit".to_string()),
+        "found by a plain search"
+    );
+    a.e.stop_moment().unwrap();
+    assert!(
+        a.queue().contains(&"mine".to_string()),
+        "from before the first moment"
+    );
+
+    let before = a.queue();
+    assert!(matches!(
+        a.e.start_moment_from_words("some songs please").await,
+        Err(Error::Invalid { .. })
+    ));
+    a.offline.store(true, SeqCst);
+    assert!(matches!(
+        a.e.start_moment_from_words("party").await,
+        Err(Error::Offline)
+    ));
+    assert!(a.e.moment().is_none());
+    assert_eq!(a.queue(), before);
+}
+
+#[tokio::test]
+async fn picked_songs_decide_what_follows() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["mine1", "mine2"]).await;
+    a.e.start_moment_from_songs(&[]).await.unwrap();
+    assert_eq!(
+        a.queue(),
+        ["mine1", "mine2"],
+        "nothing changes until a pick"
+    );
+    a.hear().await;
+    assert_eq!(a.heard(), 0, "but the mode is on");
+
+    a.play(&["p1", "row", "row2"]).await;
+    until("similar songs", || a.queue().len() > 2).await;
+    let q = a.queue();
+    assert_eq!(q[..2], ["p1", "p1-like"], "not the row around the pick");
+    a.play(&["p2"]).await;
+    until("similar songs", || a.queue().len() > 2).await;
+    let q = a.queue();
+    assert_eq!(
+        q[..2],
+        ["p2", "common0"],
+        "what both picks share comes first"
+    );
+    let MomentKind::Songs(picks) = a.e.moment().unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(picks.len(), 2);
+    for i in 0..9 {
+        a.play(&[&format!("more{i}")]).await;
+    }
+    assert!(matches!(a.e.moment().unwrap().kind,
+        MomentKind::Songs(p) if p.len() == MAX_PICKS));
+    a.hear().await;
+    assert_eq!(a.heard(), 0);
+    a.e.stop_moment().unwrap();
+    assert_eq!(a.queue()[1..], ["mine1", "mine2"]);
+}
+
+#[tokio::test]
+async fn the_song_that_is_playing_can_be_the_pick() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = open(&dir);
+    a.play(&["mine1", "mine2"]).await;
+    a.loads();
+    a.e.start_moment_from_songs(&[track("mine1").id, track("p2").id])
+        .await
+        .unwrap();
+    assert_eq!(a.loads(), 0, "it plays on");
+    assert_eq!(a.queue()[..2], ["mine1", "p2"]);
+    a.e.stop_moment().unwrap();
+    assert_eq!(
+        a.queue(),
+        ["mine1", "p2", "mine2"],
+        "and isn't played again"
+    );
+    assert_eq!(*a.e.queue_snapshot().entries.last().unwrap(), {
+        let e = a.e.queue_snapshot().entries.pop().unwrap();
+        assert_eq!(e.origin, EntryOrigin::Manual);
+        e
+    });
+}
+
+#[tokio::test]
+async fn it_survives_a_restart_but_not_the_night() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let a = open(&dir);
+        a.play(&["mine"]).await;
+        a.e.start_moment_from_words("malayalam party")
+            .await
+            .unwrap();
+    }
+    {
+        let a = open(&dir);
+        assert!(a.e.moment().is_some());
+        let mut stored: serde_json::Value = a.e.library().setting("moment").unwrap().unwrap();
+        let at = stored["last_heard"].as_u64().unwrap();
+        stored["last_heard"] = (at - MOMENT_IDLE_MS).into();
+        a.e.library().set_setting("moment", &stored).unwrap();
+        assert!(a.e.moment().is_none());
+    }
+    let a = open(&dir);
+    assert_eq!(a.queue()[1..], ["mine"]);
+    let mut end = None;
+    a.e.edit_queue(|q| {
+        end = Some(q.end_behaviour().clone());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(end, Some(EndBehaviour::Stop), "as it was before");
+}
+
+#[tokio::test]
+async fn with_nothing_queued_before_it_ends_in_made_for_you() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.e.set_taste_languages(vec!["ml".into()]).unwrap();
+    a.e.start_moment_from_words("chill rap").await.unwrap();
+    a.e.stop_moment().unwrap();
+    until("Made for you", || {
+        let q = a.e.queue_snapshot().entries;
+        q.len() > 1
+            && q[1..]
+                .iter()
+                .all(|e| e.reason.as_ref().is_some_and(|r| r.code == "mix"))
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn off_in_the_build_means_off() {
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let a = open(&dir);
+        a.play(&["mine"]).await;
+        a.e.start_moment_from_words("malayalam party")
+            .await
+            .unwrap();
+    }
+    let a = open_with(&dir, Features::default().without(Feature::MomentMode));
+    assert!(a.e.moment().is_none());
+    assert_eq!(a.queue()[1..], ["mine"]);
+    assert!(a.e.start_moment_from_words("party").await.is_err());
+    assert!(a.e.start_moment_from_songs(&[]).await.is_err());
+    a.play(&["x"]).await;
+    a.hear().await;
+    assert_eq!(a.heard(), 1);
+}
