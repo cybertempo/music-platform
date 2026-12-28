@@ -19,6 +19,9 @@ impl StreamResolver for Resolver {
         true
     }
     async fn resolve(&self, t: &TrackId, _: &AudioPreference) -> Result<ResolvedStream> {
+        if t.local() == "slow" {
+            std::future::pending::<()>().await;
+        }
         Ok(ResolvedStream {
             url: format!("https://example.invalid/{}", t.local()),
             headers: vec![],
@@ -79,6 +82,10 @@ fn last_load(cmds: &mut PlayerCommands) -> Option<(QueueEntryId, u64)> {
         }
     }
     out
+}
+
+async fn settle() {
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
 }
 
 fn tmp(name: &str) -> std::path::PathBuf {
@@ -209,5 +216,168 @@ async fn play_after_the_queue_ended_loads_the_current_song() {
     e.resume();
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     assert_eq!(last_load(&mut cmds).map(|(id, _)| id), Some(current));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn position(entry: QueueEntryId, position_ms: u64, at: u64) -> PlayerEvent {
+    PlayerEvent::Position {
+        entry,
+        position_ms,
+        sampled_at_unix_ms: at,
+    }
+}
+
+#[tokio::test]
+async fn reopening_right_after_a_choice_brings_back_that_song() {
+    let dir = tmp("choice");
+    let ids = {
+        let (e, mut cmds) = open(&dir);
+        let ids = e.enqueue(vec![track("a"), track("b"), track("slow")]);
+        e.play_entry(ids[0], 0).await.unwrap();
+        e.on_player_event(position(ids[0], 42_000, 0))
+            .await
+            .unwrap();
+        e.play_entry(ids[1], 0).await.unwrap();
+        assert_eq!(last_load(&mut cmds), Some((ids[1], 0)));
+        ids
+    };
+    {
+        let (e, mut cmds) = open(&dir);
+        assert_eq!(e.queue_snapshot().current, Some(ids[1]));
+        e.resume();
+        settle().await;
+        assert_eq!(last_load(&mut cmds), Some((ids[1], 0)), "from its start");
+        // Also while the song is still being looked up.
+        let chosen = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            e.play_entry(ids[2], 0),
+        );
+        assert!(chosen.await.is_err(), "still looking");
+    }
+    let (e, _cmds) = open(&dir);
+    assert_eq!(e.queue_snapshot().current, Some(ids[2]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn the_saved_queue_is_the_newest_one_after_many_changes_at_once() {
+    let dir = tmp("newest");
+    let (e, _cmds) = open(&dir);
+    let ids = e.enqueue((0..40).map(|i| track(&format!("t{i}"))).collect());
+    let jobs: Vec<_> = ids[1..]
+        .chunks(10)
+        .map(|part| {
+            let (e, part) = (e.clone(), part.to_vec());
+            std::thread::spawn(move || {
+                for id in part {
+                    e.edit_queue(|q| q.remove(None, id)).unwrap();
+                }
+            })
+        })
+        .collect();
+    for j in jobs {
+        j.join().unwrap();
+    }
+    let (again, _cmds) = open(&dir);
+    assert_eq!(again.queue_snapshot().entries.len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn only_music_that_was_heard_counts_as_a_listen() {
+    let dir = tmp("heard");
+    let (e, _cmds) = open(&dir);
+    let state = |entry, state| PlayerEvent::State {
+        entry: Some(entry),
+        state,
+    };
+    let listens = |e: &Engine| e.library().history(None, 10).unwrap();
+    let id = e.enqueue(vec![track("a")])[0];
+    e.play_entry(id, 0).await.unwrap();
+    e.on_player_event(state(id, PlaybackState::Playing))
+        .await
+        .unwrap();
+
+    // 10 s of play, then a seek the engine was told about, and one it wasn't.
+    e.on_player_event(position(id, 0, 1_000_000)).await.unwrap();
+    e.on_player_event(position(id, 10_000, 1_010_000))
+        .await
+        .unwrap();
+    e.seek(100_000);
+    e.on_player_event(position(id, 100_000, 1_010_500))
+        .await
+        .unwrap();
+    e.on_player_event(position(id, 200_000, 1_011_500))
+        .await
+        .unwrap();
+    // Back again, and a seek during a long pause.
+    e.on_player_event(position(id, 5_000, 1_012_500))
+        .await
+        .unwrap();
+    e.on_player_event(state(id, PlaybackState::Paused))
+        .await
+        .unwrap();
+    e.on_player_event(position(id, 90_000, 1_100_000))
+        .await
+        .unwrap();
+    e.on_player_event(state(id, PlaybackState::Playing))
+        .await
+        .unwrap();
+    assert!(listens(&e).is_empty());
+
+    // The rest of 30 s, in small steps. Counted once.
+    for s in 0..60 {
+        e.on_player_event(position(id, 90_000 + s * 1_000, 1_200_000 + s * 1_000))
+            .await
+            .unwrap();
+    }
+    let h = listens(&e);
+    assert_eq!(h.len(), 1);
+    assert_eq!(h[0].event.played_ms, 30_000);
+
+    // Playing it again is another listen, and starts from nothing.
+    e.play_entry(id, 60_000).await.unwrap();
+    e.on_player_event(state(id, PlaybackState::Playing))
+        .await
+        .unwrap();
+    for s in 0..30 {
+        e.on_player_event(position(id, 60_000 + s * 1_000, 1_300_000 + s * 1_000))
+            .await
+            .unwrap();
+    }
+    assert_eq!(listens(&e).len(), 1, "29 s, from a later start");
+    e.on_player_event(position(id, 90_000, 1_330_000))
+        .await
+        .unwrap();
+    assert_eq!(listens(&e).len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn removing_the_paused_song_leaves_the_next_one_paused() {
+    let dir = tmp("removepaused");
+    let (e, mut c) = open(&dir);
+    let ids = e.enqueue(vec![track("a"), track("b")]);
+    e.play_entry(ids[0], 0).await.unwrap();
+    last_load(&mut c);
+    e.pause();
+    e.on_player_event(PlayerEvent::State {
+        entry: Some(ids[0]),
+        state: PlaybackState::Paused,
+    })
+    .await
+    .unwrap();
+    e.edit_queue(|q| q.remove(None, ids[0])).unwrap();
+    settle().await;
+    let mut loads = vec![];
+    while let Ok(cmd) = c.0.try_recv() {
+        if let PlayerCommand::Load {
+            entry, autoplay, ..
+        } = cmd
+        {
+            loads.push((entry, autoplay));
+        }
+    }
+    assert_eq!(loads, [(ids[1], false)]);
     let _ = std::fs::remove_dir_all(&dir);
 }
