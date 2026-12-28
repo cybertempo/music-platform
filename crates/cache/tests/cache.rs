@@ -754,3 +754,110 @@ async fn proxy_serves_the_head_first_and_the_whole_file_intact() {
     let r = get(&h.url, Some("bytes=5000-5099")).await;
     assert_eq!(&r.bytes().await.unwrap()[..], &origin.data[5000..5100]);
 }
+
+/// An origin whose file can be swapped, where every fetcher keeps serving the file
+/// it was opened for (like a signed link), and one chunk can be held mid-download.
+struct Swappable {
+    current: Mutex<(String, Vec<u8>)>,
+    /// Chunk start offset to hold until `gate` is notified.
+    hold: Mutex<Option<u64>>,
+    gate: tokio::sync::Notify,
+    holding: tokio::sync::Notify,
+}
+
+struct SwapSource(Arc<Swappable>);
+struct SwapFetcher {
+    origin: Arc<Swappable>,
+    key: String,
+    data: Vec<u8>,
+}
+
+#[async_trait]
+impl Source for SwapSource {
+    async fn open(&self) -> Result<(AssetIdentity, Arc<dyn ChunkFetcher>), FetchError> {
+        let (key, data) = self.0.current.lock().unwrap().clone();
+        let id = AssetIdentity {
+            source_key: key.clone(),
+            content_length: data.len() as u64,
+        };
+        let f = SwapFetcher {
+            origin: self.0.clone(),
+            key,
+            data,
+        };
+        Ok((id, Arc::new(f)))
+    }
+}
+
+#[async_trait]
+impl ChunkFetcher for SwapFetcher {
+    async fn fetch(&self, start: u64, end: u64) -> Result<Bytes, FetchError> {
+        if self.origin.current.lock().unwrap().0 != self.key {
+            return Err(FetchError::Expired);
+        }
+        let held = *self.origin.hold.lock().unwrap() == Some(start);
+        if held {
+            self.origin.holding.notify_one();
+            self.origin.gate.notified().await;
+        }
+        Ok(Bytes::copy_from_slice(
+            &self.data[start as usize..=end as usize],
+        ))
+    }
+}
+
+/// Audit of PR 60: a chunk of the old file that finishes downloading after the
+/// source changed must not end up in the new file, whatever the new file's size.
+async fn swap_mid_download(new_len: usize) {
+    let dir = tempfile::tempdir().unwrap();
+    let old = wav();
+    let new: Vec<u8> = (0..new_len).map(|i| (i % 251) as u8).collect();
+    let origin = Arc::new(Swappable {
+        current: Mutex::new(("v1".into(), old.clone())),
+        hold: Mutex::new(Some(5 * CHUNK)),
+        gate: tokio::sync::Notify::new(),
+        holding: tokio::sync::Notify::new(),
+    });
+    let asset = Asset::open(cfg(dir.path()), Arc::new(SwapSource(origin.clone())))
+        .await
+        .unwrap();
+
+    // Chunk 5 of the old file starts downloading and stalls.
+    let slow = {
+        let asset = asset.clone();
+        tokio::spawn(async move { asset.read(5 * CHUNK, 10).await })
+    };
+    origin.holding.notified().await;
+    *origin.hold.lock().unwrap() = None;
+
+    // The file changes at the source; the next fetch finds out and adopts it.
+    *origin.current.lock().unwrap() = ("v2".into(), new.clone());
+    let err = asset.read(CHUNK, 10).await.unwrap_err();
+    assert!(matches!(err, CacheError::IdentityChanged), "got {err:?}");
+
+    // The stalled old chunk arrives now and must be dropped.
+    origin.gate.notify_one();
+    let late = slow.await.unwrap();
+    assert!(late.is_err(), "an old-file read must not succeed: {late:?}");
+
+    assert_eq!(asset.len().await, new_len as u64);
+    let got = asset.read(5 * CHUNK, 10).await.unwrap();
+    assert_eq!(&got[..], &new[5 * CHUNK as usize..5 * CHUNK as usize + 10]);
+    let path = asset.save().await.unwrap();
+    assert_eq!(
+        std::fs::read(path).unwrap(),
+        new,
+        "saved copy is the new file"
+    );
+}
+
+#[tokio::test]
+async fn an_old_chunk_in_flight_is_dropped_when_the_file_changes() {
+    swap_mid_download(wav().len()).await;
+}
+
+#[tokio::test]
+async fn a_changed_file_of_a_different_size_plays_and_saves() {
+    swap_mid_download(wav().len() + 5 * CHUNK as usize + 17).await;
+    swap_mid_download(7 * CHUNK as usize - 3).await;
+}

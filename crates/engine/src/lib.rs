@@ -912,7 +912,15 @@ impl Engine {
             }
             let served = match me.prepare(&track).await {
                 Ok(p) if current() => {
-                    lock(&me.inner.preload).ready = Some(p.clone());
+                    {
+                        // Check and store under one lock: a queue change in between
+                        // would otherwise leave this song's stream under the next
+                        // entry, and playing that entry would play the wrong song.
+                        let mut pre = lock(&me.inner.preload);
+                        if pre.generation == generation {
+                            pre.ready = Some(p.clone());
+                        }
+                    }
                     me.serve(HandleRole::Next, p).await.map(Some)
                 }
                 Ok(_) => Ok(None),
