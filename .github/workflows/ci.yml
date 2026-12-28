@@ -1,17 +1,17 @@
 name: ci
-# Build minutes on a private repository are limited (macOS counts 10x, Windows 2x), so:
-# - each change runs once: on its pull request, or on push to main, not both;
-# - pull requests run the Linux Rust and Flutter checks only; the Android, macOS and Windows
-#   checks and app builds run on main, on demand (Actions → ci → Run workflow), or on a
-#   pull request labelled `full-ci`;
+# The repository is public, so Actions minutes are free and every pull request runs the
+# full set: Rust on Linux, macOS and Windows, the app tests, and the Android, macOS and
+# Windows builds.
+# - each change runs once per push: on its pull request, or on push to main;
 # - changes that only touch docs run nothing;
 # - a newer push to the same pull request cancels the older run.
+# GitHub sometimes never gives a macOS job a machine; retry-unstarted.yml re-runs those once.
 on:
   push:
     branches: [main]
     paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
     paths-ignore: ["docs/**", "**/*.md"]
   workflow_dispatch:
 
@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')) && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -140,8 +140,7 @@ jobs:
   # Full app builds on every primary platform, so platform breakage shows up immediately.
   build:
     needs: flutter
-    # App builds (Android APK, macOS, Windows) only on main, on demand or with `full-ci`.
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    # App builds: Android APK, macOS, Windows.
     strategy:
       fail-fast: false
       matrix:
