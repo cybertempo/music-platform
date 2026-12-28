@@ -910,13 +910,17 @@ async fn where_a_playlist_was_linked_decides_wherever_it_loads() {
         a.e.start_moment_from_songs(&picks).await.unwrap();
         a.e.link_playlist(&pid("C")).await.unwrap();
     }
-    let a = open(dir.path(), None);
+    let mut a = open(dir.path(), None);
     a.e.stop_moment().unwrap();
     let left = a.e.queue_snapshot().linked;
     assert!(
         left.iter()
             .any(|l| l.playlist.id == pid("C") && l.in_moment)
     );
+    a.e.resume();
+    while loads(&a.sent()) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     for _ in 0..12 {
         a.song_ends().await;
         if a.now() == "C1" {

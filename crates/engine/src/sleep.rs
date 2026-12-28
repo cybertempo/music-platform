@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 use music_core::{Error, Feature, PlaybackState, PlayerCommand, PlayerEvent, QueueEntryId, Result};
 use tokio::sync::{Notify, watch};
 
-use crate::queue::Trigger;
 use crate::{Engine, lock, now_unix_ms, runtime};
 
 /// Longest timer: a day.
@@ -262,13 +261,12 @@ impl Engine {
 
     async fn fall_asleep(&self, turn: u64) {
         {
-            // Not while a song is being handed over: its Load would arrive after the
-            // Pause and play.
-            let _commit = self.inner.commit.lock().await;
+            // In one step, so it can't pause what the listener starts right after.
+            let mut p = lock(&self.inner.play);
             if !self.finish_sleep(turn) {
                 return;
             }
-            self.pause();
+            self.pause_with(&mut p);
         }
         self.restore_level().await;
     }
@@ -379,26 +377,21 @@ impl Engine {
         self.finish_sleep(turn)
     }
 
-    /// The current song ended. If the timer waited for that, the queue moves on without
-    /// playing, so Play carries on with the next song. True when it did.
-    pub(crate) fn sleep_after_ended(&self, entry: QueueEntryId) -> bool {
-        if !self.count_song() {
-            return false;
-        }
-        let step = lock(&self.inner.queue).advance(Trigger::Ended);
-        self.rest_after(entry, step);
-        self.restore_level_soon();
-        true
-    }
-
-    /// The player went on to the preloaded song by itself.
-    pub(crate) fn sleep_after_advance(&self) {
-        // Nothing is preloaded before the last song's end, unless the timer was set in
-        // that very moment. Then the new song stops where it starts.
-        if self.count_song() {
-            self.pause();
+    /// The current song ended. True when the timer waited for that: the queue then moves on
+    /// without playing, so Play carries on with the next song.
+    pub(crate) fn sleep_after_ended(&self) -> bool {
+        let sleeps = self.count_song();
+        if sleeps {
             self.restore_level_soon();
         }
+        sleeps
+    }
+
+    /// The player went on to the preloaded song by itself. True when that has to stop where
+    /// it starts: nothing is preloaded before the last song's end, unless the timer was set
+    /// in that very moment.
+    pub(crate) fn sleep_after_advance(&self) -> bool {
+        self.sleep_after_ended()
     }
 
     fn restore_level_soon(&self) {

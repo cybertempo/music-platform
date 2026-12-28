@@ -9,12 +9,13 @@ use std::time::Duration;
 use std::sync::Arc;
 
 use music_core::{
-    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Continuation, EngineEvent, Error, Feature,
-    MusicSource, Page, PlaybackState, Playlist, PlaylistId, Result, SearchItem, SearchQuery, Shelf,
-    SourceId, Track, TrackId,
+    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Continuation, Error, Feature, MusicSource,
+    Page, PlaybackState, PlayerCommand, Playlist, PlaylistId, Result, SearchItem, SearchQuery,
+    Shelf, SourceId, Track, TrackId,
 };
 
-use crate::{Engine, ShuffleMode, lock};
+use crate::steps::Plan;
+use crate::{Advance, Engine, ShuffleMode, lock};
 
 /// A slow source must not hold up the others' results.
 pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -146,33 +147,42 @@ impl Engine {
             return Err(Error::invalid("nothing to play"));
         }
         let start_id = ids.get(start).unwrap_or(&ids[0]).clone();
+        let request = self.request();
         self.end_old_moment();
         // A moment that follows the listener's picks wants the song they tapped, not the
         // list around it.
-        let picking = self.moment_follows_picks();
-        let ids = if picking {
-            std::slice::from_ref(&start_id)
-        } else {
-            ids
-        };
-        let mut tracks = Vec::with_capacity(ids.len());
-        for id in ids {
-            match self.track(id).await {
-                Ok(t) => tracks.push(t),
-                Err(e) => tracing::warn!(track = %id, error = %e, "left out of the queue"),
+        let mut picking = self.moment_follows_picks();
+        let turn = loop {
+            let ids = if picking {
+                std::slice::from_ref(&start_id)
+            } else {
+                ids
+            };
+            let mut tracks = Vec::with_capacity(ids.len());
+            for id in ids {
+                match self.track(id).await {
+                    Ok(t) => tracks.push(t),
+                    Err(e) => tracing::warn!(track = %id, error = %e, "left out of the queue"),
+                }
             }
-        }
-        if tracks.is_empty() {
-            return Err(Error::NotFound {
-                what: "any of these tracks".into(),
-            });
-        }
-        self.mark_new_entries();
-        // One queue edit that never restarts playback by itself: a separate
-        // "current changed, play it" here raced the explicit play below, and the
-        // first song could win over the one that was tapped.
-        let (first, rev) = {
+            if tracks.is_empty() {
+                return Err(Error::NotFound {
+                    what: "any of these tracks".into(),
+                });
+            }
+            self.mark_new_entries();
+            // One queue edit that claims playback too: a separate "current changed, play
+            // it" here raced the explicit play, and the first song could win over the one
+            // that was tapped.
             let mut q = lock(&self.inner.queue);
+            if !self.is_latest(request) {
+                return Ok(()); // The listener chose something else meanwhile.
+            }
+            if self.moment_follows_picks() != picking {
+                // Such a moment started or ended meanwhile.
+                picking = !picking;
+                continue;
+            }
             let added = if picking {
                 self.pick_in_moment(&mut q, &tracks)?
             } else {
@@ -196,29 +206,35 @@ impl Engine {
             if shuffle != ShuffleMode::Off {
                 q.set_shuffle(None, shuffle, crate::now_unix_ms())?;
             }
-            (first, q.revision())
+            break self.claim(&mut q, first, request)?;
         };
-        self.emit(EngineEvent::QueueUpdated { revision: rev });
-        self.play_entry(first, 0).await
+        self.load(turn).await
     }
 
     /// Restarts the song after a few seconds of play, otherwise goes to the previous
     /// entry (or restarts when there is none).
     pub async fn previous(&self) -> Result<()> {
         self.end_old_moment();
-        let (state, position) = {
-            let p = lock(&self.inner.play);
-            (p.state, p.position_ms)
-        };
-        let prev = lock(&self.inner.queue).peek_previous();
-        match prev {
-            Some(e) if position <= RESTART_THRESHOLD_MS || state == PlaybackState::Idle => {
-                self.play_entry(e, 0).await
+        self.wake_up();
+        let decision = self.decide(|q, p| match q.peek_previous() {
+            Some(entry)
+                if p.position_ms <= RESTART_THRESHOLD_MS || p.state == PlaybackState::Idle =>
+            {
+                let r = p.request();
+                p.land(r);
+                Some(Plan::Follow(Advance::RestorePrevious {
+                    entry: Some(entry),
+                    position_ms: 0,
+                }))
             }
             _ => {
-                self.seek(0);
-                Ok(())
+                self.send(PlayerCommand::Seek { position_ms: 0 });
+                None
             }
+        });
+        match decision {
+            Some(d) => self.carry_out(d).await,
+            None => Ok(()),
         }
     }
 }

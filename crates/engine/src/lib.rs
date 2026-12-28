@@ -21,6 +21,7 @@ pub mod queue;
 pub mod registry;
 pub mod runtime;
 mod sleep;
+mod steps;
 mod taste;
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -50,6 +51,7 @@ pub use queue::{
 };
 pub use registry::Registry;
 pub use sleep::{MAX_SLEEP, MAX_SLEEP_SONGS, SleepAfter, SleepTimer, SleepView};
+use steps::{Plan, Request, Token, Turn};
 pub use taste::{MAX_SUGGESTED_ARTISTS, MIX_LEN};
 
 /// Wall clock in unix ms. One place so tests can reason about it.
@@ -71,6 +73,12 @@ struct PlayState {
     /// for an older intent is dropped at the commit point instead of reaching the
     /// player or replacing the live proxy handle.
     generation: u64,
+    /// How many things the listener asked for, see [`Request`].
+    asked: u64,
+    /// The newest choice that plays, or has played.
+    landed: Request,
+    /// The last Pause, until Play is pressed.
+    paused_at: Request,
     /// Where the restored session left off; the first Play starts there.
     resume_at: Option<u64>,
     /// The current entry has played to its end, and what follows it still has to be loaded
@@ -80,6 +88,9 @@ struct PlayState {
     /// (after start-up or a stop) loads the current entry instead. The player's own
     /// state can't tell: it reports states with no entry while empty.
     loaded: bool,
+    /// The current entry, or what follows it, is being looked up. What the player still
+    /// reports is about the song before.
+    loading: bool,
     /// The listener wants sound: set by a selection or Play, cleared by Pause.
     /// A song that finishes loading starts only if this still holds, so Pause
     /// during a slow lookup (from the lock screen or a headset) isn't lost.
@@ -120,6 +131,9 @@ struct RadioCursor {
 #[derive(Default)]
 struct Preload {
     entry: Option<QueueEntryId>,
+    /// What was preloaded when something else was chosen. That the player went on to it
+    /// just before is old news by then.
+    dropped: Option<QueueEntryId>,
     /// Bumped on every change, so a slow resolve for an old choice is dropped.
     generation: u64,
     /// The stream already looked up for `entry`. Playing that entry reuses it, so a
@@ -232,6 +246,10 @@ impl Engine {
                     finished: None,
                     saved_position_ms: 0,
                     loaded: false,
+                    loading: false,
+                    asked: 0,
+                    landed: Request::default(),
+                    paused_at: Request::default(),
                     wants_playing: false,
                 }),
                 pref: Mutex::new(AudioPreference::default()),
@@ -309,33 +327,42 @@ impl Engine {
     pub fn edit_queue<T>(&self, edit: impl FnOnce(&mut Queue) -> Result<T>) -> Result<T> {
         self.end_old_moment();
         self.mark_new_entries();
-        let (out, rev, before, after) = {
+        let (out, turn, moved) = {
             let mut q = lock(&self.inner.queue);
             let before = q.current().map(|e| e.id);
             let out = edit(&mut q)?;
-            (out, q.revision(), before, q.current().map(|e| e.id))
-        };
-        self.emit(EngineEvent::QueueUpdated { revision: rev });
-        let active = lock(&self.inner.play).state != PlaybackState::Idle;
-        if active && before != after {
-            match after {
-                Some(entry) => {
-                    // Claim the intent now, so a resolve still running for the
-                    // removed entry can't commit after this edit.
-                    self.begin();
-                    let me = self.clone();
-                    runtime::spawn(async move {
-                        if let Err(e) = me.play_entry(entry, 0).await {
-                            tracing::warn!(error = %e, "couldn't play the new current entry");
-                        }
-                    });
+            let after = q.current().map(|e| e.id);
+            let revision = q.revision();
+            self.emit(EngineEvent::QueueUpdated { revision });
+            let mut p = lock(&self.inner.play);
+            let active = p.state != PlaybackState::Idle;
+            let turn = match after {
+                _ if before == after => None,
+                Some(entry) if active => Some(self.claim_with(&mut q, &mut p, entry, 0)?),
+                None if active => {
+                    self.stop_player(&mut p);
+                    None
                 }
-                None => self.stop_playback(),
-            }
-            self.save_session();
-            return Ok(out);
+                _ => {
+                    // The position was the old entry's.
+                    p.resume_at = None;
+                    p.position_ms = 0;
+                    None
+                }
+            };
+            (out, turn, active && before != after)
+        };
+        if let Some(turn) = turn {
+            let me = self.clone();
+            runtime::spawn(async move {
+                if let Err(e) = me.load(turn).await {
+                    tracing::warn!(error = %e, "couldn't play the new current entry");
+                }
+            });
         }
-        self.after_queue_change();
+        if !moved {
+            self.after_queue_change();
+        }
         self.save_session();
         Ok(out)
     }
@@ -368,45 +395,30 @@ impl Engine {
     /// `Loading`) and is announced with [`EngineEvent::PlaybackFailed`].
     pub async fn play_entry(&self, entry: QueueEntryId, start_ms: u64) -> Result<()> {
         self.carry_on_old_moment(entry);
-        self.load_entry(entry, start_ms, true).await
+        self.wake_up();
+        let decision = self.decide(|q, p| {
+            q.set_current(entry).is_ok().then(|| {
+                let r = p.request();
+                p.land(r);
+                Plan::Follow(Advance::RestorePrevious {
+                    entry: Some(entry),
+                    position_ms: start_ms,
+                })
+            })
+        });
+        self.carry_out(decision.ok_or_else(|| Error::not_found("queue entry"))?)
+            .await
     }
 
-    /// `asked`: the listener chose this. Otherwise the queue moved on by itself, and the
-    /// song waits paused if they paused, or the sleep timer ended, in the meantime.
-    async fn load_entry(&self, entry: QueueEntryId, start_ms: u64, asked: bool) -> Result<()> {
-        if asked {
-            self.wake_up();
-        }
-        let track = {
-            let mut q = lock(&self.inner.queue);
-            q.set_current(entry)?;
-            q.current()
-                .map(|e| e.track.clone())
-                .ok_or_else(|| Error::not_found("entry"))?
-        };
-        let (generation, was_loaded) = {
-            let mut p = lock(&self.inner.play);
-            p.generation += 1;
-            p.state = PlaybackState::Loading;
-            p.position_ms = start_ms;
-            p.resume_at = None;
-            p.finished = None;
-            p.wants_playing |= asked;
-            p.retries = 0;
-            p.listened = false;
-            (p.generation, p.loaded)
-        };
-        if was_loaded {
-            // The old song must not keep playing under the new title while the new
-            // one is looked up, nor carry on if that lookup fails.
-            self.send(PlayerCommand::Pause);
-        }
-        self.emit(EngineEvent::TrackChanged {
-            track: Some(track.id.clone()),
-        });
-        self.emit(EngineEvent::PlaybackStateChanged {
-            state: PlaybackState::Loading,
-        });
+    /// Looks up the song of `turn` and hands it to the player, unless something newer was
+    /// decided meanwhile.
+    async fn load(&self, turn: Turn) -> Result<()> {
+        let Turn {
+            token,
+            entry,
+            track,
+            start_ms,
+        } = turn;
         let ready = {
             let mut p = lock(&self.inner.preload);
             if p.entry == Some(entry) {
@@ -421,82 +433,80 @@ impl Engine {
         };
         if let Err(e) = &prepared
             && worth_retrying(e)
-            && self.is_current(generation)
+            && self.still(token)
         {
             // Bot checks and network blips often clear within a second or two.
             tracing::info!(track = %track.id, error = %e, "retrying the stream lookup once");
             tokio::time::sleep(RESOLVE_RETRY_DELAY).await;
-            if !self.is_current(generation) {
+            if !self.still(token) {
                 return Ok(());
             }
             prepared = self.prepare(&track.id).await;
         }
-        self.commit_load(generation, entry, &track.id, prepared, start_ms)
+        self.commit_load(token, entry, &track.id, prepared, start_ms)
             .await
-    }
-
-    /// Starts a new playback intent, invalidating every one before it.
-    fn begin(&self) -> u64 {
-        let mut p = lock(&self.inner.play);
-        p.generation += 1;
-        p.generation
-    }
-
-    fn is_current(&self, generation: u64) -> bool {
-        lock(&self.inner.play).generation == generation
     }
 
     /// The single commit point for loads: drops superseded work, turns a failure into
     /// a terminal state, otherwise swaps the Current handle and sends Load.
     async fn commit_load(
         &self,
-        generation: u64,
+        token: Token,
         entry: QueueEntryId,
         track: &TrackId,
         prepared: Result<Prepared>,
         start_ms: u64,
     ) -> Result<()> {
         let _commit = self.inner.commit.lock().await;
-        if !self.is_current(generation) {
+        if !self.still(token) {
             return Ok(());
         }
         let location = match prepared {
             Ok(p) => self.serve(HandleRole::Current, p).await,
             Err(e) => Err(e),
         };
-        let location = match location {
-            Ok(l) => l,
-            Err(error) => {
-                lock(&self.inner.play).state = PlaybackState::Error;
-                self.emit(EngineEvent::PlaybackStateChanged {
-                    state: PlaybackState::Error,
-                });
-                self.emit(EngineEvent::PlaybackFailed {
-                    track: track.clone(),
-                    error: error.clone(),
-                });
-                return Err(error);
-            }
-        };
-        // A Load drops the player's preload, so only our record of it is reset here.
-        self.forget_preload();
-        let autoplay = {
+        {
+            // Checked again in the same step as the hand-over: serving took a moment.
             let mut p = lock(&self.inner.play);
+            if p.generation != token.generation {
+                return Ok(());
+            }
+            p.loading = false;
+            let location = match location {
+                Ok(l) => l,
+                Err(error) => {
+                    self.fail(&mut p, track, error.clone());
+                    return Err(error);
+                }
+            };
+            // A Load drops the player's preload, so only our record of it is reset here.
+            self.forget_preload();
             p.loaded = true;
             if !p.wants_playing {
                 p.state = PlaybackState::Paused;
             }
-            p.wants_playing
-        };
-        self.send(PlayerCommand::Load {
-            entry,
-            location,
-            start_ms,
-            autoplay,
-        });
+            self.send(PlayerCommand::Load {
+                entry,
+                location,
+                start_ms,
+                autoplay: p.wants_playing,
+            });
+        }
         drop(_commit);
         self.after_queue_change();
         Ok(())
+    }
+
+    /// The song can't be played, so playback ends in `Error`.
+    fn fail(&self, p: &mut PlayState, track: &TrackId, error: Error) {
+        p.state = PlaybackState::Error;
+        self.emit(EngineEvent::PlaybackStateChanged {
+            state: PlaybackState::Error,
+        });
+        self.emit(EngineEvent::PlaybackFailed {
+            track: track.clone(),
+            error,
+        });
     }
 
     /// Resolves `id` without touching any live handle. Chunked streams go through the
@@ -561,55 +571,44 @@ impl Engine {
     }
 
     pub fn pause(&self) {
-        lock(&self.inner.play).wants_playing = false;
+        self.pause_with(&mut lock(&self.inner.play));
+    }
+
+    fn pause_with(&self, p: &mut PlayState) {
+        p.wants_playing = false;
+        p.paused_at = p.request();
         self.send(PlayerCommand::Pause);
     }
+
     /// Plays again. With nothing loaded (just after start, or after a stop) it
     /// loads the current entry, at the restored position if there is one.
     pub fn resume(&self) {
         self.end_old_moment();
         self.wake_up();
-        let empty = !lock(&self.inner.play).loaded;
-        let current = lock(&self.inner.queue).current().map(|e| e.id);
-        match (empty, current) {
-            (true, Some(entry)) if lock(&self.inner.play).finished == Some(entry) => {
-                self.go_on();
-            }
-            (true, Some(entry)) => {
-                let at = lock(&self.inner.play).resume_at.take().unwrap_or(0);
-                let me = self.clone();
-                runtime::spawn(async move {
-                    if let Err(e) = me.play_entry(entry, at).await {
-                        tracing::warn!(error = %e, "couldn't resume the saved queue");
-                    }
-                });
-            }
-            _ => {
-                lock(&self.inner.play).wants_playing = true;
-                self.send(PlayerCommand::Play);
-            }
-        }
-    }
-
-    /// Play after a song that ended: loads what comes next and plays it.
-    fn go_on(&self) {
-        {
-            let mut p = lock(&self.inner.play);
+        let decision = self.decide(|q, p| {
             p.wants_playing = true;
-            if p.state == PlaybackState::Loading {
-                return; // Play was pressed twice.
+            p.paused_at = Request::default();
+            match q.current().map(|e| e.id) {
+                // It plays as soon as it is there.
+                Some(_) if p.loading => None,
+                // That song is over: what comes next is loaded and plays.
+                Some(entry) if !p.loaded && p.finished == Some(entry) => {
+                    Some(Plan::Follow(q.advance(Trigger::Skip)))
+                }
+                Some(entry) if !p.loaded => Some(Plan::Follow(Advance::RestorePrevious {
+                    entry: Some(entry),
+                    position_ms: p.resume_at.unwrap_or(0),
+                })),
+                _ => {
+                    self.send(PlayerCommand::Play);
+                    None
+                }
             }
-            p.generation += 1;
-            p.state = PlaybackState::Loading;
-        }
-        self.emit(EngineEvent::PlaybackStateChanged {
-            state: PlaybackState::Loading,
         });
+        let Some(decision) = decision else { return };
         let me = self.clone();
         runtime::spawn(async move {
-            let step = lock(&me.inner.queue).advance(Trigger::Skip);
-            // Not `asked`: Pause during the load must hold.
-            if let Err(e) = me.follow(step, false).await {
+            if let Err(e) = me.carry_out(decision).await {
                 tracing::warn!(error = %e, "couldn't go on with the queue");
             }
         });
@@ -621,176 +620,16 @@ impl Engine {
 
     pub async fn next(&self) -> Result<()> {
         self.end_old_moment();
-        let step = lock(&self.inner.queue).advance(Trigger::Skip);
-        self.follow(step, true).await
-    }
-
-    /// Acts on the queue planner's decision.
-    /// Plays `entry` as the queue moves on by itself. A song that can't be played
-    /// at all (removed, region-locked, file gone) is skipped with a notice instead
-    /// of stopping the queue, up to [`MAX_AUTO_SKIPS`] in a row.
-    async fn play_continuing(&self, mut entry: QueueEntryId, asked: bool) -> Result<()> {
-        for _ in 0..MAX_AUTO_SKIPS {
-            let generation = lock(&self.inner.play).generation + 1;
-            match self.load_entry(entry, 0, asked).await {
-                Err(e @ (Error::Unavailable { .. } | Error::NotFound { .. }))
-                    if self.is_current(generation) =>
-                {
-                    self.emit(EngineEvent::Warning {
-                        message: format!("Skipped a song that can't be played: {e}"),
-                    });
-                    let (stops, step) = {
-                        let mut q = lock(&self.inner.queue);
-                        (q.stops_here(), q.advance(Trigger::Unplayable))
-                    };
-                    match step {
-                        Advance::Play(next) => entry = next,
-                        // The listener wanted the music to stop after this song.
-                        Advance::Stop if stops => {
-                            self.rest(0);
-                            return Ok(());
-                        }
-                        _ => return Err(e),
-                    }
-                    let rev = lock(&self.inner.queue).revision();
-                    self.emit(EngineEvent::QueueUpdated { revision: rev });
-                }
-                other => return other,
-            }
-        }
-        self.load_entry(entry, 0, asked).await
-    }
-
-    async fn follow(&self, step: Advance, asked: bool) -> Result<()> {
-        let rev = lock(&self.inner.queue).revision();
-        self.emit(EngineEvent::QueueUpdated { revision: rev });
-        let generation = lock(&self.inner.play).generation;
-        let refill = match step {
-            Advance::NeedLinked => {
-                let loaded = self.load_linked(1).await;
-                if !self.is_current(generation) {
-                    return Ok(()); // The listener chose something else meanwhile.
-                }
-                let step = match loaded {
-                    Ok(()) => lock(&self.inner.queue).advance(Trigger::Skip),
-                    Err(e) => {
-                        self.emit(EngineEvent::Warning {
-                            message: format!("The next playlist couldn't be loaded: {e}"),
-                        });
-                        lock(&self.inner.queue).advance_past_linked(Trigger::Skip)
-                    }
-                };
-                return Box::pin(self.follow(step, asked)).await;
-            }
-            Advance::Play(e) => return self.play_continuing(e, asked).await,
-            Advance::RestorePrevious {
-                entry: Some(e),
-                position_ms,
-            } => return self.load_entry(e, position_ms, asked).await,
-            Advance::NeedRadio => self.fetch_radio(1).await.map_err(|e| ("Radio", e)),
-            Advance::NeedFallback(p) => self
-                .fetch_fallback(&p)
-                .await
-                .map_err(|e| ("The fallback playlist", e)),
-            Advance::RestorePrevious { entry: None, .. } | Advance::Stop => {
-                self.rest_finished(self.linked_waits());
-                return Ok(());
-            }
-        };
-        if !self.is_current(generation) {
-            return Ok(());
-        }
-        let mut waits = self.linked_waits();
-        match refill {
-            Ok(_) => {
-                // Only a Play can come back now: the queue has entries after the current
-                // one again. Anything else means it ran out and stops below.
-                let again = lock(&self.inner.queue).advance(Trigger::Skip);
-                if let Advance::Play(e) = again {
-                    let rev = lock(&self.inner.queue).revision();
-                    self.emit(EngineEvent::QueueUpdated { revision: rev });
-                    return self.play_continuing(e, asked).await;
-                }
-            }
-            Err((what, e)) => {
-                tracing::warn!(error = %e, "{what} couldn't continue");
-                waits |= worth_retrying(&e) || e.is_retryable();
-                self.emit(EngineEvent::Warning {
-                    message: format!("{what} couldn't continue: {e}"),
-                });
-            }
-        }
-        self.rest_finished(waits);
-        Ok(())
-    }
-
-    /// Whether a linked playlist is still to come. When the queue has run out, that means
-    /// it couldn't be loaded.
-    fn linked_waits(&self) -> bool {
-        !lock(&self.inner.queue).linked_playlists().is_empty()
-    }
-
-    /// The song `ended` finished and the music stops there, after the queue took `step`.
-    pub(crate) fn rest_after(&self, ended: QueueEntryId, step: Advance) {
-        match step {
-            Advance::RestorePrevious { position_ms, .. } => self.rest(position_ms),
-            Advance::Play(_) => self.rest(0),
-            _ => {
-                // Tried on a copy: this only asks whether something would follow.
-                let mut q = lock(&self.inner.queue).clone();
-                let waits = q.current().map(|e| e.id) == Some(ended)
-                    && matches!(
-                        q.advance(Trigger::Skip),
-                        Advance::NeedLinked | Advance::NeedRadio | Advance::NeedFallback(_)
-                    );
-                self.rest_finished(waits);
-            }
-        }
-    }
-
-    /// The music stops by itself: the queue ran out, a stop point was reached or the sleep
-    /// timer ended. Everything stays queued, and Play goes on from the current entry at
-    /// `position_ms`.
-    pub(crate) fn rest(&self, position_ms: u64) {
-        self.rest_at(position_ms, false);
-    }
-
-    /// Like [`Engine::rest`] after the current entry ended. If something `waits` to be
-    /// loaded behind it, Play goes on with that; otherwise it plays the entry again.
-    fn rest_finished(&self, waits: bool) {
-        self.rest_at(0, waits);
-    }
-
-    fn rest_at(&self, position_ms: u64, waits: bool) {
-        self.stop_playback();
-        let current = lock(&self.inner.queue).current().map(|e| e.id);
-        {
-            let mut p = lock(&self.inner.play);
-            p.wants_playing = false;
-            p.position_ms = position_ms;
-            p.resume_at = Some(position_ms);
-            p.finished = current.filter(|_| waits);
-        }
-        let revision = lock(&self.inner.queue).revision();
-        self.emit(EngineEvent::QueueUpdated { revision });
-        self.emit(EngineEvent::PlaybackStateChanged {
-            state: PlaybackState::Idle,
+        self.wake_up();
+        let decision = self.decide(|q, p| {
+            let r = p.request();
+            p.land(r);
+            Some(Plan::Follow(q.advance(Trigger::Skip)))
         });
-        self.save_session();
-    }
-
-    fn stop_playback(&self) {
-        // A Stop drops the player's preload too.
-        self.forget_preload();
-        {
-            let mut p = lock(&self.inner.play);
-            p.generation += 1;
-            p.state = PlaybackState::Idle;
-            p.loaded = false;
+        match decision {
+            Some(d) => self.carry_out(d).await,
+            None => Ok(()),
         }
-        self.send(PlayerCommand::Stop);
-        self.inner.media.release(HandleRole::Current);
-        self.emit(EngineEvent::TrackChanged { track: None });
     }
 
     // ---- radio and fallback ----------------------------------------------------
@@ -1017,6 +856,9 @@ impl Engine {
             p.ready = None;
             p.generation += 1;
             p.entry = want.as_ref().map(|w| w.0);
+            if p.entry == p.dropped {
+                p.dropped = None;
+            }
             (p.generation, want)
         };
         let Some((entry, track)) = want else { return };
@@ -1081,24 +923,34 @@ impl Engine {
 
     /// Feed every event from the Dart player in here.
     pub async fn on_player_event(&self, ev: PlayerEvent) -> Result<()> {
-        let current = lock(&self.inner.queue).current().map(|e| e.id);
-        self.sleep_hears(&ev, current);
+        {
+            let q = lock(&self.inner.queue);
+            self.sleep_hears(&ev, q.current().map(|e| e.id));
+        }
         match ev {
             PlayerEvent::State { entry, state } => {
-                if entry.is_some() && entry != current {
-                    return Ok(()); // late event from a previous track
+                {
+                    let q = lock(&self.inner.queue);
+                    let mut p = lock(&self.inner.play);
+                    if p.loading || (entry.is_some() && entry != q.current().map(|e| e.id)) {
+                        return Ok(()); // late event from a previous track
+                    }
+                    p.state = state;
+                    self.emit(EngineEvent::PlaybackStateChanged { state });
                 }
-                lock(&self.inner.play).state = state;
-                self.emit(EngineEvent::PlaybackStateChanged { state });
                 if state == PlaybackState::Paused {
                     self.save_session();
                 }
             }
             PlayerEvent::Position {
                 entry, position_ms, ..
-            } if Some(entry) == current => {
+            } => {
                 let (first_listen, save, before) = {
+                    let q = lock(&self.inner.queue);
                     let mut p = lock(&self.inner.play);
+                    if p.loading || q.current().map(|e| e.id) != Some(entry) {
+                        return Ok(());
+                    }
                     let before = std::mem::replace(&mut p.position_ms, position_ms);
                     let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
                     let crossed = !p.listened && position_ms >= LISTEN_THRESHOLD_MS;
@@ -1116,97 +968,57 @@ impl Engine {
                 }
             }
             PlayerEvent::AdvancedTo { entry } => {
-                let (track, too_far) = {
-                    let mut q = lock(&self.inner.queue);
-                    let too_far = q.stops_here() && current != Some(entry);
-                    q.set_current(entry)?;
-                    (q.current().map(|e| e.track.id.clone()), too_far)
-                };
-                if too_far {
-                    // The stop was set in the song's last moment, after the player had
-                    // already gone on.
-                    self.pause();
-                }
-                {
-                    let mut p = lock(&self.inner.preload);
-                    if p.entry == Some(entry) {
-                        // The preloaded handle is the one playing now.
-                        p.entry = None;
-                        p.ready = None;
-                        p.generation += 1;
-                        self.inner
-                            .media
-                            .promote(HandleRole::Next, HandleRole::Current);
+                let decision = self.decide(|q, p| self.advanced(q, p, entry));
+                match decision {
+                    Some(d) => self.carry_out(d).await?,
+                    None if self.is_playing(entry) => {
+                        self.after_queue_change();
+                        self.save_session();
                     }
+                    None => {}
                 }
-                {
-                    let mut p = lock(&self.inner.play);
-                    p.position_ms = 0;
-                    p.retries = 0;
-                    p.listened = false;
-                }
-                self.emit(EngineEvent::TrackChanged { track });
-                self.sleep_after_advance();
-                self.after_queue_change();
-                self.save_session();
             }
-            PlayerEvent::Ended { entry } if Some(entry) == current => {
-                // The song has finished: nothing is audible, so moving on needs no Pause.
-                lock(&self.inner.play).loaded = false;
-                if self.sleep_after_ended(entry) {
-                    return Ok(());
-                }
-                let (step, stops) = {
-                    let mut q = lock(&self.inner.queue);
-                    let stops = q.stops_here();
-                    (q.advance(Trigger::Ended), stops)
-                };
-                if stops && step == Advance::Stop {
-                    self.rest_after(entry, step);
-                } else {
-                    self.follow(step, false).await?
+            PlayerEvent::Ended { entry } => {
+                let decision = self.decide(|q, p| {
+                    // Only once, and not for a song that isn't the one playing any more.
+                    if !p.loaded || q.current().map(|e| e.id) != Some(entry) {
+                        return None;
+                    }
+                    Some(self.after_end(q, p))
+                });
+                if let Some(d) = decision {
+                    self.carry_out(d).await?;
                 }
             }
             PlayerEvent::Error {
                 entry: Some(entry),
                 kind,
                 message,
-            } if Some(entry) == current => {
+            } if self.is_playing(entry) => {
                 // Expired URL, dropped connection or an unknown hiccup: look the
                 // stream up again once and resume where we were. A file that
                 // can't be decoded won't get better, so that fails straight away.
-                let (retry, pos) = {
+                let (token, track, pos) = {
+                    let q = lock(&self.inner.queue);
                     let mut p = lock(&self.inner.play);
+                    let Some(track) = q.current().filter(|e| e.id == entry && p.loaded) else {
+                        return Ok(());
+                    };
+                    let track = track.track.id.clone();
                     p.retries += 1;
-                    (
-                        kind != PlayerErrorKind::Decode && p.retries <= 1,
-                        p.position_ms,
-                    )
+                    if kind == PlayerErrorKind::Decode || p.retries > 1 {
+                        tracing::warn!(%track, ?kind, %message, "player error; giving up");
+                        self.fail(&mut p, &track, player_error(kind, message));
+                        return Ok(());
+                    }
+                    // Same intent, so no new generation: a skip during the re-resolve
+                    // supersedes it.
+                    (self.token(&p), track, p.position_ms)
                 };
-                let track = lock(&self.inner.queue).current().map(|e| e.track.clone());
-                match track {
-                    Some(t) if retry => {
-                        tracing::info!(track = %t.id, ?kind, %message, "player error; retrying once");
-                        // Same intent, so no new generation: a skip during the
-                        // re-resolve supersedes it.
-                        let generation = lock(&self.inner.play).generation;
-                        let prepared = self.prepare(&t.id).await;
-                        self.commit_load(generation, entry, &t.id, prepared, pos)
-                            .await?;
-                    }
-                    Some(t) => {
-                        tracing::warn!(track = %t.id, ?kind, %message, "player error; giving up");
-                        lock(&self.inner.play).state = PlaybackState::Error;
-                        self.emit(EngineEvent::PlaybackStateChanged {
-                            state: PlaybackState::Error,
-                        });
-                        self.emit(EngineEvent::PlaybackFailed {
-                            track: t.id,
-                            error: player_error(kind, message),
-                        });
-                    }
-                    None => {}
-                }
+                tracing::info!(%track, ?kind, %message, "player error; retrying once");
+                let prepared = self.prepare(&track).await;
+                self.commit_load(token, entry, &track, prepared, pos)
+                    .await?;
             }
             PlayerEvent::Error { message, .. } => {
                 // About an entry that isn't playing (a preload): not worth a
@@ -1216,6 +1028,63 @@ impl Engine {
             _ => {}
         }
         Ok(())
+    }
+
+    fn is_playing(&self, entry: QueueEntryId) -> bool {
+        lock(&self.inner.queue).current().map(|e| e.id) == Some(entry)
+    }
+
+    /// The current song played to its end.
+    fn after_end(&self, q: &mut Queue, p: &mut PlayState) -> Plan {
+        // Nothing is audible, so moving on needs no Pause.
+        p.loaded = false;
+        let ended = q.current().map(|e| e.id);
+        let (sleeps, stops) = (self.sleep_after_ended(), q.stops_here());
+        let step = q.advance(Trigger::Ended);
+        if sleeps || (stops && step == Advance::Stop) {
+            Plan::halt(q, ended, &step)
+        } else {
+            Plan::Follow(step)
+        }
+    }
+
+    /// The player went on to the preloaded `entry` by itself.
+    fn advanced(&self, q: &mut Queue, p: &mut PlayState, entry: QueueEntryId) -> Option<Plan> {
+        if !p.loaded || lock(&self.inner.preload).dropped == Some(entry) {
+            return None; // Something else was chosen since, and it is loaded instead.
+        }
+        let too_far = q.stops_here() && q.current().map(|e| e.id) != Some(entry);
+        if q.set_current(entry).is_err() {
+            // Removed just as the player reached it: what is planned instead plays.
+            self.send(PlayerCommand::Pause);
+            return Some(self.after_end(q, p));
+        }
+        // A Next that was still waiting for a song to follow has got one.
+        p.generation += 1;
+        p.position_ms = 0;
+        p.retries = 0;
+        p.listened = false;
+        {
+            let mut pre = lock(&self.inner.preload);
+            if pre.entry == Some(entry) {
+                // The preloaded handle is the one playing now.
+                pre.entry = None;
+                pre.ready = None;
+                pre.generation += 1;
+                self.inner
+                    .media
+                    .promote(HandleRole::Next, HandleRole::Current);
+            }
+        }
+        self.emit(EngineEvent::TrackChanged {
+            track: q.current().map(|e| e.track.id.clone()),
+        });
+        // Too far: the stop was set in the song's last moment, after the player had
+        // already gone on.
+        if self.sleep_after_advance() || too_far {
+            self.pause_with(p);
+        }
+        None
     }
 }
 
