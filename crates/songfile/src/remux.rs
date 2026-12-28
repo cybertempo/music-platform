@@ -111,7 +111,8 @@ pub fn fingerprint(path: &Path) -> Result<[u8; 32]> {
     let mut part = vec![0; 64 * 1024];
     loop {
         match file.read(&mut part)? {
-            0 => return Ok(hash.finalize().into()),
+            // Reading may have failed for a moment only: that isn't different audio.
+            0 => return Ok(audio_digest(path).unwrap_or_else(|_| hash.finalize().into())),
             n => hash.update(&part[..n]),
         }
     }

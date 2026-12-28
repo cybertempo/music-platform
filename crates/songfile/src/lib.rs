@@ -11,10 +11,12 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+mod files;
 mod name;
 mod remux;
 mod tags;
 
+pub use files::rename_new;
 pub use name::file_name;
 pub use remux::{audio_digest, fingerprint, webm_to_opus};
 pub use tags::{Cover, CreditTags, InfoTags, Tags, read_tags, write_tags};

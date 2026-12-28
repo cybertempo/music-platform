@@ -32,10 +32,49 @@ pub const LIBRARY_SOURCE: &str = "library";
 pub struct DownloadProof {
     /// Fingerprint of the audio alone, so edited tags don't matter.
     pub audio: [u8; 32],
-    /// Size and last change (Unix ns) when the audio was last checked. While both are
-    /// the same, the file needn't be read again to play or list it.
+    /// The file when its audio was last checked.
+    #[serde(flatten)]
+    pub stamp: FileStamp,
+}
+
+/// What a file looks like without reading it. While all of it is the same, the file most
+/// likely is too; only reading it proves that.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct FileStamp {
     pub bytes: u64,
+    /// Last change of the contents (Unix ns). Tools that copy or restore can set it.
     pub modified_ns: Option<u64>,
+    /// Last change of anything about it (Unix ns), which tools can't set. Not on Windows.
+    pub changed_ns: Option<i64>,
+    /// The file's number on its disk; when it was made on Windows.
+    pub file_id: Option<u64>,
+}
+
+impl FileStamp {
+    pub fn of(m: &std::fs::Metadata) -> Self {
+        let since = m.modified().ok();
+        let since = since.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        #[cfg(unix)]
+        let (changed_ns, file_id) = {
+            use std::os::unix::fs::MetadataExt;
+            let ns = m.ctime().wrapping_mul(1_000_000_000);
+            (Some(ns.wrapping_add(m.ctime_nsec())), Some(m.ino()))
+        };
+        #[cfg(windows)]
+        let (changed_ns, file_id) = {
+            use std::os::windows::fs::MetadataExt;
+            (None, Some(m.creation_time()))
+        };
+        #[cfg(not(any(unix, windows)))]
+        let (changed_ns, file_id) = (None, None);
+        Self {
+            bytes: m.len(),
+            modified_ns: since.map(|d| d.as_nanos() as u64),
+            changed_ns,
+            file_id,
+        }
+    }
 }
 
 fn download_audio_key(track: &TrackId) -> String {

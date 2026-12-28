@@ -14,7 +14,7 @@ use axum::routing::get;
 use lofty::file::TaggedFileExt;
 use lofty::tag::{Accessor, ItemKey, Tag};
 use music_core::*;
-use music_engine::downloads::missing;
+use music_engine::downloads::{FileStep, missing};
 use music_engine::*;
 use music_library::{DownloadState, DownloadUpdate, PinReason};
 
@@ -139,6 +139,13 @@ impl App {
         let app = Self::new().await;
         app.engine.start_downloads(app.info.clone());
         app
+    }
+    fn reopen_strict(&mut self, strict: bool) {
+        (self.engine, self._cmds) = open(self.dir.path(), &self.origin);
+        if !strict {
+            self.engine.without_strict_renames();
+        }
+        self.engine.start_downloads(self.info.clone());
     }
     fn reopen(&mut self) {
         (self.engine, self._cmds) = open(self.dir.path(), &self.origin);
@@ -676,7 +683,7 @@ async fn a_file_waiting_to_be_deleted_is_checked_first() {
     let (ours, reused) = (app.music().join("Ours.opus"), app.music().join("Old.opus"));
     std::fs::copy(&path, &ours).unwrap();
     std::fs::write(&reused, b"my own recording").unwrap();
-    let left = |p: &Path| serde_json::json!({ "path": p, "audio": original() });
+    let left = |p: &Path| serde_json::json!({ "path": p, "proof": { "Audio": original() } });
     let all = [left(&ours), left(&reused)];
     let lib = app.engine.library();
     lib.set_setting("downloads.leftovers", &all).unwrap();
@@ -716,7 +723,7 @@ const SAVE_STOPS: [&str; 4] = [
     "INSERT ON pins",
     "INSERT ON downloads",
     "INSERT ON settings WHEN NEW.key LIKE 'downloads.audio.%'",
-    "INSERT ON settings WHEN NEW.key = 'downloads.intent' AND NEW.value = 'null'",
+    "INSERT ON settings WHEN NEW.key = 'downloads.jobs' AND NEW.value = '[]'",
 ];
 
 #[tokio::test]
@@ -749,7 +756,7 @@ async fn a_move_that_couldnt_be_written_down_is_done_at_the_next_start() {
         "INSERT ON settings WHEN NEW.key = 'downloads.leftovers'",
         "UPDATE ON downloads",
         "INSERT ON settings WHEN NEW.key LIKE 'downloads.audio.%'",
-        "INSERT ON settings WHEN NEW.key = 'downloads.intent' AND NEW.value = 'null'
+        "INSERT ON settings WHEN NEW.key = 'downloads.jobs' AND NEW.value = '[]'
          AND (SELECT value FROM settings WHERE key = NEW.key) LIKE '%Singer - Song%'",
     ] {
         let mut app = App::started().await;
@@ -775,50 +782,11 @@ async fn a_move_that_couldnt_be_written_down_is_done_at_the_next_start() {
 }
 
 #[tokio::test]
-async fn a_start_clears_what_a_killed_app_left_and_nothing_else() {
-    let mut app = App::started().await;
-    let t = app.track("a", "Song");
-    app.save(&t).await;
-    let m = app.music();
-    let b = app.track("b", "Other");
-    let intent = |to: &str| {
-        serde_json::json!({
-            "temps": [m.join("xendale-1.opus")],
-            "to": m.join(to),
-            "song": { "track": b, "audio": original(), "save": "opus" },
-        })
-    };
-    let saving = app.dir.path().join("data/saving");
-    let songs = ["Singer - Song.opus"];
-    // The name was taken; the file isn't there yet.
-    std::fs::write(m.join("xendale-1.opus"), b"half").unwrap();
-    std::fs::write(m.join("Singer - Other.opus"), b"").unwrap();
-    std::fs::write(saving.join("half.opus"), b"half").unwrap();
-    let lib = app.engine.library();
-    lib.set_setting("downloads.intent", &intent("Singer - Other.opus"))
-        .unwrap();
-    app.reopen();
-    until(|| files(&m) == songs && files(&saving).is_empty()).await;
-
-    // Someone else has the name by now.
-    std::fs::write(m.join("Singer - Other.opus"), b"mine").unwrap();
-    let lib = app.engine.library();
-    lib.set_setting("downloads.intent", &intent("Singer - Other.opus"))
-        .unwrap();
-    app.save(&b).await;
-    assert_eq!(
-        std::fs::read(m.join("Singer - Other.opus")).unwrap(),
-        b"mine"
-    );
-    assert!(m.join("Singer - Other (2).opus").exists());
-}
-
-#[tokio::test]
 async fn a_file_that_cant_be_rewritten_now_is_tried_again_without_a_restart() {
     let app = App::started().await;
     let t = app.track("a", "Song");
     let path = app.save(&t).await;
-    app.break_writes("INSERT ON settings WHEN NEW.key = 'downloads.intent'");
+    app.break_writes("INSERT ON settings WHEN NEW.key = 'downloads.jobs'");
     app.engine
         .set_download_extra(ExtraKind::Artwork, false, true)
         .await
@@ -890,4 +858,502 @@ async fn with_downloads_off_nothing_changes_but_songs_play_and_can_go() {
     assert_eq!(e.saved_tracks(), std::slice::from_ref(&t.id));
     e.unsave(&t.id).await.unwrap();
     assert!(!path.exists());
+}
+
+// ---- someone else's file at the last moment --------------------------------------
+
+const MINE: &[u8] = b"someone else's file";
+
+/// Puts someone else's file at a path the moment before the app changes it, once.
+fn swap_at(app: &App, step: FileStep) -> Arc<std::sync::Mutex<Option<PathBuf>>> {
+    let seen = Arc::new(std::sync::Mutex::new(None));
+    let s = seen.clone();
+    app.engine.watch_download_files(move |now, path| {
+        let mut s = s.lock().unwrap();
+        if now == step && s.is_none() {
+            // Another file, not another content: it may be there before the app's goes.
+            let _ = std::fs::rename(path, path.with_extension("was"));
+            std::fs::write(path, MINE).unwrap();
+            *s = Some(path.to_owned());
+        }
+    });
+    seen
+}
+
+fn mine(p: &Path) -> bool {
+    std::fs::read(p).is_ok_and(|b| b == MINE)
+}
+
+/// How many of someone else's files are in a folder, under any name.
+fn mine_in(dir: &Path) -> usize {
+    files(dir).iter().filter(|f| mine(&dir.join(f))).count()
+}
+
+#[tokio::test]
+async fn a_name_taken_while_saving_is_left_alone() {
+    for step in [FileStep::Create, FileStep::Write] {
+        let app = App::started().await;
+        let t = app.track("a", "Song");
+        let seen = swap_at(&app, step);
+        let path = app.save(&t).await;
+        let taken = seen.lock().unwrap().clone().unwrap();
+        assert_eq!(taken, app.music().join("Singer - Song.opus"));
+        assert!(mine(&taken), "{step:?}");
+        assert_eq!(path, app.music().join("Singer - Song (2).opus"));
+        assert_eq!(digest(&path), original());
+        assert_eq!(app.engine.saved_tracks(), [t.id]);
+    }
+}
+
+#[tokio::test]
+async fn a_save_that_fails_cleans_up_only_its_own_file() {
+    for swap in [false, true] {
+        let app = App::started().await;
+        let t = app.track("a", "Song");
+        let saving = app.dir.path().join("data/saving");
+        app.engine.watch_download_files(move |step, path| {
+            if step == FileStep::Write {
+                // The copy can't be made any more.
+                for f in files(&saving) {
+                    let _ = std::fs::remove_file(saving.join(f));
+                }
+                if swap {
+                    std::fs::remove_file(path).unwrap();
+                    std::fs::write(path, MINE).unwrap();
+                }
+            }
+        });
+        assert!(app.engine.save(&t.id).await.is_err());
+        let all = files(&app.music());
+        assert_eq!(mine_in(&app.music()), all.len(), "{all:?}");
+        assert_eq!(all.is_empty(), !swap);
+    }
+}
+
+#[tokio::test]
+async fn a_file_swapped_in_before_a_song_is_deleted_goes_back() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    swap_at(&app, FileStep::MoveAside);
+    app.engine.unsave(&t.id).await.unwrap();
+    assert!(mine(&path));
+    assert_eq!(
+        files(&app.music()).len(),
+        2,
+        "and the one moved by the test"
+    );
+    assert!(app.engine.saved_tracks().is_empty());
+}
+
+#[tokio::test]
+async fn a_file_that_cant_go_back_stays_beside_its_place() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    app.engine.watch_download_files(|step, path| match step {
+        FileStep::MoveAside => std::fs::write(path, MINE).unwrap(),
+        // And someone else has the name by then.
+        FileStep::PutBack => std::fs::write(path, b"another").unwrap(),
+        _ => {}
+    });
+    app.engine.unsave(&t.id).await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"another");
+    assert_eq!(mine_in(&app.music()), 1);
+    assert_eq!(files(&app.music()).len(), 2);
+}
+
+#[tokio::test]
+async fn a_file_swapped_in_after_the_check_isnt_deleted() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    app.save(&t).await;
+    let seen = swap_at(&app, FileStep::Delete);
+    app.engine.unsave(&t.id).await.unwrap();
+    assert!(mine(seen.lock().unwrap().as_ref().unwrap()));
+}
+
+#[tokio::test]
+async fn a_file_swapped_in_before_a_song_is_rewritten_stays() {
+    let off = |app: &App| {
+        let e = app.engine.clone();
+        async move { e.set_download_extra(ExtraKind::Lyrics, false, true).await }
+    };
+    // Before the old file is moved aside: it isn't the song, so nothing is written.
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    let seen = swap_at(&app, FileStep::MoveAside);
+    off(&app).await.unwrap();
+    until(|| seen.lock().unwrap().is_some()).await;
+    until(|| mine(&path)).await;
+    assert!(app.engine.saved_tracks().is_empty());
+
+    // Before the new one is made, or while it is written: the song takes another name.
+    for step in [FileStep::Create, FileStep::Write] {
+        let app = App::started().await;
+        let t = app.track("a", "Song");
+        let path = app.save(&t).await;
+        swap_at(&app, step);
+        off(&app).await.unwrap();
+        app.rewritten().await;
+        assert!(mine(&path), "{step:?}");
+        let new = app.music().join("Singer - Song (2).opus");
+        assert_eq!(tag(&new).get_string(ItemKey::Lyrics), None);
+        assert_eq!(digest(&new), original());
+        assert_eq!(app.engine.saved_tracks(), [t.id]);
+    }
+
+    // Before the old file is deleted.
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    let seen = swap_at(&app, FileStep::Delete);
+    off(&app).await.unwrap();
+    app.rewritten().await;
+    assert!(mine(seen.lock().unwrap().as_ref().unwrap()));
+    assert_eq!(digest(&path), original());
+}
+
+#[tokio::test]
+async fn checking_a_folder_never_costs_a_file() {
+    for step in [
+        FileStep::Create,
+        FileStep::Write,
+        FileStep::MoveAside,
+        FileStep::Check,
+        FileStep::Delete,
+    ] {
+        let app = App::started().await;
+        let dir = app.dir.path().join("Picked/Xendale");
+        let seen = swap_at(&app, step);
+        let _ = app.engine.set_download_folder(Some(dir.clone())).await;
+        assert!(seen.lock().unwrap().is_some());
+        assert_eq!(mine_in(&dir), 1, "{step:?}: {:?}", files(&dir));
+    }
+}
+
+#[tokio::test]
+async fn a_moved_songs_old_place_is_checked_at_the_last_moment() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let old = app.save(&t).await;
+    let other = app.dir.path().join("Other/Xendale");
+    let from = old.clone();
+    let once = AtomicBool::new(false);
+    app.engine.watch_download_files(move |step, path| {
+        if step == FileStep::MoveAside && path == from && !once.swap(true, SeqCst) {
+            std::fs::write(path, MINE).unwrap();
+        }
+    });
+    app.engine
+        .set_download_folder(Some(other.clone()))
+        .await
+        .unwrap();
+    until(|| other.join("Singer - Song.opus").exists()).await;
+    until(|| app.engine.downloads_status().moving.is_none()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(mine(&old));
+    assert_eq!(app.engine.saved_tracks(), [t.id]);
+}
+
+// ---- a killed app ----------------------------------------------------------------
+
+/// Stops the app at the `n`th change to a shared file: nothing after it happens.
+/// Returns whether there were that many.
+fn kill_at(app: &App, n: usize) -> Arc<AtomicBool> {
+    let (killed, count) = (Arc::<AtomicBool>::default(), AtomicUsize::new(0));
+    let k = killed.clone();
+    app.engine.watch_download_files(move |_, _| {
+        if count.fetch_add(1, SeqCst) >= n {
+            k.store(true, SeqCst);
+            panic!("killed (part of the test)");
+        }
+    });
+    killed
+}
+
+/// Songs in a folder, leaving out empty files, which nothing shows to be the app's.
+fn songs(dir: &Path) -> Vec<String> {
+    let mut all = files(dir);
+    all.retain(|f| std::fs::metadata(dir.join(f)).is_ok_and(|m| m.len() > 0));
+    all
+}
+
+async fn kill_during(job: &str, strict: bool) {
+    for n in 0.. {
+        let mut app = App::started().await;
+        let t = app.track("a", "Song");
+        let other = app.dir.path().join("Other/Xendale");
+        if job != "save" {
+            app.save(&t).await;
+        }
+        if !strict {
+            app.engine.without_strict_renames();
+        }
+        let killed = kill_at(&app, n);
+        match job {
+            "save" => {
+                let _ = app.engine.save(&t.id).await;
+            }
+            "rewrite" => {
+                app.engine
+                    .set_download_extra(ExtraKind::Lyrics, false, true)
+                    .await
+                    .unwrap();
+            }
+            "move" => {
+                let _ = app.engine.set_download_folder(Some(other.clone())).await;
+            }
+            _ => {
+                let _ = app.engine.unsave(&t.id).await;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let was_killed = killed.load(SeqCst);
+        app.reopen_strict(strict);
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let mut left = songs(&app.music());
+        left.extend(songs(&other));
+        let about = format!("{job}, killed at change {n}: {left:?}");
+        if job == "remove" {
+            assert!(left.is_empty(), "{about}");
+        } else {
+            // A save that was stopped may be gone, but saving again works.
+            let path = app.save(&t).await;
+            assert_eq!(digest(&path), original(), "{about}");
+            let mut left = songs(&app.music());
+            left.extend(songs(&other));
+            assert_eq!(left.len(), 1, "{about}, then {left:?}");
+            assert_eq!(app.engine.saved_tracks(), std::slice::from_ref(&t.id));
+            if job == "rewrite" {
+                app.rewritten().await;
+                assert_eq!(tag(&path).get_string(ItemKey::Lyrics), None, "{about}");
+            }
+        }
+        if !was_killed {
+            assert!(n > 1, "{job} was never stopped");
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_save_killed_at_any_change_leaves_nothing_behind() {
+    tokio::join!(kill_during("save", true), kill_during("save", false));
+}
+
+#[tokio::test]
+async fn a_rewrite_killed_at_any_change_keeps_one_whole_song() {
+    tokio::join!(kill_during("rewrite", true), kill_during("rewrite", false));
+}
+
+#[tokio::test]
+async fn a_move_killed_at_any_change_keeps_one_whole_song() {
+    tokio::join!(kill_during("move", true), kill_during("move", false));
+}
+
+#[tokio::test]
+async fn a_removal_killed_at_any_change_is_finished() {
+    tokio::join!(kill_during("remove", true), kill_during("remove", false));
+}
+
+/// A job an app that was killed left behind.
+fn leave_job(app: &App, does: serde_json::Value) {
+    let jobs = serde_json::json!([{ "id": "1", "does": does }]);
+    app.engine
+        .library()
+        .set_setting("downloads.jobs", &jobs)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_start_takes_only_what_is_shown_to_be_the_apps() {
+    let mut app = App::started().await;
+    let t = app.track("a", "Song");
+    let song = app.save(&t).await;
+    let b = app.track("b", "Other");
+    let m = app.music();
+    let (to, aside) = (
+        m.join("Singer - Other.opus"),
+        m.join("Other xendale-1.opus"),
+    );
+    let work = app.dir.path().join("data/saving/half.opus");
+    let publish = serde_json::json!({ "Publish": {
+        "to": to, "work": work, "track": b, "audio": original(), "save": "opus",
+    }});
+    let whole = std::fs::read(&song).unwrap();
+    let half = &whole[..whole.len() / 2];
+
+    // Half of the copy: it is the beginning of the work file, so it goes.
+    std::fs::write(&work, &whole).unwrap();
+    std::fs::write(&to, half).unwrap();
+    leave_job(&app, publish.clone());
+    app.reopen();
+    until(|| !to.exists() && !work.exists()).await;
+
+    // Not the beginning of it, empty, or nothing left to compare with: they stay.
+    for (there, with_work) in [(MINE, true), (&b""[..], true), (half, false)] {
+        if with_work {
+            std::fs::write(&work, &whole).unwrap();
+        }
+        std::fs::write(&to, there).unwrap();
+        leave_job(&app, publish.clone());
+        app.reopen();
+        let lib = app.engine.library();
+        until(|| {
+            let jobs = lib.setting::<Vec<serde_json::Value>>("downloads.jobs");
+            jobs.unwrap().unwrap().is_empty()
+        })
+        .await;
+        assert_eq!(std::fs::read(&to).unwrap(), there);
+    }
+    std::fs::remove_file(&to).unwrap();
+
+    // Someone else's file under the name the app had moved a file to: it goes back.
+    std::fs::write(&aside, MINE).unwrap();
+    leave_job(
+        &app,
+        serde_json::json!({ "Delete": {
+            "path": to, "aside": aside, "proof": { "Audio": original() },
+        }}),
+    );
+    app.reopen();
+    until(|| mine(&to) && !aside.exists()).await;
+    assert_eq!(app.engine.saved_tracks(), [t.id]);
+}
+
+#[tokio::test]
+async fn a_copy_nobody_needs_is_checked_at_the_last_moment() {
+    // The song moved, but writing it down failed, so the new copy is taken back.
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    app.save(&t).await;
+    let copy = app.music().join("Copy.opus");
+    std::fs::copy(app.music().join("Singer - Song.opus"), &copy).unwrap();
+    leave_job(
+        &app,
+        serde_json::json!({ "Publish": {
+            "to": copy, "work": "/none", "track": t, "audio": original(), "save": null,
+        }}),
+    );
+    let seen = swap_at(&app, FileStep::MoveAside);
+    app.save(&t).await;
+    assert_eq!(seen.lock().unwrap().as_ref(), Some(&copy));
+    assert!(mine(&copy));
+    assert_eq!(app.engine.saved_tracks(), [t.id]);
+}
+
+#[tokio::test]
+async fn an_interrupted_save_waits_until_its_folder_can_be_read() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    app.break_writes(SAVE_STOPS[0]);
+    assert!(app.engine.save(&t.id).await.is_err());
+    app.mend_writes();
+    let hidden = app.dir.path().join("unmounted");
+    std::fs::rename(app.music(), &hidden).unwrap();
+    std::fs::write(app.music(), b"blocked").unwrap();
+    // Everything else goes on, privately, and doesn't forget the open job.
+    app.engine.unsave(&app.track("x", "X").id).await.unwrap();
+    let b = app.track("b", "Other");
+    assert!(app.save(&b).await.starts_with(app.dir.path().join("data")));
+    std::fs::remove_file(app.music()).unwrap();
+    std::fs::rename(hidden, app.music()).unwrap();
+    app.save(&t).await;
+    assert_eq!(files(&app.music()), ["Singer - Song.opus"]);
+
+    // The same with a folder that is simply not there.
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    app.break_writes(SAVE_STOPS[0]);
+    assert!(app.engine.save(&t.id).await.is_err());
+    app.mend_writes();
+    let hidden = app.dir.path().join("unmounted");
+    std::fs::rename(app.music(), &hidden).unwrap();
+    app.engine.unsave(&app.track("x", "X").id).await.unwrap();
+    std::fs::rename(hidden, app.music()).unwrap();
+    // Given up by the listener meanwhile: it doesn't come back.
+    app.engine.unsave(&t.id).await.unwrap();
+    assert!(files(&app.music()).is_empty());
+    assert!(app.engine.saved_tracks().is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_changed_file_is_noticed_even_with_its_old_time() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let p = app.save(&t).await;
+    let m = p.metadata().unwrap();
+    std::fs::write(&p, vec![0; m.len() as usize]).unwrap();
+    let f = std::fs::File::options().write(true).open(&p).unwrap();
+    f.set_modified(m.modified().unwrap()).unwrap();
+    assert!(!app.engine.saved_tracks().contains(&t.id));
+}
+
+#[tokio::test]
+async fn many_changed_files_dont_hold_up_the_list() {
+    let app = App::started().await;
+    let mut all = Vec::new();
+    for n in 0..12 {
+        let t = app.track(&format!("t{n}"), &format!("Song {n}"));
+        all.push((app.save(&t).await, t.id));
+    }
+    // As after a restore: every file looks changed, and one is another file.
+    for (p, _) in &all {
+        let f = std::fs::File::options().write(true).open(p).unwrap();
+        f.set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1000))
+            .unwrap();
+    }
+    // The oldest: last in the list, so beyond what is read at once.
+    std::fs::write(&all[0].0, MINE).unwrap();
+    assert_eq!(app.engine.saved_tracks().len(), 12, "not read yet");
+    let mut changed = app.engine.downloads_changed();
+    tokio::time::timeout(Duration::from_secs(10), changed.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    let left = app.engine.saved_tracks();
+    assert_eq!(left.len(), 11);
+    assert!(!left.contains(&all[0].1));
+}
+
+/// Older Android versions, and some disks, can't promise not to replace a file.
+#[tokio::test]
+async fn without_strict_renames_nothing_is_lost_either() {
+    // A file swapped in before a deletion can't safely go back, so it stays beside.
+    let app = App::started().await;
+    app.engine.without_strict_renames();
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    swap_at(&app, FileStep::MoveAside);
+    app.engine.unsave(&t.id).await.unwrap();
+    assert!(!path.exists());
+    let left = files(&app.music());
+    let kept = left.iter().find(|f| mine(&app.music().join(f))).unwrap();
+    assert!(kept.starts_with("Singer - Song xendale-"), "{kept}");
+
+    // A new version that can't be written: the song keeps its old one, under its name.
+    let app = App::started().await;
+    app.engine.without_strict_renames();
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    let saving = app.dir.path().join("data/saving");
+    let once = AtomicBool::new(false);
+    app.engine.watch_download_files(move |step, _| {
+        if step == FileStep::Create && !once.swap(true, SeqCst) {
+            for f in files(&saving) {
+                std::fs::remove_file(saving.join(f)).unwrap();
+            }
+        }
+    });
+    app.engine
+        .set_download_extra(ExtraKind::Lyrics, false, true)
+        .await
+        .unwrap();
+    app.rewritten().await;
+    assert_eq!(files(&app.music()), ["Singer - Song.opus"]);
+    assert_eq!(digest(&path), original());
+    assert_eq!(app.engine.saved_tracks(), [t.id]);
 }
