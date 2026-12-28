@@ -103,7 +103,7 @@ impl Engine {
     }
 
     /// Fails with [`Error::NeedsWifi`] when the listener saves songs only on Wi-Fi and
-    /// the device is on mobile data. Checked before a save starts.
+    /// the device is on mobile data. Checked before a save starts and while it runs.
     pub fn may_save_now(&self) -> Result<()> {
         if self.data_saver().wifi_only_saves && self.on_mobile_data() {
             return Err(Error::NeedsWifi);

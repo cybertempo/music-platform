@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -29,7 +29,11 @@ fn jpeg() -> Vec<u8> {
     d
 }
 
-async fn audio(headers: HeaderMap) -> Response {
+async fn audio(headers: HeaderMap, slow: Arc<AtomicBool>, asked: Arc<AtomicUsize>) -> Response {
+    asked.fetch_add(1, SeqCst);
+    if slow.load(SeqCst) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let data = sample("tone.webm");
     let range = headers[header::RANGE].to_str().unwrap();
     let (a, b) = range["bytes=".len()..].split_once('-').unwrap();
@@ -98,14 +102,23 @@ struct App {
     dir: tempfile::TempDir,
     origin: String,
     info: Arc<Info>,
+    /// Makes the audio come slowly.
+    slow: Arc<AtomicBool>,
+    /// How often audio was asked for.
+    asked: Arc<AtomicUsize>,
     engine: Engine,
     _cmds: PlayerCommands,
 }
 
 impl App {
     async fn new() -> Self {
+        let (slow, asked) = (Arc::<AtomicBool>::default(), Arc::<AtomicUsize>::default());
+        let (s, a) = (slow.clone(), asked.clone());
         let app = Router::new()
-            .route("/audio", get(audio))
+            .route(
+                "/audio",
+                get(move |h: HeaderMap| audio(h, s.clone(), a.clone())),
+            )
             .route("/cover", get(|| async { jpeg() }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -116,6 +129,8 @@ impl App {
             dir,
             origin,
             info: Arc::default(),
+            slow,
+            asked,
             engine,
             _cmds,
         }
@@ -467,4 +482,80 @@ async fn saves_wait_for_wifi_when_the_listener_asked() {
     assert!(app.engine.save(&a.id).await.is_ok(), "already here");
     app.engine.set_on_mobile_data(false);
     app.save(&b).await;
+}
+
+#[tokio::test]
+async fn a_song_retagged_by_another_app_is_still_saved() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    let mut tags = tag(&path);
+    tags.insert_text(ItemKey::Comment, "x".repeat(5000));
+    lofty::tag::TagExt::save_to_path(&tags, &path, lofty::config::WriteOptions::default()).unwrap();
+    assert!(app.engine.saved_tracks().contains(&t.id));
+    assert_eq!(app.save(&t).await, path);
+    assert_eq!(files(&app.music()).len(), 1, "no second copy");
+
+    // A cut-off file is not the song, and saving again gets a whole one.
+    let whole = std::fs::read(&path).unwrap();
+    std::fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+    assert!(app.engine.saved_tracks().is_empty());
+    assert_eq!(digest(&app.save(&t).await), original());
+}
+
+#[tokio::test]
+async fn an_extra_turned_off_while_offline_goes_and_the_rest_stays() {
+    let mut app = App::started().await;
+    app.engine
+        .set_download_extra(ExtraKind::Credits, true, false)
+        .await
+        .unwrap();
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    app.info.down.store(true, SeqCst);
+    app.engine
+        .set_download_extra(ExtraKind::Artwork, false, true)
+        .await
+        .unwrap();
+    until(|| tag(&path).pictures().is_empty()).await;
+    let rest = |tags: Tag| {
+        assert!(tags.get_string(ItemKey::Lyrics).is_some());
+        assert_eq!(tags.get_string(ItemKey::Composer), Some("Composer"));
+    };
+    rest(tag(&path));
+    assert!(READY(&app.state(&t.id, ExtraKind::Lyrics)));
+
+    // The app closes before the file is written: the next start finishes the job.
+    app.engine
+        .set_download_extra(ExtraKind::Credits, false, false)
+        .await
+        .unwrap();
+    let lib = app.engine.library();
+    lib.set_extra(&t.id, ExtraKind::Credits, &ExtraState::Off)
+        .unwrap();
+    lib.set_setting("downloads.rewrites", &[&t.id]).unwrap();
+    app.reopen();
+    until(|| tag(&path).get_string(ItemKey::Composer).is_none()).await;
+    assert!(tag(&path).get_string(ItemKey::Lyrics).is_some());
+    assert_eq!(digest(&path), original());
+}
+
+#[tokio::test]
+async fn a_running_save_stops_when_wifi_drops_and_goes_on_later() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    app.engine.set_wifi_only_saves(true).unwrap();
+    app.slow.store(true, SeqCst);
+    let (engine, id) = (app.engine.clone(), t.id.clone());
+    let save = tokio::spawn(async move { engine.save(&id).await });
+    until(|| app.asked.load(SeqCst) >= 2).await;
+    app.engine.set_on_mobile_data(true);
+    assert_eq!(save.await.unwrap(), Err(Error::NeedsWifi));
+    let asked = app.asked.load(SeqCst);
+    app.engine.set_on_mobile_data(false);
+    app.slow.store(false, SeqCst);
+    let path = app.save(&t).await;
+    assert_eq!(digest(&path), original());
+    let chunks = sample("tone.webm").len().div_ceil(4096);
+    assert!(asked < chunks, "stopped early: {asked} of {chunks}");
 }

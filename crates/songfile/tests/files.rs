@@ -67,6 +67,13 @@ fn webm_becomes_opus_with_the_same_audio_and_takes_tags() {
     check_tags(&out);
     let length = lofty::read_from_path(&out).unwrap().properties().duration();
     assert!((3280..3340).contains(&length.as_millis()));
+    // What was read back writes the same tags.
+    let read = music_songfile::read_tags(&out).unwrap();
+    assert_eq!(read.cover, all_tags().cover);
+    assert_eq!(read.lyrics, all_tags().lyrics);
+    let info = all_tags().info;
+    write_tags(&out, &Tags { info, ..read }).unwrap();
+    check_tags(&out);
     // Again, and then without anything: old tags don't stay behind.
     write_tags(&out, &all_tags()).unwrap();
     check_tags(&out);

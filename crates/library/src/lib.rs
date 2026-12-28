@@ -24,6 +24,10 @@ pub use schema::LATEST as SCHEMA_VERSION;
 /// Source ID of playlists made in this app.
 pub const LIBRARY_SOURCE: &str = "library";
 
+fn download_audio_key(track: &TrackId) -> String {
+    format!("downloads.audio.{track}")
+}
+
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -810,6 +814,27 @@ impl Library {
         Ok(())
     }
 
+    /// Notes that another program rewrote the file at `path`. Does nothing if the
+    /// download has moved since.
+    pub fn resize_download(&self, track: &TrackId, path: &str, bytes: u64) -> Result<()> {
+        self.conn()
+            .execute(
+                "UPDATE downloads SET bytes = ?3 WHERE track_id = ?1 AND path = ?2",
+                params![track.to_string(), path, bytes as i64],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    /// Remembers the fingerprint of a download's audio. Goes with the download.
+    pub fn set_download_audio(&self, track: &TrackId, digest: &[u8; 32]) -> Result<()> {
+        self.set_setting(&download_audio_key(track), digest)
+    }
+
+    pub fn download_audio(&self, track: &TrackId) -> Result<Option<[u8; 32]>> {
+        self.setting(&download_audio_key(track))
+    }
+
     /// Every file a download points at.
     pub fn download_paths(&self) -> Result<Vec<String>> {
         let conn = self.conn();
@@ -833,6 +858,11 @@ impl Library {
             tx.execute(
                 "DELETE FROM extras WHERE track_id = ?1",
                 [track.to_string()],
+            )
+            .map_err(db)?;
+            tx.execute(
+                "DELETE FROM settings WHERE key = ?1",
+                [download_audio_key(track)],
             )
             .map_err(db)?;
             Ok(())

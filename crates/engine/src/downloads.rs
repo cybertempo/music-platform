@@ -12,10 +12,11 @@
 //!   first, and swept once the player can't need it. A crash in between loses no song and
 //!   leaves no stray file.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use async_trait::async_trait;
 use music_core::{AudioPreference, Error, Feature, Result, Track, TrackId};
@@ -27,6 +28,8 @@ use crate::{Engine, Prepared, lock, media, runtime};
 
 const FOLDER_KEY: &str = "downloads.folder";
 const EXTRAS_KEY: &str = "downloads.extras";
+/// Songs whose file still holds an extra that was turned off.
+const REWRITES_KEY: &str = "downloads.rewrites";
 const LEFTOVERS_KEY: &str = "downloads.leftovers";
 /// Songs whose missing extras are looked up again per start, so a big library doesn't
 /// flood the lyrics and credits services.
@@ -84,6 +87,9 @@ pub(crate) struct Runtime {
     moving: Mutex<Option<MoveProgress>>,
     /// The last song didn't fit in the chosen folder and was kept privately.
     folder_refused: AtomicBool,
+    /// Files whose audio isn't the saved song's any more, as they were when checked, so
+    /// listing songs doesn't read them again each time.
+    damaged: Mutex<HashMap<PathBuf, (u64, Option<SystemTime>)>>,
 }
 
 impl Default for Runtime {
@@ -95,6 +101,7 @@ impl Default for Runtime {
             changed: watch::channel(0).0,
             moving: Mutex::default(),
             folder_refused: AtomicBool::new(false),
+            damaged: Mutex::default(),
         }
     }
 }
@@ -136,6 +143,7 @@ impl Engine {
         runtime::spawn(async move {
             me.sweep_leftovers().await;
             me.gather_songs().await;
+            me.finish_rewrites().await;
             me.retry_extras().await;
         });
     }
@@ -243,7 +251,7 @@ impl Engine {
         let Some(old) = self.saved_file(id) else {
             return Ok(false);
         };
-        let (new, bytes) = self.publish(&old, &track).await?;
+        let (new, bytes, audio) = self.publish(&old, &track).await?;
         if new.parent() == old.parent() {
             // Refused by the folder and kept privately, where it already was.
             blocking(move || Ok(std::fs::remove_file(new)?)).await?;
@@ -253,6 +261,7 @@ impl Engine {
         self.inner
             .library
             .move_download(id, &new.to_string_lossy(), bytes)?;
+        self.remember_audio(id, audio);
         Ok(true)
     }
 
@@ -286,10 +295,18 @@ impl Engine {
             .media
             .asset(Arc::downgrade(&self.inner.registry), id, &pref, stream)
             .await?;
-        let cached = tokio::spawn(async move { asset.save().await })
-            .await
-            .map_err(|e| Error::internal(e.to_string()))?
-            .map_err(media::cache_error)?;
+        let me = self.clone();
+        let cached = tokio::spawn(async move {
+            // Wi-Fi may drop halfway: what is here already stays for the next try.
+            let saved = asset.save_while(|| me.may_save_now().is_ok()).await;
+            match saved {
+                Ok(Some(path)) => Ok(path),
+                Ok(None) => Err(Error::NeedsWifi),
+                Err(e) => Err(me.may_save_now().err().unwrap_or(media::cache_error(e))),
+            }
+        })
+        .await
+        .map_err(|e| Error::internal(e.to_string()))??;
 
         let d = &self.inner.downloads;
         let path = {
@@ -298,7 +315,7 @@ impl Engine {
             if let Some(path) = self.saved_file(id) {
                 return Ok(path);
             }
-            let (path, bytes) = self.publish(&cached, &track).await?;
+            let (path, bytes, audio) = self.publish(&cached, &track).await?;
             let library = &self.inner.library;
             library.pin(&track, &PinReason::Manual)?;
             library.update_download(
@@ -314,6 +331,7 @@ impl Engine {
                     verified: true,
                 },
             )?;
+            self.remember_audio(id, audio);
             self.plan_extras(id)?;
             path
         };
@@ -355,16 +373,47 @@ impl Engine {
         ids
     }
 
-    /// The saved copy of `id`, if it is ready and still whole on disk.
+    /// The saved copy of `id`, if it is ready and still whole on disk. The folder is
+    /// shared, so another app may have edited the file's tags: a file of another size
+    /// still counts while its audio is the same.
     pub(crate) fn saved_file(&self, id: &TrackId) -> Option<PathBuf> {
         let d = self.inner.library.download(id).ok()??;
         if d.state != DownloadState::Ready {
             return None;
         }
         let path = PathBuf::from(d.path?);
-        match std::fs::metadata(&path) {
-            Ok(m) if m.is_file() && m.len() == d.bytes => Some(path),
-            _ => None,
+        let now = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+        if now.len() == d.bytes || self.accept_edited(id, &path, &now) {
+            Some(path)
+        } else {
+            None
+        }
+    }
+
+    /// Whether the file at `path`, which changed size, still has the audio of `id`.
+    fn accept_edited(&self, id: &TrackId, path: &Path, now: &std::fs::Metadata) -> bool {
+        let library = &self.inner.library;
+        let seen = (now.len(), now.modified().ok());
+        if lock(&self.inner.downloads.damaged).get(path) == Some(&seen) {
+            return false;
+        }
+        let Ok(Some(audio)) = library.download_audio(id) else {
+            return false;
+        };
+        if music_songfile::audio_digest(path).is_ok_and(|d| d == audio) {
+            if let Err(e) = library.resize_download(id, &path.to_string_lossy(), now.len()) {
+                tracing::warn!(error = %e, "couldn't note an edited song's size");
+            }
+            return true;
+        }
+        lock(&self.inner.downloads.damaged).insert(path.to_owned(), seen);
+        false
+    }
+
+    fn remember_audio(&self, id: &TrackId, audio: Option<[u8; 32]>) {
+        let Some(audio) = audio else { return };
+        if let Err(e) = self.inner.library.set_download_audio(id, &audio) {
+            tracing::warn!(error = %e, "couldn't note a saved song's fingerprint");
         }
     }
 
@@ -383,8 +432,13 @@ impl Engine {
 
     /// Puts a finished audio file into the folder under a readable name, with the
     /// song's info inside when it is a kind that takes tags. Never touches `from`.
+    /// Returns the file, its size and its audio's fingerprint.
     /// Call with the `files` lock held.
-    async fn publish(&self, from: &Path, track: &Track) -> Result<(PathBuf, u64)> {
+    async fn publish(
+        &self,
+        from: &Path,
+        track: &Track,
+    ) -> Result<(PathBuf, u64, Option<[u8; 32]>)> {
         let folder = self.download_folder();
         let private = self.inner.env.data_dir.join("offline");
         let work_dir = self.inner.env.data_dir.join("saving");
@@ -399,7 +453,7 @@ impl Engine {
                 .then(|| info_tags(track)),
             ..Tags::default()
         };
-        let (path, bytes, refused) = blocking(move || {
+        let (path, bytes, refused, audio) = blocking(move || {
             let ext = extension(&from);
             std::fs::create_dir_all(&work_dir)?;
             let made = if ext == "webm" {
@@ -437,11 +491,13 @@ impl Engine {
             if let Some(work) = made {
                 let _ = std::fs::remove_file(work);
             }
-            Ok(result?)
+            let (path, bytes, refused) = result?;
+            let audio = music_songfile::audio_digest(&path).ok();
+            Ok((path, bytes, refused, audio))
         })
         .await?;
         self.inner.downloads.folder_refused.store(refused, SeqCst);
-        Ok((path, bytes))
+        Ok((path, bytes, audio))
     }
 
     // ---- extras -------------------------------------------------------------------
@@ -481,6 +537,13 @@ impl Engine {
         self.inner.library.set_setting(EXTRAS_KEY, &choices)?;
         if apply_to_existing {
             let ids = self.saved_tracks();
+            // Not while a song's file is being written with the old choice.
+            let files = self.inner.downloads.files.lock().await;
+            if !on {
+                let mut all = self.rewrites();
+                all.extend(ids.iter().cloned());
+                self.inner.library.set_setting(REWRITES_KEY, &all)?;
+            }
             for id in &ids {
                 // A song that has it already is left alone.
                 if on && self.has_extra(id, kind) {
@@ -488,6 +551,7 @@ impl Engine {
                 }
                 self.record(id, kind, if on { waiting() } else { ExtraState::Off })?;
             }
+            drop(files);
             let me = self.clone();
             runtime::spawn(async move {
                 for id in ids {
@@ -548,6 +612,32 @@ impl Engine {
         }
     }
 
+    fn rewrites(&self) -> BTreeSet<TrackId> {
+        self.inner
+            .library
+            .setting(REWRITES_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    /// Takes turned-off extras out of the songs that still have them because the app
+    /// closed or the file couldn't be written.
+    async fn finish_rewrites(&self) {
+        for id in self.rewrites() {
+            self.add_extras(&id, true).await;
+        }
+    }
+
+    /// Call with the `files` lock held.
+    fn rewrite_done(&self, id: &TrackId) -> Result<()> {
+        let mut all = self.rewrites();
+        if all.remove(id) {
+            self.inner.library.set_setting(REWRITES_KEY, &all)?;
+        }
+        Ok(())
+    }
+
     async fn retry_extras(&self) {
         let again = [missing::WAITING, missing::TRY_LATER, missing::TURNED_OFF];
         let ids: Vec<_> = self
@@ -577,11 +667,12 @@ impl Engine {
 
     async fn try_add_extras(&self, id: &TrackId, force: bool) -> Result<()> {
         if self.saved_file(id).is_none() {
-            return Ok(());
+            let _files = self.inner.downloads.files.lock().await;
+            return self.rewrite_done(id);
         }
         let track = self.track(id).await?;
         let want = |k| self.song_wants(id, k);
-        let (cover, lyrics, credits) = tokio::join!(
+        let (mut cover, mut lyrics, mut credits) = tokio::join!(
             maybe(want(ExtraKind::Artwork), self.fetch_cover(&track)),
             maybe(want(ExtraKind::Lyrics), async {
                 self.song_info()?.lyrics(self, &track).await
@@ -599,6 +690,32 @@ impl Engine {
         };
         let info = want(ExtraKind::Metadata).then(|| info_tags(&track));
         let before = self.saved_extras(id);
+        // The choice may have changed during the lookups.
+        cover = cover.filter(|_| want(ExtraKind::Artwork));
+        lyrics = lyrics.filter(|_| want(ExtraKind::Lyrics));
+        credits = credits.filter(|_| want(ExtraKind::Credits));
+        // What the file already holds and can't be looked up right now is kept: writing
+        // the file again would lose it.
+        let had = |k| self.has_extra(id, k);
+        let keep_cover = had(ExtraKind::Artwork) && !matches!(cover, None | Some(Ok(Some(_))));
+        let keep_lyrics = had(ExtraKind::Lyrics) && !matches!(lyrics, None | Some(Ok(Some(_))));
+        let keep_credits = had(ExtraKind::Credits) && !matches!(credits, None | Some(Ok(Some(_))));
+        if keep_cover || keep_lyrics || keep_credits {
+            let from = path.clone();
+            let held = blocking(move || {
+                music_songfile::read_tags(&from).map_err(|e| Error::internal(e.to_string()))
+            })
+            .await?;
+            if keep_cover && held.cover.is_some() {
+                cover = Some(Ok(held.cover));
+            }
+            if keep_lyrics && held.lyrics.is_some() {
+                lyrics = Some(Ok(held.lyrics));
+            }
+            if keep_credits && held.credits.is_some() {
+                credits = Some(Ok(held.credits));
+            }
+        }
         let states = [
             (
                 ExtraKind::Metadata,
@@ -625,19 +742,6 @@ impl Engine {
                 }),
             ),
         ];
-        // Something the file already holds can't be fetched right now: writing the
-        // file again would lose it.
-        let would_lose = states.iter().any(|(k, s)| {
-            matches!(s, ExtraState::Missing { .. })
-                && before
-                    .iter()
-                    .any(|(b, was)| b == k && matches!(was, ExtraState::Ready { .. }))
-        });
-        if would_lose {
-            return Err(Error::Network {
-                message: "an extra the file already has can't be read again now".into(),
-            });
-        }
         let changed = states.iter().any(|(k, s)| {
             matches!(s, ExtraState::Ready { .. }) && !before.contains(&(*k, s.clone()))
         });
@@ -682,9 +786,13 @@ impl Engine {
                 .move_download(id, &path.to_string_lossy(), bytes)?;
         }
         for (kind, state) in states {
+            // Turned on during the lookups: it is on its way in a job of its own.
+            if state == ExtraState::Off && want(kind) {
+                continue;
+            }
             self.record(id, kind, state)?;
         }
-        Ok(())
+        self.rewrite_done(id)
     }
 
     fn song_info(&self) -> Result<Arc<dyn SongInfo>> {

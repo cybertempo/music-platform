@@ -333,8 +333,23 @@ impl Asset {
     /// Fills every missing chunk, verifies the length and publishes the file atomically.
     /// Returns the published path.
     pub async fn save(&self) -> Result<PathBuf, CacheError> {
+        let saved = self.save_while(|| true).await?;
+        saved.ok_or_else(|| CacheError::Verify("the save stopped".into()))
+    }
+
+    /// Like [`Self::save`], but asks `go_on` before each chunk it has to download.
+    /// `None`: it was told to stop. What was downloaded stays for the next attempt.
+    pub async fn save_while(
+        &self,
+        go_on: impl Fn() -> bool + Send,
+    ) -> Result<Option<PathBuf>, CacheError> {
         let n = self.state.lock().await.meta.done.len();
         for i in 0..n {
+            // The list can shrink when the source changes: `ensure_chunk` says so.
+            let here = self.state.lock().await.meta.done.get(i).copied() == Some(true);
+            if !here && !go_on() {
+                return Ok(None);
+            }
             self.ensure_chunk(i).await?;
         }
         let fin = final_path(&self.cfg);
@@ -347,7 +362,7 @@ impl Asset {
             )
         };
         if published {
-            return Ok(fin);
+            return Ok(Some(fin));
         }
         // Every chunk is on disk, so nothing writes the part file any more: hash it in
         // bounded reads without holding the state lock, so playback keeps reading.
@@ -362,7 +377,7 @@ impl Asset {
 
         let mut s = self.state.lock().await;
         if s.meta.published {
-            return Ok(fin);
+            return Ok(Some(fin));
         }
         if s.meta.done.iter().any(|d| !d) || s.meta.identity.content_length != len {
             return Err(CacheError::IdentityChanged);
@@ -382,7 +397,7 @@ impl Asset {
         tokio::fs::rename(&part, &fin).await?;
         s.meta.published = true;
         write_meta(&self.cfg, &s.meta).await?;
-        Ok(fin)
+        Ok(Some(fin))
     }
 
     async fn ensure_chunk(&self, i: usize) -> Result<(), CacheError> {

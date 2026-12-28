@@ -17,7 +17,7 @@ mod tags;
 
 pub use name::file_name;
 pub use remux::{audio_digest, webm_to_opus};
-pub use tags::{Cover, CreditTags, InfoTags, Tags, write_tags};
+pub use tags::{Cover, CreditTags, InfoTags, Tags, read_tags, write_tags};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

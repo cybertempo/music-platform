@@ -112,3 +112,38 @@ pub fn write_tags(path: &Path, tags: &Tags) -> Result<()> {
     file.save_to_path(path, WriteOptions::default())
         .map_err(|e| Error::Tags(e.to_string()))
 }
+
+/// What [`write_tags`] put in `path`, except the info, which every song's record has.
+pub fn read_tags(path: &Path) -> Result<Tags> {
+    let file = lofty::read_from_path(path).map_err(|e| Error::Tags(e.to_string()))?;
+    let Some(tag) = file.primary_tag() else {
+        return Ok(Tags::default());
+    };
+    let text = |key| {
+        let found = tag.get_string(key).map(str::to_owned);
+        found.filter(|s| !s.trim().is_empty())
+    };
+    // Joined names stay joined: writing them again gives the same text.
+    let names = |key| text(key).into_iter().collect::<Vec<_>>();
+    let mut credits = CreditTags {
+        singers: names(ItemKey::Performer),
+        composers: names(ItemKey::Composer),
+        lyricists: names(ItemKey::Lyricist),
+        others: text(ItemKey::Comment)
+            .map(|s| s.lines().map(str::to_owned).collect())
+            .unwrap_or_default(),
+        year: None,
+        genre: text(ItemKey::Genre),
+    };
+    if !credits.is_empty() {
+        credits.year =
+            text(ItemKey::RecordingDate).and_then(|d| d.get(..4).and_then(|y| y.parse().ok()));
+    }
+    let cover = tag.pictures().first();
+    Ok(Tags {
+        info: None,
+        cover: cover.and_then(|p| Cover::new(p.data().to_vec())),
+        lyrics: text(ItemKey::Lyrics),
+        credits: (!credits.is_empty()).then_some(credits),
+    })
+}
