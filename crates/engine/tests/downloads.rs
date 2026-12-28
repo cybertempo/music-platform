@@ -192,23 +192,22 @@ impl App {
     }
     /// Waits until nothing about the song is on its way.
     async fn settle(&self, id: &TrackId) {
-        until(|| {
-            let e = self.engine.saved_extras(id);
-            !e.is_empty()
-                && !e.iter().any(|(_, s)| {
-                    matches!(s, ExtraState::Missing { reason } if reason == missing::WAITING)
-                })
-        })
-        .await;
+        until(|| self.has_its_extras(id)).await;
     }
     /// Waits until every turned-off extra is out of the files.
     async fn rewritten(&self) {
-        let left = || {
-            self.engine
-                .library()
-                .setting::<Vec<TrackId>>("downloads.rewrites")
-        };
-        until(|| left().unwrap().is_none_or(|l| l.is_empty())).await;
+        until(|| self.nothing_to_rewrite()).await;
+    }
+    /// Whether the job that adds extras to a saved song is over.
+    fn has_its_extras(&self, id: &TrackId) -> bool {
+        let extras = self.engine.saved_extras(id);
+        let waits = |s: &ExtraState| matches!(s, ExtraState::Missing { reason } if reason == missing::WAITING);
+        !extras.is_empty() && !extras.iter().any(|(_, s)| waits(s))
+    }
+    fn nothing_to_rewrite(&self) -> bool {
+        let library = self.engine.library();
+        let left = library.setting::<Vec<TrackId>>("downloads.rewrites");
+        left.unwrap().is_none_or(|l| l.is_empty())
     }
     /// Another connection to the library, to make some writes fail.
     fn db(&self) -> rusqlite::Connection {
@@ -1080,6 +1079,19 @@ fn songs(dir: &Path) -> Vec<String> {
     all
 }
 
+/// What `all` lists once it has had `n` entries for a while, or after a few seconds.
+async fn settles_at(n: usize, all: impl Fn() -> Vec<String>) -> Vec<String> {
+    let mut steady = 0;
+    for _ in 0..500 {
+        steady = if all().len() == n { steady + 1 } else { 0 };
+        if steady == 25 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    all()
+}
+
 async fn kill_during(job: &str, strict: bool) {
     for n in 0.. {
         let mut app = App::started().await;
@@ -1109,12 +1121,23 @@ async fn kill_during(job: &str, strict: bool) {
                 let _ = app.engine.unsave(&t.id).await;
             }
         }
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        match job {
+            // These go on in the background.
+            "rewrite" => until(|| killed.load(SeqCst) || app.nothing_to_rewrite()).await,
+            "move" => {
+                let old = app.music();
+                until(|| killed.load(SeqCst) || songs(&old).is_empty()).await;
+            }
+            "save" => until(|| killed.load(SeqCst) || app.has_its_extras(&t.id)).await,
+            _ => {}
+        }
+        // Two copies of the app never run at once, so this one has to be done by now.
         let was_killed = killed.load(SeqCst);
         app.reopen_strict(strict);
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        let mut left = songs(&app.music());
-        left.extend(songs(&other));
+        let folders = [app.music(), other];
+        let all = || folders.iter().flat_map(|f| songs(f)).collect::<Vec<_>>();
+        // The start clears up in the background. Slow machines need longer for it.
+        let left = settles_at(usize::from(job != "remove"), all).await;
         let about = format!("{job}, killed at change {n}: {left:?}");
         if job == "remove" {
             assert!(left.is_empty(), "{about}");
@@ -1122,8 +1145,7 @@ async fn kill_during(job: &str, strict: bool) {
             // A save that was stopped may be gone, but saving again works.
             let path = app.save(&t).await;
             assert_eq!(digest(&path), original(), "{about}");
-            let mut left = songs(&app.music());
-            left.extend(songs(&other));
+            let left = settles_at(1, all).await;
             assert_eq!(left.len(), 1, "{about}, then {left:?}");
             assert_eq!(app.engine.saved_tracks(), std::slice::from_ref(&t.id));
             if job == "rewrite" {
