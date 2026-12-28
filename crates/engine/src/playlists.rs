@@ -194,7 +194,13 @@ impl Engine {
     pub(crate) fn refresh_followed(&self, v: &PlaylistView) {
         let kept = || -> Result<()> {
             let lib = self.library();
-            if lib.followed_playlist(&v.playlist.id)?.is_some() {
+            // One that came incomplete doesn't replace more songs with fewer.
+            let less = |stored: &PlaylistView| v.truncated && v.tracks.len() < stored.tracks.len();
+            if lib.followed_playlist(&v.playlist.id)?.is_some()
+                && !self
+                    .followed_playlist(&v.playlist.id)
+                    .is_some_and(|s| less(&s))
+            {
                 lib.follow_playlist(&v.playlist, &v.tracks)?;
             }
             Ok(())

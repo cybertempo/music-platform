@@ -747,8 +747,10 @@ async fn the_player_and_the_queue_agree_after_any_order() {
         a.play(&["a", "b", "c", "d"]).await;
         a.e.edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Radio))
             .unwrap();
+        let ended = Arc::new(Mutex::new(HashSet::new()));
         let jobs = (0..4_u64).map(|n| {
             let e = a.e.clone();
+            let ended = ended.clone();
             tokio::spawn(async move {
                 let mut seed = round * 4 + n + 1;
                 for _ in 0..12 {
@@ -769,7 +771,10 @@ async fn the_player_and_the_queue_agree_after_any_order() {
                             Ok(())
                         }
                         7 => match entry {
-                            Some(entry) => e.on_player_event(PlayerEvent::Ended { entry }).await,
+                            Some(entry) => {
+                                ended.lock().unwrap().insert(entry);
+                                e.on_player_event(PlayerEvent::Ended { entry }).await
+                            }
                             None => Ok(()),
                         },
                         _ => match entry {
@@ -790,8 +795,11 @@ async fn the_player_and_the_queue_agree_after_any_order() {
             .expect("it hangs");
         let agree = |a: &App| match a.heard() {
             None => true,
-            // The current song can't be played, and the one before it is silent.
-            Some((_, false)) if a.e.playback_state() == PlaybackState::Error => true,
+            // The current song can't be played, and the one before it is silent: paused, or
+            // over by itself, which needs no Pause.
+            Some((entry, playing)) if a.e.playback_state() == PlaybackState::Error => {
+                !playing || ended.lock().unwrap().contains(&entry)
+            }
             Some((entry, _)) => Some(entry) == a.e.queue_snapshot().current,
         };
         for _ in 0..50 {

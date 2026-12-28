@@ -18,7 +18,7 @@ use music_core::{
 
 use crate::media::HandleRole;
 use crate::queue::{Advance, Queue, Trigger};
-use crate::{Engine, MAX_AUTO_SKIPS, PlayState, lock, worth_retrying};
+use crate::{Engine, Heard, MAX_AUTO_SKIPS, PlayState, lock, worth_retrying};
 
 /// Proof of a decision, checked before acting on it later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -155,7 +155,7 @@ impl Engine {
         p.resume_at = None;
         p.finished = None;
         p.retries = 0;
-        p.listened = false;
+        p.heard = Heard::default();
         p.loading = true;
         if self.unload(p) {
             // The old song must not keep playing under the new title while the new

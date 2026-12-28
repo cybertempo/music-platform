@@ -880,11 +880,12 @@ class EngineCommands extends UnsupportedCommands {
     final q = query.trim();
     final kinds = _kinds(kind);
     if (kinds == null) return unsupported;
+    // Also for an empty search: what is still on its way must not fill the cleared page.
+    final seq = ++_searchSeq;
     if (q.isEmpty) {
       api.applySearch(const [], query: '', kind: kind, append: false);
       return const Ack();
     }
-    final seq = ++_searchSeq;
     api.setSearchLoading(q, kind);
     // Wait for typing to pause. A newer keystroke supersedes this search before
     // it reaches the provider, so only the finished query is searched and

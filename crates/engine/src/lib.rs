@@ -35,8 +35,8 @@ use tokio::sync::mpsc;
 
 pub use bus::{EventBus, Subscription};
 pub use commands::{
-    BROWSE_TIMEOUT, HomeView, MAX_COLLECTION_TRACKS, PERSONAL_SHELF_LEN, PlaylistView,
-    RESTART_THRESHOLD_MS, SEARCH_TIMEOUT, SourceResults,
+    BROWSE_TIMEOUT, COLLECTION_TIMEOUT, HomeView, MAX_COLLECTION_TRACKS, PERSONAL_SHELF_LEN,
+    PlaylistView, RESTART_THRESHOLD_MS, SEARCH_TIMEOUT, SourceResults,
 };
 pub use data_saver::{DataSaver, DataSaverMode, LATE_PRELOAD_MS, SAVER_MAX_KBPS};
 pub use downloads::{DownloadsStatus, MoveProgress, SongInfo};
@@ -67,8 +67,8 @@ struct PlayState {
     position_ms: u64,
     /// Re-resolves attempted for the current entry after a Forbidden error.
     retries: u8,
-    /// The current play has been written to the listening history.
-    listened: bool,
+    /// How much of the current song was heard. See [`Heard`].
+    heard: Heard,
     /// Playback intent. Every selection, skip, stop and removal bumps it; slow work
     /// for an older intent is dropped at the commit point instead of reaching the
     /// player or replacing the live proxy handle.
@@ -151,6 +151,8 @@ struct Inner {
     bus: EventBus,
     queue: Mutex<Queue>,
     play: Mutex<PlayState>,
+    /// Held while the session is read and written, so an older one never lands last.
+    session: Mutex<()>,
     pref: Mutex<AudioPreference>,
     player_tx: mpsc::UnboundedSender<PlayerCommand>,
     /// Held while checking the generation, swapping the Current handle and sending
@@ -240,7 +242,7 @@ impl Engine {
                     state: PlaybackState::Idle,
                     position_ms: 0,
                     retries: 0,
-                    listened: false,
+                    heard: Heard::default(),
                     generation: 0,
                     resume_at: None,
                     finished: None,
@@ -252,6 +254,7 @@ impl Engine {
                     paused_at: Request::default(),
                     wants_playing: false,
                 }),
+                session: Mutex::new(()),
                 pref: Mutex::new(AudioPreference::default()),
                 player_tx,
                 commit: tokio::sync::Mutex::new(()),
@@ -383,6 +386,7 @@ impl Engine {
         };
         self.emit(EngineEvent::QueueUpdated { revision: rev });
         self.after_queue_change();
+        self.save_session();
     }
 
     // ---- playback ----------------------------------------------------------
@@ -419,6 +423,9 @@ impl Engine {
             track,
             start_ms,
         } = turn;
+        // Saved before the lookup, which can take a while: an app closed meanwhile comes
+        // back with this song, not the one before.
+        self.save_session();
         let ready = {
             let mut p = lock(&self.inner.preload);
             if p.entry == Some(entry) {
@@ -615,6 +622,7 @@ impl Engine {
     }
 
     pub fn seek(&self, position_ms: u64) {
+        lock(&self.inner.play).heard.interrupted();
         self.send(PlayerCommand::Seek { position_ms });
     }
 
@@ -746,25 +754,17 @@ impl Engine {
         if let Some(own) = self.own_playlist(id)? {
             tracks = own.tracks;
         } else if let Some(source) = self.inner.registry.source(id.source()).cloned() {
-            let mut next = None;
-            loop {
-                let page = match source.playlist_tracks(id, next.as_ref()).await {
-                    Ok(p) => p,
-                    Err(e) => match self.followed_playlist(id) {
-                        Some(stored) => {
-                            tracing::info!(error = %e, "using the stored copy of a playlist");
-                            tracks = stored.tracks;
-                            break;
-                        }
-                        None => return Err(e),
-                    },
-                };
-                tracks.extend(page.items);
-                next = page.next;
-                if next.is_none() || tracks.len() >= FALLBACK_MAX_TRACKS {
-                    break;
-                }
-            }
+            tracks = match commands::playlist_songs(source.as_ref(), id, FALLBACK_MAX_TRACKS).await
+            {
+                Ok((tracks, _)) => tracks,
+                Err(e) => match self.followed_playlist(id) {
+                    Some(stored) => {
+                        tracing::info!(error = %e, "using the stored copy of a playlist");
+                        stored.tracks
+                    }
+                    None => return Err(e),
+                },
+            };
         } else {
             let mut found = None;
             for p in self.inner.registry.providers() {
@@ -936,6 +936,9 @@ impl Engine {
                         return Ok(()); // late event from a previous track
                     }
                     p.state = state;
+                    if state != PlaybackState::Playing {
+                        p.heard.interrupted();
+                    }
                     self.emit(EngineEvent::PlaybackStateChanged { state });
                 }
                 if state == PlaybackState::Paused {
@@ -943,9 +946,11 @@ impl Engine {
                 }
             }
             PlayerEvent::Position {
-                entry, position_ms, ..
+                entry,
+                position_ms,
+                sampled_at_unix_ms,
             } => {
-                let (first_listen, save, before) = {
+                let (heard_ms, save, before) = {
                     let q = lock(&self.inner.queue);
                     let mut p = lock(&self.inner.play);
                     if p.loading || q.current().map(|e| e.id) != Some(entry) {
@@ -953,15 +958,15 @@ impl Engine {
                     }
                     let before = std::mem::replace(&mut p.position_ms, position_ms);
                     let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
-                    let crossed = !p.listened && position_ms >= LISTEN_THRESHOLD_MS;
-                    p.listened |= crossed;
-                    (crossed, save, before)
+                    let playing = p.state == PlaybackState::Playing;
+                    let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
+                    (heard_ms, save, before)
                 };
                 if !self.may_preload(before) && self.may_preload(position_ms) {
                     self.sync_preload();
                 }
-                if first_listen {
-                    self.record_listen(position_ms);
+                if let Some(played_ms) = heard_ms {
+                    self.record_listen(played_ms);
                 }
                 if save {
                     self.save_session();
@@ -1063,7 +1068,7 @@ impl Engine {
         p.generation += 1;
         p.position_ms = 0;
         p.retries = 0;
-        p.listened = false;
+        p.heard = Heard::default();
         {
             let mut pre = lock(&self.inner.preload);
             if pre.entry == Some(entry) {
@@ -1090,6 +1095,38 @@ impl Engine {
 
 /// A song counts as listened to (history, "Recently played") after this much play.
 pub const LISTEN_THRESHOLD_MS: u64 = 30_000;
+
+/// How much of the current song was actually heard: position that moved on while music
+/// played, never faster than the time that passed. Where a song starts, seeking, pauses
+/// and buffering don't count.
+#[derive(Debug, Default)]
+struct Heard {
+    ms: u64,
+    /// This play has been written to the listening history.
+    recorded: bool,
+    /// Position and time of the previous report, while music plays on from it.
+    last: Option<(u64, u64)>,
+}
+
+impl Heard {
+    /// The player is at `position_ms`, as of `at` (unix ms). Returns the time heard when
+    /// that first makes it a listen.
+    fn sample(&mut self, playing: bool, position_ms: u64, at: u64) -> Option<u64> {
+        let last = std::mem::replace(&mut self.last, playing.then_some((position_ms, at)));
+        if let (true, Some((from, since))) = (playing, last) {
+            let moved = position_ms.saturating_sub(from);
+            self.ms += moved.min(at.saturating_sub(since));
+        }
+        let crossed = !self.recorded && self.ms >= LISTEN_THRESHOLD_MS;
+        self.recorded |= crossed;
+        crossed.then_some(self.ms)
+    }
+
+    /// Paused, buffering or seeking: what follows isn't measured from before it.
+    fn interrupted(&mut self) {
+        self.last = None;
+    }
+}
 
 impl Engine {
     fn record_listen(&self, played_ms: u64) {
@@ -1161,11 +1198,13 @@ impl Engine {
     /// it, or a restart) continues where the listener was. Only on this device.
     /// False if that failed; it is tried again with the next change.
     fn save_session(&self) -> bool {
-        let queue = lock(&self.inner.queue).clone();
-        let (position_ms, finished) = {
+        let _one = lock(&self.inner.session);
+        let (queue, position_ms, finished) = {
+            let q = lock(&self.inner.queue);
             let mut p = lock(&self.inner.play);
             p.saved_position_ms = p.position_ms;
-            (p.resume_at.unwrap_or(p.position_ms), p.finished)
+            let position_ms = p.resume_at.unwrap_or(p.position_ms);
+            (q.clone(), position_ms, p.finished)
         };
         let session = Session {
             queue,

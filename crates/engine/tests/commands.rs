@@ -139,12 +139,30 @@ impl MusicSource for Source {
             revision: None,
         })
     }
+
     /// An endless playlist: every page has 400 tracks and a next page.
     async fn playlist_tracks(
         &self,
-        _: &PlaylistId,
+        playlist: &PlaylistId,
         next: Option<&Continuation>,
     ) -> Result<Page<Track>> {
+        let at = next.map_or(0, |c| c.0.parse().unwrap());
+        let odd = |songs: &[&str], next: Option<usize>| {
+            Ok(Page {
+                items: songs.iter().map(|n| track("good", n)).collect(),
+                next: next.map(|n| Continuation(n.to_string())),
+            })
+        };
+        match (playlist.local(), at) {
+            ("empty-cycle", _) => return odd(&[], Some(1)),
+            ("empty-forever", at) => return odd(&[], Some(at + 1)),
+            ("stuck", 0) | ("gap", 0) => return odd(&["one"], Some(1)),
+            ("stuck", 1) => return odd(&["two"], Some(2)),
+            ("stuck", _) => return odd(&[], Some(2)),
+            ("gap", 1) => return odd(&[], Some(2)),
+            ("gap", _) => return odd(&["two"], None),
+            _ => {}
+        }
         let page: usize = next.map_or(0, |c| c.0.parse().unwrap());
         let items = (0..400)
             .map(|i| track(self.id.as_str(), &format!("pl-{page}-{i}")))
@@ -439,11 +457,17 @@ async fn thirty_seconds_of_play_counts_as_a_listen_once() {
     let PlayerCommand::Load { entry, .. } = next_load(&mut c).await else {
         panic!()
     };
-    for ms in [10_000, 31_000, 45_000] {
+    e.on_player_event(PlayerEvent::State {
+        entry: Some(entry),
+        state: PlaybackState::Playing,
+    })
+    .await
+    .unwrap();
+    for ms in [0, 10_000, 31_000, 45_000] {
         e.on_player_event(PlayerEvent::Position {
             entry,
             position_ms: ms,
-            sampled_at_unix_ms: 0,
+            sampled_at_unix_ms: 1_000_000 + ms,
         })
         .await
         .unwrap();
@@ -469,4 +493,64 @@ fn fresh_data_dir() -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
+}
+
+#[tokio::test]
+async fn a_playlist_that_gets_nowhere_ends() {
+    let (e, _c) = engine();
+    let open = async |name: &str| {
+        let id = PlaylistId::new(SourceId::new("good").unwrap(), name).unwrap();
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(5), e.playlist(&id));
+        answer.await.expect("it never ends")
+    };
+    // The same empty page again and again, or ever new empty ones: nothing to show.
+    for name in ["empty-cycle", "empty-forever"] {
+        let err = open(name).await.unwrap_err();
+        assert!(err.is_retryable(), "{name}: {err}");
+    }
+    // Songs, then nothing more: what came is shown as incomplete.
+    let view = open("stuck").await.unwrap();
+    assert_eq!((view.tracks.len(), view.truncated), (2, true));
+    // An empty page in between is fine.
+    let view = open("gap").await.unwrap();
+    assert_eq!((view.tracks.len(), view.truncated), (2, false));
+}
+
+#[tokio::test]
+async fn a_kept_playlist_doesnt_lose_songs_to_an_incomplete_answer() {
+    let (e, _c) = engine();
+    let id = PlaylistId::new(SourceId::new("good").unwrap(), "stuck").unwrap();
+    let playlist = e.playlist(&id).await.unwrap().playlist;
+    let stored = || e.library().followed_playlist(&id).unwrap().unwrap();
+    for (kept, after) in [(3, 3), (1, 2)] {
+        let songs: Vec<_> = (0..kept).map(|i| track("good", &i.to_string())).collect();
+        e.library().follow_playlist(&playlist, &songs).unwrap();
+        assert_eq!(e.playlist(&id).await.unwrap().tracks.len(), 2);
+        assert_eq!(stored().tracks.len(), after);
+    }
+}
+
+#[tokio::test]
+async fn the_tapped_place_plays_even_if_its_song_is_there_twice() {
+    let (e, _c) = engine();
+    let ids = [id("good:a"), id("good:b"), id("good:a")];
+    e.play_tracks(&ids, 2).await.unwrap();
+    let q = e.queue_snapshot();
+    assert_eq!(q.current, Some(q.entries[2].id));
+
+    // A song before it is missing.
+    let ids = [id("good:missing"), id("good:a"), id("good:b"), id("good:a")];
+    e.play_tracks(&ids, 3).await.unwrap();
+    let q = e.queue_snapshot();
+    assert_eq!(q.current, Some(q.entries[2].id));
+
+    // The tapped one is missing: the next one there is, or the first at the end.
+    let ids = [id("good:a"), id("good:missing"), id("good:b")];
+    e.play_tracks(&ids, 1).await.unwrap();
+    let q = e.queue_snapshot();
+    assert_eq!(q.current, Some(q.entries[1].id));
+    let ids = [id("good:a"), id("good:b"), id("good:missing")];
+    e.play_tracks(&ids, 2).await.unwrap();
+    let q = e.queue_snapshot();
+    assert_eq!(q.current, Some(q.entries[0].id));
 }

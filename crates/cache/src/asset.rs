@@ -63,6 +63,10 @@ pub(crate) struct Meta {
     pub(crate) identity: AssetIdentity,
     chunk_bytes: u64,
     pub(crate) done: Vec<bool>,
+    /// SHA-256 of each chunk as it was written. Progress from before this was kept has
+    /// none, and those chunks are fetched again.
+    #[serde(default)]
+    chunk_sha256: Vec<Option<String>>,
     first_chunk_sha256: Option<String>,
     sha256: Option<String>,
     published: bool,
@@ -75,15 +79,39 @@ impl Meta {
             identity,
             chunk_bytes,
             done: vec![false; n],
+            chunk_sha256: vec![None; n],
             first_chunk_sha256: None,
             sha256: None,
             published: false,
         }
     }
+
+    /// Whether all of the audio at `path` is still what was written. Reads all of it.
+    pub(crate) fn vouches_for(&self, path: &std::path::Path) -> std::io::Result<bool> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path)?;
+        let mut all = Sha256::new();
+        let mut pieces = Vec::with_capacity(self.done.len());
+        let mut piece = Vec::new();
+        while {
+            piece.clear();
+            file.by_ref()
+                .take(self.chunk_bytes)
+                .read_to_end(&mut piece)?
+                > 0
+        } {
+            all.update(&piece);
+            pieces.push(Some(hex(&Sha256::digest(&piece))));
+        }
+        Ok(self.chunk_sha256 == pieces || self.sha256 == Some(hex(&all.finalize())))
+    }
 }
 
 struct State {
     meta: Meta,
+    /// Chunks known to be intact on disk: written, or checked, since this was opened. The
+    /// app or the phone may have stopped in the middle of an earlier write.
+    intact: std::collections::HashSet<usize>,
     fetcher: Arc<dyn ChunkFetcher>,
     /// Bumped whenever the partial file starts over (a new or changed source).
     /// A chunk fetched under an older epoch belongs to the old file and is dropped,
@@ -95,6 +123,7 @@ impl State {
     /// Starts the partial file over for `identity`, dropping chunks still in flight.
     fn restart(&mut self, identity: AssetIdentity) {
         self.meta = Meta::fresh(identity, self.meta.chunk_bytes);
+        self.intact.clear();
         self.epoch += 1;
     }
 }
@@ -123,26 +152,29 @@ impl Asset {
         }
         tokio::fs::create_dir_all(&cfg.dir).await?;
         let (identity, fetcher) = source.open().await?;
-        let mut meta = match tokio::fs::read(meta_path(&cfg)).await {
+        let known = match tokio::fs::read(meta_path(&cfg)).await {
             Ok(raw) => serde_json::from_slice::<Meta>(&raw).ok(),
             Err(_) => None,
-        }
-        .filter(|m| m.identity == identity && m.chunk_bytes == cfg.chunk_bytes)
-        .unwrap_or_else(|| Meta::fresh(identity.clone(), cfg.chunk_bytes));
+        };
+        let another = known.as_ref().is_some_and(|m| m.identity != identity);
+        let mut meta = known
+            .filter(|m| m.identity == identity && m.chunk_bytes == cfg.chunk_bytes)
+            .unwrap_or_else(|| Meta::fresh(identity.clone(), cfg.chunk_bytes));
+        meta.chunk_sha256.resize(meta.done.len(), None);
 
         let fin = final_path(&cfg);
         let final_len = file_len(&fin).await;
         // A published file is trusted only if its checksum still matches the one
         // recorded when it was published (in the progress file, or the sidecar that
         // survives losing it). A same-length damaged file, or one published with no
-        // checksum on record, is discarded and fetched again.
-        let verified = if final_len == Some(identity.content_length) {
+        // checksum on record, is discarded and fetched again. So is one from another source.
+        let verified = if final_len == Some(identity.content_length) && !another {
             let expected = match meta.sha256.clone() {
                 Some(d) => Some(d),
                 None => tokio::fs::read_to_string(digest_path(&cfg))
                     .await
                     .ok()
-                    .map(|s| s.trim().to_owned()),
+                    .and_then(|s| recorded_digest(&s, &identity)),
             };
             match expected {
                 Some(want) => {
@@ -197,6 +229,7 @@ impl Asset {
             source,
             state: Mutex::new(State {
                 meta,
+                intact: Default::default(),
                 fetcher,
                 epoch: 0,
             }),
@@ -391,7 +424,8 @@ impl Asset {
         }
         // Record the checksum before the file appears under its final name, so a crash
         // at any point leaves either an unpublished part file or a verifiable one.
-        tokio::fs::write(digest_path(&self.cfg), &sha).await?;
+        let record = format!("{sha}\n{}\n", s.meta.identity.source_key);
+        tokio::fs::write(digest_path(&self.cfg), record).await?;
         s.meta.sha256 = Some(sha);
         write_meta(&self.cfg, &s.meta).await?;
         tokio::fs::rename(&part, &fin).await?;
@@ -417,14 +451,19 @@ impl Asset {
         };
         let _guard = lock.lock().await;
         let (start, end, fetcher, epoch) = {
-            let s = self.state.lock().await;
-            match s.meta.done.get(i) {
-                Some(true) => return Ok(()),
-                Some(false) => {}
-                None => return Err(CacheError::OutOfRange),
+            let mut s = self.state.lock().await;
+            let Some(done) = s.meta.done.get(i).copied() else {
+                return Err(CacheError::OutOfRange);
+            };
+            if done && (s.meta.published || s.intact.contains(&i)) {
+                return Ok(());
             }
             let start = i as u64 * s.meta.chunk_bytes;
             let end = (start + s.meta.chunk_bytes).min(s.meta.identity.content_length) - 1;
+            if done && self.is_intact(&s.meta, i, start, end).await {
+                s.intact.insert(i);
+                return Ok(());
+            }
             (start, end, s.fetcher.clone(), s.epoch)
         };
         let bytes = match fetcher.fetch(start, end).await {
@@ -439,7 +478,8 @@ impl Asset {
                 end - start + 1
             )));
         }
-        let digest = (i == 0).then(|| hex(&Sha256::digest(&bytes)));
+        let written = hex(&Sha256::digest(&bytes));
+        let digest = (i == 0).then(|| written.clone());
         if i == 0 {
             let mut early = self.head.lock().await;
             if early.as_ref().is_some_and(|e| !bytes.starts_with(e)) {
@@ -491,8 +531,29 @@ impl Asset {
             s.meta.first_chunk_sha256 = digest;
         }
         s.meta.done[i] = true;
+        s.meta.chunk_sha256[i] = Some(written);
+        s.intact.insert(i);
         write_meta(&self.cfg, &s.meta).await?;
         Ok(())
+    }
+
+    /// Whether chunk `i`, kept from an earlier run, is still what was written.
+    async fn is_intact(&self, meta: &Meta, i: usize, start: u64, end: u64) -> bool {
+        let Some(want) = meta.chunk_sha256.get(i).cloned().flatten() else {
+            return false;
+        };
+        let read = async {
+            let mut f = tokio::fs::File::open(part_path(&self.cfg)).await?;
+            f.seek(SeekFrom::Start(start)).await?;
+            let mut buf = vec![0u8; (end - start + 1) as usize];
+            f.read_exact(&mut buf).await?;
+            std::io::Result::Ok(buf)
+        };
+        let intact = read.await.is_ok_and(|b| hex(&Sha256::digest(&b)) == want);
+        if !intact {
+            tracing::warn!(asset = %self.cfg.id, chunk = i, "damaged on disk; fetching it again");
+        }
+        intact
     }
 
     /// Refreshes the source once. A different identity restarts the partial file;
@@ -540,6 +601,17 @@ fn meta_path(cfg: &AssetConfig) -> PathBuf {
 
 fn digest_path(cfg: &AssetConfig) -> PathBuf {
     cfg.dir.join(format!("{}.sha256", cfg.id))
+}
+
+/// The checksum in a published file's sidecar, unless it was published from another source.
+/// Sidecars from before the source was noted hold only the checksum.
+fn recorded_digest(sidecar: &str, identity: &AssetIdentity) -> Option<String> {
+    let mut lines = sidecar.lines();
+    let digest = lines.next()?.trim().to_owned();
+    match lines.next() {
+        Some(source) if source != identity.source_key => None,
+        _ => Some(digest),
+    }
 }
 
 /// SHA-256 of the whole file and of its first `first_len` bytes, read 1 MiB at a time.

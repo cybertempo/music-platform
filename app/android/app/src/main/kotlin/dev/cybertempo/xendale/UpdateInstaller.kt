@@ -13,9 +13,9 @@ import java.io.File
 /**
  * Hands a downloaded, already verified update to Android's own installer.
  *
- * Android always shows its confirmation screen, and it refuses the update unless
- * it's signed with the same key as the installed app, so a tampered file can't
- * replace the app.
+ * [UpdateCheck] first makes sure that it is a newer version of this app. Android
+ * always shows its confirmation screen, and it refuses the update unless it's signed
+ * with the same key as the installed app, so a tampered file can't replace the app.
  */
 object UpdateInstaller {
     private const val CHANNEL = "dev.cybertempo.xendale/update"
@@ -29,15 +29,26 @@ object UpdateInstaller {
                         result.error("bad_args", "path is required", null)
                         return@setMethodCallHandler
                     }
-                    result.success(install(activity, File(path)))
+                    try {
+                        result.success(install(activity, File(path)))
+                    } catch (e: Exception) {
+                        result.error("install_failed", e.message, null)
+                    }
                 }
                 else -> result.notImplemented()
             }
         }
     }
 
-    /** "started", or "needs_permission" after opening the "install unknown apps" switch. */
+    /**
+     * "started", "needs_permission" after opening the "install unknown apps" switch, or
+     * why the file was refused (see [UpdateCheck]).
+     */
     private fun install(activity: Activity, file: File): String {
+        // Only what the updater put in the app's own folder, which no other app can change.
+        val updates = File(activity.cacheDir, "updates").canonicalFile
+        if (file.canonicalFile.parentFile != updates) return "refused_unreadable"
+        UpdateCheck.refusal(activity, file)?.let { return it }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !activity.packageManager.canRequestPackageInstalls()
         ) {

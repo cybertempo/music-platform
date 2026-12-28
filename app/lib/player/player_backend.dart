@@ -39,6 +39,10 @@ class BackendError extends BackendEvent {
 abstract interface class PlayerBackend {
   Stream<BackendEvent> get events;
 
+  /// What [events] would say about playing and buffering now.
+  BackendStateChanged get state;
+
+  /// Completes when what it played before is gone: events after that are about [url].
   Future<void> open(String url, {Map<String, String> headers, Duration start, bool autoplay});
   Future<void> play();
   Future<void> pause();

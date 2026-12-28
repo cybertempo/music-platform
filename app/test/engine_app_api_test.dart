@@ -212,10 +212,12 @@ class FakePort implements EnginePort {
         );
   }
 
+  Completer<LyricsDto>? lyricsGate;
   LyricsDto? lyricsReply;
   @override
   Future<LyricsDto> lyrics(String trackId) async {
     check('lyrics $trackId');
+    if (lyricsGate != null) return lyricsGate!.future;
     return lyricsReply ??
         const LyricsDto(lines: [], sourceLabel: '', instrumental: false);
   }
@@ -724,6 +726,12 @@ class FakeBackend implements PlayerBackend {
   @override
   Stream<BackendEvent> get events => events$.stream;
   @override
+  BackendStateChanged get state => const BackendStateChanged(
+    playing: false,
+    buffering: false,
+    completed: false,
+  );
+  @override
   Future<void> setVolume(double v) async => volume = v;
   @override
   Future<void> setFade(double level) async {}
@@ -994,6 +1002,28 @@ void main() {
       expect(typing.recentSearches.current, ['gods plan']);
     },
   );
+
+  test('clearing the search drops what is still on its way', () async {
+    port.searchGate = Completer();
+    port.results = {
+      SearchKindDto.tracks: [
+        page('ytmusic', [SearchItemDto.track(t('old'))]),
+      ],
+    };
+    Future<Reply> search(String q) => api.commands.search(
+      commandId: q,
+      query: q,
+      kind: SearchKind.songs,
+    );
+    final first = search('old');
+    await settle();
+    await search('');
+    port.searchGate!.complete();
+    await first;
+    expect(api.search.current.query, '');
+    expect(api.searchTrackIds, isEmpty);
+    expect(api.recentSearches.current, isEmpty);
+  });
 
   test('an older search finishing late is dropped', () async {
     port.searchGate = Completer();
@@ -1494,6 +1524,33 @@ void main() {
     );
     expect((r as Rejected).reason, ErrorCode.blocked_by_provider);
     expect(api.album('ytmusic:x').current, isNull);
+  });
+
+  test('lyrics from before they were turned off and on are dropped', () async {
+    LyricsDto words(String s) => LyricsDto(
+      plain: s,
+      lines: [],
+      sourceLabel: '',
+      instrumental: false,
+    );
+    for (final fails in [false, true]) {
+      final id = 'ytmusic:$fails';
+      final gate = port.lyricsGate = Completer<LyricsDto>();
+      final read = api.lyrics(id);
+      api.setLyrics(false);
+      port.lyricsGate = null;
+      port.lyricsReply = words('new');
+      api.setLyrics(true);
+      await settle();
+      expect(read.current.plain, 'new');
+      fails ? gate.completeError('late') : gate.complete(words('old'));
+      await settle();
+      expect(read.current.plain, 'new');
+      // Nor does an old failure hold up or repeat the lookup.
+      final asked = port.calls.where((c) => c == 'lyrics $id').length;
+      api.lyrics(id);
+      expect(port.calls.where((c) => c == 'lyrics $id').length, asked);
+    }
   });
 
   test('lyrics are fetched once and fill in when found', () async {

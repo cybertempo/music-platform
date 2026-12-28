@@ -75,7 +75,8 @@ void main() {
     await api.commands.play(commandId: 'p', trackId: samples.first.trackId);
     await api.commands.resume(commandId: 'r');
     await settle();
-    expect(heard.last, (0.05, -12.0));
+    expect(heard.last.$1, closeTo(0.05, 0.04));
+    expect(heard.last.$2, -12.0);
     await api.commands.setVolume(commandId: 'v', volume: 50);
     await settle();
     expect(heard.last.$2, closeTo(-30.1, 0.1));
@@ -87,6 +88,62 @@ void main() {
     await api.commands.pause(commandId: 's');
     await settle();
     expect(heard.last, (0.0, null));
+  });
+
+  test('every bit of listening counts, at its own volume', () async {
+    final heard = <(double, double?)>[];
+    final w = LoudnessWatcher(
+      events,
+      api.playback,
+      (secs, db) => heard.add((secs, db)),
+      every: const Duration(minutes: 1), // Never reached.
+    );
+    addTearDown(w.dispose);
+    Future<void> wait(int ms) =>
+        Future<void>.delayed(Duration(milliseconds: ms));
+    double at(num db) => heard
+        .where((h) => h.$2 != null && (h.$2! - db).abs() < 0.2)
+        .fold(0, (sum, h) => sum + h.$1);
+    await api.commands.setVolume(commandId: 'v', volume: 100);
+    await api.commands.play(commandId: 'p', trackId: samples.first.trackId);
+    for (var i = 0; i < 4; i++) {
+      await api.commands.resume(commandId: 'r$i');
+      await wait(110);
+      await api.commands.pause(commandId: 's$i');
+      await wait(60); // Silence doesn't count.
+    }
+    expect(at(-12), inInclusiveRange(0.4, 0.62));
+    expect(heard.last, (0.0, null));
+
+    // The app's volume goes down, then the sound moves to another device.
+    heard.clear();
+    await api.commands.resume(commandId: 'r');
+    await wait(100);
+    await api.commands.setVolume(commandId: 'w', volume: 50);
+    await wait(100);
+    events.volume = -3;
+    events.changes$.add(buds);
+    await wait(100);
+    await api.commands.pause(commandId: 's');
+    await wait(10);
+    for (final db in [-12, -30.06, -21.06]) {
+      expect(at(db), closeTo(0.1, 0.05), reason: '$db dB in $heard');
+    }
+
+    // The system doesn't say how loud it is until later: the time isn't lost.
+    heard.clear();
+    events.broken = true;
+    events.changes$.add(speaker);
+    await api.commands.resume(commandId: 'q');
+    await wait(50);
+    events.changes$.add(speaker);
+    await wait(50);
+    events.broken = false;
+    events.changes$.add(buds);
+    await wait(20);
+    await api.commands.pause(commandId: 't');
+    await wait(10);
+    expect(at(-21.06), greaterThan(0.09));
   });
 
   test('malformed messages are ignored', () {

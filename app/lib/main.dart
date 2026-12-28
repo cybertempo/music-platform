@@ -86,10 +86,12 @@ Future<void> main() async {
   // Each output has its own headphone tuning. Desktop counts as one output for now.
   if (Platform.isAndroid) {
     final outputs = SystemOutputEvents();
-    unawaited(OutputWatcher(outputs, api.playback, api.setOutput).refresh());
+    // First, so it hears of a change before the engine switches to the new output: what
+    // was played until then belongs to the old one.
     if (api.has('loudness_warning')) {
       LoudnessWatcher(outputs, api.playback, api.onLoudness);
     }
+    unawaited(OutputWatcher(outputs, api.playback, api.setOutput).refresh());
   } else {
     api.setOutput((id: 'device', name: 'This device', kind: 'speaker'));
   }

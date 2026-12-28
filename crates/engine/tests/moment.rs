@@ -199,14 +199,22 @@ impl App {
     /// The current song plays past the point where it counts as heard.
     async fn hear(&self) {
         let entry = self.e.queue_snapshot().current.unwrap();
-        self.e
-            .on_player_event(PlayerEvent::Position {
-                entry,
-                position_ms: 40_000,
-                sampled_at_unix_ms: 0,
-            })
-            .await
-            .unwrap();
+        let state = PlaybackState::Playing;
+        let entry_state = PlayerEvent::State {
+            entry: Some(entry),
+            state,
+        };
+        self.e.on_player_event(entry_state).await.unwrap();
+        for position_ms in [0, 40_000] {
+            self.e
+                .on_player_event(PlayerEvent::Position {
+                    entry,
+                    position_ms,
+                    sampled_at_unix_ms: 1_000_000 + position_ms,
+                })
+                .await
+                .unwrap();
+        }
     }
     fn heard(&self) -> usize {
         self.e.library().history(None, 100).unwrap().len()

@@ -841,13 +841,21 @@ async fn a_playlist_still_waiting_when_the_moment_ends_belongs_to_it() {
     }
     assert_eq!(a.now(), "C1");
     let entry = a.entry("C1");
-    a.e.on_player_event(PlayerEvent::Position {
-        entry,
-        position_ms: 40000,
-        sampled_at_unix_ms: 0,
+    a.e.on_player_event(PlayerEvent::State {
+        entry: Some(entry),
+        state: PlaybackState::Playing,
     })
     .await
     .unwrap();
+    for position_ms in [0, 40_000] {
+        a.e.on_player_event(PlayerEvent::Position {
+            entry,
+            position_ms,
+            sampled_at_unix_ms: 1_000_000 + position_ms,
+        })
+        .await
+        .unwrap();
+    }
     let events = a.e.library().history(None, 100).unwrap();
     assert!(
         !events.iter().any(|e| e.event.track == track("C1").id),
