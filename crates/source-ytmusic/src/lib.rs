@@ -223,6 +223,7 @@ impl MusicSource for YtMusicSource {
             },
             top_tracks: a.tracks.iter().map(track).collect(),
             albums: Page::last(a.albums.iter().map(album).collect()),
+            similar: a.similar_artists.iter().map(artist).collect(),
         })
     }
 

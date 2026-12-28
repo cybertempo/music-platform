@@ -222,6 +222,37 @@ class UnsupportedCommands implements Commands {
   Future<Reply> refreshHome({required String commandId}) async => unsupported;
 
   @override
+  Future<Reply> setTasteLanguages({
+    required String commandId,
+    required List<String> codes,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> loadTasteArtists({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> searchTasteArtists({
+    required String commandId,
+    required String query,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> setTasteArtist({
+    required String commandId,
+    required String artistId,
+    required bool on,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> finishTasteSetup({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> skipTasteSetup({required String commandId}) async =>
+      unsupported;
+
+  @override
   Future<Reply> loadExplore({
     required String commandId,
     required String section,

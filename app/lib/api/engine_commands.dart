@@ -374,6 +374,59 @@ class EngineCommands extends UnsupportedCommands {
   Future<Reply> refreshHome({required String commandId}) =>
       loadHome(commandId: commandId);
 
+  @override
+  Future<Reply> setTasteLanguages({
+    required String commandId,
+    required List<String> codes,
+  }) => _run(() => api.tasteSetup.setLanguages(codes));
+
+  @override
+  Future<Reply> loadTasteArtists({required String commandId}) =>
+      _run(() => api.tasteSetup.load());
+
+  @override
+  Future<Reply> searchTasteArtists({
+    required String commandId,
+    required String query,
+  }) => _run(() => api.tasteSetup.search(query));
+
+  @override
+  Future<Reply> setTasteArtist({
+    required String commandId,
+    required String artistId,
+    required bool on,
+  }) => _run(() => api.tasteSetup.setArtist(artistId, on));
+
+  @override
+  Future<Reply> finishTasteSetup({required String commandId}) async {
+    final r = await _run(() => api.tasteSetup.end(skipped: false));
+    // The answers are saved: a home page that can't load now says so itself.
+    if (r is Ack) await loadHome(commandId: commandId);
+    return r;
+  }
+
+  @override
+  Future<Reply> skipTasteSetup({required String commandId}) =>
+      _run(() => api.tasteSetup.end(skipped: true));
+
+  @override
+  Future<Reply> setMixRatio({
+    required String commandId,
+    required int familiarPercent,
+  }) async {
+    if (familiarPercent < 0 || familiarPercent > 100) {
+      return const Rejected(ErrorCode.invalid);
+    }
+    final r = await _run(() {
+      _e.setFamiliarPercent(familiarPercent);
+      api.sessionValue.set(EngineAppApi.sessionView(familiarPercent));
+    });
+    if (r is Ack && api.home.current.isNotEmpty) {
+      unawaited(loadHome(commandId: commandId));
+    }
+    return r;
+  }
+
   // ---- albums, artists, playlists -------------------------------------------------
 
   Future<List<String>> _load(String kind, String id) async {
@@ -414,6 +467,7 @@ class EngineCommands extends UnsupportedCommands {
     final known = switch (kind) {
       'search' => api.searchTrackIds,
       'liked' => api.liked.toList(),
+      'homeShelf' => api.homeShelfTrackIds(id),
       'playlist' when id == offlineLibraryId => api.saved.toList(),
       'playlist' || 'album' => api.collectionTrackIds(kind, id),
       _ => null,

@@ -173,6 +173,9 @@ pub struct ArtistDetails {
     pub artist: Artist,
     pub top_tracks: Vec<Track>,
     pub albums: Page<Album>,
+    /// Artists the source calls similar, best first. Empty when it doesn't know.
+    #[serde(default)]
+    pub similar: Vec<Artist>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
