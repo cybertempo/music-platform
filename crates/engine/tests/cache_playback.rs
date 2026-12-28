@@ -349,3 +349,41 @@ async fn the_cache_limit_is_kept_after_a_restart() {
     }
     panic!("cache not trimmed: {:?}", cached_ids(dir.path()));
 }
+
+#[tokio::test]
+async fn reaching_a_preloaded_song_does_not_look_it_up_again() {
+    // Audit M6: the player can't take the gapless handoff yet, so the engine loads
+    // the next song when the current one ends. It must reuse the stream the preload
+    // already looked up instead of asking the extractor a second time.
+    let (_dir, engine, mut cmds, _origin, resolver) = setup(false).await;
+    let ids = engine.enqueue(vec![track("a"), track("b")]);
+    engine.play_entry(ids[0], 0).await.unwrap();
+    loop {
+        if let PlayerCommand::Preload { entry, .. } = cmds.0.recv().await.unwrap() {
+            assert_eq!(entry, ids[1]);
+            break;
+        }
+    }
+    assert_eq!(resolver.resolves.load(Ordering::SeqCst), 2);
+
+    engine
+        .on_player_event(PlayerEvent::Ended { entry: ids[0] })
+        .await
+        .unwrap();
+    let url = loop {
+        match next_load(&mut cmds).await {
+            PlayerCommand::Load {
+                entry,
+                location: StreamLocation::Proxied { url, .. },
+                ..
+            } if entry == ids[1] => break url,
+            _ => continue,
+        }
+    };
+    assert_eq!(player_get(&url, "bytes=0-9").await.0, 206);
+    assert_eq!(
+        resolver.resolves.load(Ordering::SeqCst),
+        2,
+        "no second lookup for the preloaded song"
+    );
+}

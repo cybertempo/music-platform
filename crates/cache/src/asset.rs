@@ -85,6 +85,18 @@ impl Meta {
 struct State {
     meta: Meta,
     fetcher: Arc<dyn ChunkFetcher>,
+    /// Bumped whenever the partial file starts over (a new or changed source).
+    /// A chunk fetched under an older epoch belongs to the old file and is dropped,
+    /// so two files are never spliced together.
+    epoch: u64,
+}
+
+impl State {
+    /// Starts the partial file over for `identity`, dropping chunks still in flight.
+    fn restart(&mut self, identity: AssetIdentity) {
+        self.meta = Meta::fresh(identity, self.meta.chunk_bytes);
+        self.epoch += 1;
+    }
 }
 
 /// One audio file being streamed, cached and possibly saved.
@@ -92,7 +104,8 @@ pub struct Asset {
     cfg: AssetConfig,
     source: Arc<dyn Source>,
     state: Mutex<State>,
-    chunk_locks: Vec<Mutex<()>>,
+    /// One lock per chunk, grown when the source changes to a longer file.
+    chunk_locks: std::sync::Mutex<Vec<Arc<Mutex<()>>>>,
     /// The first `head_bytes`, fetched once while chunk 0 is still on its way. The lock
     /// is held during the fetch, so concurrent starts share one request.
     head: Mutex<Option<Bytes>>,
@@ -174,11 +187,19 @@ impl Asset {
             }
         }
         write_meta(&cfg, &meta).await?;
-        let chunk_locks = (0..meta.done.len()).map(|_| Mutex::new(())).collect();
+        let chunk_locks = std::sync::Mutex::new(
+            (0..meta.done.len())
+                .map(|_| Arc::new(Mutex::new(())))
+                .collect(),
+        );
         Ok(Arc::new(Self {
             cfg,
             source,
-            state: Mutex::new(State { meta, fetcher }),
+            state: Mutex::new(State {
+                meta,
+                fetcher,
+                epoch: 0,
+            }),
             chunk_locks,
             head: Mutex::new(None),
             head_epoch: std::sync::atomic::AtomicU64::new(0),
@@ -208,9 +229,9 @@ impl Asset {
 
     /// Reads `len` bytes at `offset`, fetching missing chunks first.
     pub async fn read(&self, offset: u64, len: u64) -> Result<Bytes, CacheError> {
-        let (total, chunk) = {
+        let (total, chunk, epoch) = {
             let s = self.state.lock().await;
-            (s.meta.identity.content_length, s.meta.chunk_bytes)
+            (s.meta.identity.content_length, s.meta.chunk_bytes, s.epoch)
         };
         if len == 0 {
             return Ok(Bytes::new());
@@ -224,6 +245,11 @@ impl Asset {
         }
         let path = {
             let s = self.state.lock().await;
+            if s.epoch != epoch {
+                // The file changed while these chunks were filled, so the range could
+                // mix the two files.
+                return Err(CacheError::IdentityChanged);
+            }
             if s.meta.published {
                 final_path(&self.cfg)
             } else {
@@ -307,7 +333,7 @@ impl Asset {
     /// Fills every missing chunk, verifies the length and publishes the file atomically.
     /// Returns the published path.
     pub async fn save(&self) -> Result<PathBuf, CacheError> {
-        let n = self.chunk_locks.len();
+        let n = self.state.lock().await.meta.done.len();
         for i in 0..n {
             self.ensure_chunk(i).await?;
         }
@@ -360,16 +386,31 @@ impl Asset {
     }
 
     async fn ensure_chunk(&self, i: usize) -> Result<(), CacheError> {
-        let lock = self.chunk_locks.get(i).ok_or(CacheError::OutOfRange)?;
+        let lock = {
+            let n = self.state.lock().await.meta.done.len();
+            if i >= n {
+                return Err(CacheError::OutOfRange);
+            }
+            let mut locks = self
+                .chunk_locks
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            while locks.len() < n {
+                locks.push(Arc::new(Mutex::new(())));
+            }
+            locks[i].clone()
+        };
         let _guard = lock.lock().await;
-        let (start, end, fetcher) = {
+        let (start, end, fetcher, epoch) = {
             let s = self.state.lock().await;
-            if s.meta.done[i] {
-                return Ok(());
+            match s.meta.done.get(i) {
+                Some(true) => return Ok(()),
+                Some(false) => {}
+                None => return Err(CacheError::OutOfRange),
             }
             let start = i as u64 * s.meta.chunk_bytes;
             let end = (start + s.meta.chunk_bytes).min(s.meta.identity.content_length) - 1;
-            (start, end, s.fetcher.clone())
+            (start, end, s.fetcher.clone(), s.epoch)
         };
         let bytes = match fetcher.fetch(start, end).await {
             Ok(b) => b,
@@ -396,22 +437,33 @@ impl Asset {
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 drop(early);
                 let mut s = self.state.lock().await;
-                s.meta = Meta::fresh(s.meta.identity.clone(), s.meta.chunk_bytes);
+                let identity = s.meta.identity.clone();
+                s.restart(identity);
                 write_meta(&self.cfg, &s.meta).await?;
                 return Err(CacheError::IdentityChanged);
             }
         }
         if let Some(d) = &digest {
             let mut s = self.state.lock().await;
+            if s.epoch != epoch {
+                return Err(CacheError::IdentityChanged);
+            }
             if s.meta
                 .first_chunk_sha256
                 .as_ref()
                 .is_some_and(|known| known != d)
             {
-                s.meta = Meta::fresh(s.meta.identity.clone(), s.meta.chunk_bytes);
+                let identity = s.meta.identity.clone();
+                s.restart(identity);
                 write_meta(&self.cfg, &s.meta).await?;
                 return Err(CacheError::IdentityChanged);
             }
+        }
+        // Hold the state while writing, so a restart can't land between the epoch
+        // check and the write and leave old bytes in the new file.
+        let mut s = self.state.lock().await;
+        if s.epoch != epoch {
+            return Err(CacheError::IdentityChanged);
         }
         let mut f = tokio::fs::OpenOptions::new()
             .write(true)
@@ -420,7 +472,6 @@ impl Asset {
         f.seek(SeekFrom::Start(start)).await?;
         f.write_all(&bytes).await?;
         f.sync_data().await?;
-        let mut s = self.state.lock().await;
         if digest.is_some() {
             s.meta.first_chunk_sha256 = digest;
         }
@@ -436,8 +487,22 @@ impl Asset {
         {
             let mut s = self.state.lock().await;
             if identity != s.meta.identity {
-                s.meta = Meta::fresh(s.meta.identity.clone(), s.meta.chunk_bytes);
+                // The source now serves a different file. Adopt it, so the next attempt
+                // fetches the new file instead of failing against the old identity
+                // forever; this attempt still fails, because a player may hold bytes
+                // of the old file.
+                let part = tokio::fs::OpenOptions::new()
+                    .write(true)
+                    .open(part_path(&self.cfg))
+                    .await?;
+                part.set_len(identity.content_length).await?;
+                s.restart(identity);
+                s.fetcher = fetcher;
                 write_meta(&self.cfg, &s.meta).await?;
+                drop(s);
+                *self.head.lock().await = None;
+                self.head_epoch
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 return Err(CacheError::IdentityChanged);
             }
             s.fetcher = fetcher.clone();

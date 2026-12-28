@@ -92,6 +92,9 @@ class EngineAppApi implements AppApi {
   /// it is published again.
   static const positionTolerance = 300;
   final blocked = <String, int>{};
+
+  /// When each blocked song was blocked, in milliseconds since 1970.
+  final blockedAt = <String, int>{};
   QueueDto? queueDto;
   Status status = Status.idle;
   ErrorCode? errorCode;
@@ -143,6 +146,11 @@ class EngineAppApi implements AppApi {
     try {
       liked.addAll(port.likedTrackIds());
       saved.addAll(port.savedTrackIds());
+      for (final b in port.trackBlocks()) {
+        blocked[b.trackId] = b.blockId;
+        blockedAt[b.trackId] = b.createdAt;
+      }
+      publishBlocks();
       final prefs = jsonDecode(port.uiPrefsJson());
       if (prefs is Map<String, dynamic>) {
         uiPrefsValue.set(
@@ -357,6 +365,13 @@ class EngineAppApi implements AppApi {
   final _albums = <String, Value<Album?>>{};
   final _lyrics = <String, Value<Lyrics>>{};
   final _lyricsAsked = <String>{};
+  final _lyricsFailed = <String, ({int count, DateTime retryAt})>{};
+
+  /// The wait after a track's first failed lyrics lookup; it doubles with each
+  /// further failure, up to [lyricsRetryMax]. Screens rebuild often, so without a
+  /// wait a failing lookup would repeat on every rebuild.
+  Duration lyricsRetryBase = const Duration(seconds: 30);
+  static const lyricsRetryMax = Duration(minutes: 30);
   final _details = <String, Value<Details?>>{};
   final _detailsAsked = <String>{};
   final _artists = <String, Value<Artist?>>{};
@@ -872,7 +887,11 @@ class EngineAppApi implements AppApi {
   void publishBlocks() => blocksValue.set(
     Supported([
       for (final e in blocked.entries)
-        (blockId: '${e.value}', target: e.key, createdAt: 0),
+        (
+          blockId: '${e.value}',
+          target: e.key,
+          createdAt: blockedAt[e.key] ?? 0,
+        ),
     ]),
   );
 
@@ -1215,6 +1234,7 @@ class EngineAppApi implements AppApi {
     ({bool batteryOptimisation, bool notifications, bool localFiles})?
   >
   deviceHealth = fixed(null);
+
   /// Which features this build has. Internal: listeners never see this list.
   var enabled = const <String>{};
   bool has(String feature) => enabled.contains(feature);
@@ -1240,6 +1260,7 @@ class EngineAppApi implements AppApi {
     port.setLyricsEnabled(on);
     publishFeatures();
     _lyricsAsked.clear();
+    _lyricsFailed.clear();
     for (final MapEntry(key: id, value: v) in _lyrics.entries) {
       if (on) {
         lyrics(id);
@@ -1248,6 +1269,7 @@ class EngineAppApi implements AppApi {
       }
     }
   }
+
   @override
   late final Read<List<Plugin>> plugins = fixed(const []);
   @override
@@ -1541,17 +1563,32 @@ class EngineAppApi implements AppApi {
   );
 
   /// Empty at first; filled when the engine finds the words (stored ones come back
-  /// at once). A failed lookup is asked again the next time the lyrics are read.
+  /// at once). A failed lookup is asked again on a later read, after a wait that
+  /// grows with each failure (see [lyricsRetryBase]).
   @override
   Read<Lyrics> lyrics(String trackId) {
     final v = _lyrics.putIfAbsent(trackId, () => Value<Lyrics>(noLyrics));
+    final failed = _lyricsFailed[trackId];
+    if (failed != null && DateTime.now().isBefore(failed.retryAt)) return v;
     if (_lyricsAsked.add(trackId)) {
       port
           .lyrics(trackId)
           .then(
-            // Lyrics may have been turned off while this was being looked up.
-            (d) => _lyricsAsked.contains(trackId) ? v.set(lyricsView(d)) : null,
-            onError: (Object _) => _lyricsAsked.remove(trackId),
+            (d) {
+              _lyricsFailed.remove(trackId);
+              // Lyrics may have been turned off while this was being looked up.
+              if (_lyricsAsked.contains(trackId)) v.set(lyricsView(d));
+            },
+            onError: (Object _) {
+              _lyricsAsked.remove(trackId);
+              final count = (_lyricsFailed[trackId]?.count ?? 0) + 1;
+              var wait = lyricsRetryBase * (1 << (count - 1).clamp(0, 16));
+              if (wait > lyricsRetryMax) wait = lyricsRetryMax;
+              _lyricsFailed[trackId] = (
+                count: count,
+                retryAt: DateTime.now().add(wait),
+              );
+            },
           );
     }
     return v;

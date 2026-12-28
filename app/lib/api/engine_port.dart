@@ -115,6 +115,9 @@ abstract interface class EnginePort {
   int blockTrack(String trackId);
   void unblock(int blockId);
 
+  /// The blocked songs kept in the library, oldest first.
+  List<({String trackId, int blockId, int createdAt})> trackBlocks();
+
   String uiPrefsJson();
   void setUiPref(String key, String? valueJson);
 
@@ -290,6 +293,15 @@ class FrbEnginePort implements EnginePort {
   int blockTrack(String trackId) => rust.blockTrack(trackId: trackId).toInt();
   @override
   void unblock(int blockId) => rust.unblock(blockId: blockId);
+  @override
+  List<({String trackId, int blockId, int createdAt})> trackBlocks() => [
+    for (final b in rust.trackBlocks())
+      (
+        trackId: b.trackId,
+        blockId: b.blockId.toInt(),
+        createdAt: b.createdAt.toInt(),
+      ),
+  ];
 
   @override
   String uiPrefsJson() => rust.uiPrefsJson();

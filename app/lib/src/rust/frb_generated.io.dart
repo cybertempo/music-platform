@@ -249,6 +249,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SourceResultsDto> dco_decode_list_source_results_dto(dynamic raw);
 
   @protected
+  List<TrackBlockDto> dco_decode_list_track_block_dto(dynamic raw);
+
+  @protected
   List<TrackDto> dco_decode_list_track_dto(dynamic raw);
 
   @protected
@@ -362,6 +365,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SourceResultsDto dco_decode_source_results_dto(dynamic raw);
+
+  @protected
+  TrackBlockDto dco_decode_track_block_dto(dynamic raw);
 
   @protected
   TrackDto dco_decode_track_dto(dynamic raw);
@@ -664,6 +670,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TrackBlockDto> sse_decode_list_track_block_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TrackDto> sse_decode_list_track_dto(SseDeserializer deserializer);
 
   @protected
@@ -791,6 +802,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SourceResultsDto sse_decode_source_results_dto(SseDeserializer deserializer);
+
+  @protected
+  TrackBlockDto sse_decode_track_block_dto(SseDeserializer deserializer);
 
   @protected
   TrackDto sse_decode_track_dto(SseDeserializer deserializer);
@@ -1172,6 +1186,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_track_block_dto(
+    List<TrackBlockDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_track_dto(List<TrackDto> self, SseSerializer serializer);
 
   @protected
@@ -1338,6 +1358,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SourceResultsDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_track_block_dto(TrackBlockDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_track_dto(TrackDto self, SseSerializer serializer);

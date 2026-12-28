@@ -57,6 +57,15 @@ impl From<core::Error> for BridgeError {
     }
 }
 
+/// A blocked song, as kept in the library.
+#[derive(Debug, Clone)]
+pub struct TrackBlockDto {
+    pub block_id: i64,
+    pub track_id: String,
+    /// Milliseconds since 1970.
+    pub created_at: i64,
+}
+
 #[derive(Debug, Clone)]
 pub struct TrackDto {
     pub id: String,
