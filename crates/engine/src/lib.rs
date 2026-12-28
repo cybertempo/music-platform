@@ -12,6 +12,7 @@
 pub mod bus;
 pub mod cadence;
 mod commands;
+mod data_saver;
 mod media;
 pub mod moment;
 pub mod queue;
@@ -33,6 +34,7 @@ pub use commands::{
     BROWSE_TIMEOUT, HomeView, MAX_COLLECTION_TRACKS, PERSONAL_SHELF_LEN, PlaylistView,
     RESTART_THRESHOLD_MS, SEARCH_TIMEOUT, SourceResults,
 };
+pub use data_saver::{DataSaver, DataSaverMode, LATE_PRELOAD_MS, SAVER_MAX_KBPS};
 pub use media::HandleRole;
 pub use moment::{ActiveMoment, MomentKind};
 pub use music_library::Library;
@@ -139,6 +141,7 @@ struct Inner {
     /// Held while the taste settings are read, changed and written back.
     taste: Mutex<()>,
     moment: moment::Runtime,
+    data_saver: data_saver::Runtime,
 }
 
 /// Cheap to clone; all clones share state.
@@ -225,8 +228,10 @@ impl Engine {
                 radio: tokio::sync::Mutex::new(RadioCursor::default()),
                 taste: Mutex::new(()),
                 moment: Default::default(),
+                data_saver: Default::default(),
             }),
         };
+        engine.load_data_saver();
         let warm = engine.clone();
         runtime::spawn(async move { warm.inner.registry.warm_up_resolvers().await });
         (engine, PlayerCommands(rx))
@@ -472,7 +477,10 @@ impl Engine {
         if let Some(path) = self.saved_file(id) {
             return Ok(Prepared::Saved(path));
         }
-        let pref = lock(&self.inner.pref).clone();
+        if let Some(path) = self.copy_without_network(id).await {
+            return Ok(Prepared::Saved(path));
+        }
+        let pref = self.streaming_preference();
         let stream = self.inner.registry.resolve(id, &pref).await?;
         if !media::Media::wants(&stream) {
             return Ok(Prepared::Remote(stream));
@@ -910,8 +918,12 @@ impl Engine {
                     .map(|e| (id, e.track.id.clone()))
             })
         };
-        let generation = {
+        let position_ms = lock(&self.inner.play).position_ms;
+        let early = !self.may_preload(position_ms);
+        let (generation, want) = {
             let mut p = lock(&self.inner.preload);
+            // Too early for a new preload; one already made stays if it still fits.
+            let want = want.filter(|w| !early || p.entry == Some(w.0));
             if p.entry == want.as_ref().map(|w| w.0) {
                 return;
             }
@@ -922,7 +934,7 @@ impl Engine {
             p.ready = None;
             p.generation += 1;
             p.entry = want.as_ref().map(|w| w.0);
-            p.generation
+            (p.generation, want)
         };
         let Some((entry, track)) = want else { return };
         let me = self.clone();
@@ -964,6 +976,15 @@ impl Engine {
         });
     }
 
+    /// Clears the preload, here and in the player.
+    fn drop_preload(&self) {
+        let made = lock(&self.inner.preload).entry.is_some();
+        self.forget_preload();
+        if made {
+            self.send(PlayerCommand::ClearPreload);
+        }
+    }
+
     /// Forgets the preload without telling the player, for commands that already
     /// drop it (Load, Stop).
     fn forget_preload(&self) {
@@ -992,14 +1013,17 @@ impl Engine {
             PlayerEvent::Position {
                 entry, position_ms, ..
             } if Some(entry) == current => {
-                let (first_listen, save) = {
+                let (first_listen, save, before) = {
                     let mut p = lock(&self.inner.play);
-                    p.position_ms = position_ms;
+                    let before = std::mem::replace(&mut p.position_ms, position_ms);
                     let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
                     let crossed = !p.listened && position_ms >= LISTEN_THRESHOLD_MS;
                     p.listened |= crossed;
-                    (crossed, save)
+                    (crossed, save, before)
                 };
+                if !self.may_preload(before) && self.may_preload(position_ms) {
+                    self.sync_preload();
+                }
                 if first_listen {
                     self.record_listen(position_ms);
                 }

@@ -59,10 +59,10 @@ pub struct Progress {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Meta {
-    identity: AssetIdentity,
+pub(crate) struct Meta {
+    pub(crate) identity: AssetIdentity,
     chunk_bytes: u64,
-    done: Vec<bool>,
+    pub(crate) done: Vec<bool>,
     first_chunk_sha256: Option<String>,
     sha256: Option<String>,
     published: bool,

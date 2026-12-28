@@ -17,6 +17,7 @@ import 'api/engine_port.dart' show FrbEnginePort;
 import 'artwork.dart';
 import 'platform/audio_focus.dart';
 import 'platform/audio_output.dart';
+import 'platform/connection.dart';
 import 'platform/beep_player.dart';
 import 'platform/media_session.dart';
 import 'platform/crash_log.dart';
@@ -57,6 +58,10 @@ Future<void> main() async {
     pickFolder: pickFolder,
     openSetting: Platform.isAndroid ? (_) => openAppSettings() : null,
   )..start();
+  // Data saver's "on mobile data". Desktop systems don't say, so there it isn't offered.
+  if (Platform.isAndroid) {
+    unawaited(api.dataSaverControl.follow(SystemConnectionEvents()));
+  }
   // Notification, lock screen and background playback (Android). Playback
   // still works in the app if the system refuses the service.
   await MediaSession.start(api.playback, api.commands).catchError((Object e) {
@@ -184,14 +189,17 @@ Set<UiCapability> capabilities(bool Function(String feature) has) => {
 };
 
 class MusicApp extends StatelessWidget {
-  const MusicApp({super.key, required this.api});
+  MusicApp({super.key, required this.api});
   final EngineAppApi api;
+  late final _covers = Covers(() => api.dataSaver.current.active);
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: appName,
     debugShowCheckedModeBanner: false,
     theme: skin(Brightness.dark),
-    home: LumaShell(Luma(api, artwork, capabilities: capabilities(api.has))),
+    home: LumaShell(
+      Luma(api, _covers.draw, capabilities: capabilities(api.has)),
+    ),
   );
 }

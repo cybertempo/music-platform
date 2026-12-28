@@ -125,6 +125,15 @@ impl Media {
         stream.content_length.is_some() && stream.fetch != FetchStrategy::Whole
     }
 
+    /// A copy of `track` the cache holds in full, in any format.
+    pub(crate) async fn complete_copy(&self, track: &TrackId) -> Option<PathBuf> {
+        let (dir, prefix) = (self.dir.clone(), hex(&format!("{track}|")));
+        tokio::task::spawn_blocking(move || music_cache::complete_copy(&dir, &prefix))
+            .await
+            .ok()
+            .flatten()
+    }
+
     /// Opens (or reuses) the asset for `track` in this format.
     pub(crate) async fn asset(
         &self,
@@ -271,7 +280,10 @@ impl Source for ResolverSource {
 
 /// Stable, filesystem-safe asset ID for a track in one format.
 fn asset_id(track: &TrackId, stream: &ResolvedStream) -> String {
-    let raw = format!("{track}|{}", format_key(stream));
+    hex(&format!("{track}|{}", format_key(stream)))
+}
+
+fn hex(raw: &str) -> String {
     raw.bytes().map(|b| format!("{b:02x}")).collect()
 }
 

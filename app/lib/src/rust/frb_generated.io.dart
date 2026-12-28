@@ -5,6 +5,7 @@
 
 import 'api/browse.dart';
 import 'api/commands.dart';
+import 'api/data_saver.dart';
 import 'api/dto.dart';
 import 'api/engine.dart';
 import 'api/host.dart';
@@ -142,6 +143,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreditsDto dco_decode_credits_dto(dynamic raw);
+
+  @protected
+  DataSaverDto dco_decode_data_saver_dto(dynamic raw);
+
+  @protected
+  DataSaverModeDto dco_decode_data_saver_mode_dto(dynamic raw);
 
   @protected
   EndBehaviourDto dco_decode_end_behaviour_dto(dynamic raw);
@@ -565,6 +572,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreditsDto sse_decode_credits_dto(SseDeserializer deserializer);
+
+  @protected
+  DataSaverDto sse_decode_data_saver_dto(SseDeserializer deserializer);
+
+  @protected
+  DataSaverModeDto sse_decode_data_saver_mode_dto(SseDeserializer deserializer);
 
   @protected
   EndBehaviourDto sse_decode_end_behaviour_dto(SseDeserializer deserializer);
@@ -1083,6 +1096,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_credits_dto(CreditsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_data_saver_dto(DataSaverDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_data_saver_mode_dto(
+    DataSaverModeDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_end_behaviour_dto(
