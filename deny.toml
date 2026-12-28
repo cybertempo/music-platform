@@ -1,0 +1,51 @@
+# cargo-deny: known security holes, licences and where crates come from.
+# Run: cargo deny check
+
+[graph]
+all-features = false
+
+[advisories]
+ignore = [
+    # rquickjs-sys (via rustypipe) bundles a QuickJS with use-after-free bugs. rustypipe
+    # only runs JavaScript in its player/stream deobfuscator; this app uses rustypipe for
+    # browsing only (source-ytmusic never calls player()), so the code never runs.
+    # Revisit when rustypipe moves to rquickjs 0.15+, or if streams ever use rustypipe.
+    { id = "RUSTSEC-2026-0709", reason = "QuickJS only runs in rustypipe's stream deobfuscator, which the app never calls" },
+]
+
+[licenses]
+# The app is GPL-3.0, so every licence here must be compatible with it.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# rustypipe declares the deprecated "GPL-3.0" identifier; its
+# LICENSE file is the GPL v3, the same licence as this app.
+exceptions = [
+    { allow = ["GPL-3.0"], crate = "rustypipe" },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# The workspace's own crates refer to each other by path.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
