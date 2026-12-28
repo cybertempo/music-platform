@@ -374,3 +374,18 @@ async fn loud_music_warns_on_headphones_and_counts_the_tuning() {
     s.set_warnings(false, 85.0);
     assert_eq!(play(0.0).warning, None);
 }
+
+#[tokio::test]
+async fn a_hearing_check_ends_when_the_output_is_a_speaker_after_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let (s, _) = service(dir.path()).await;
+    s.set_output(out("Buds One"));
+    s.start_check(1).unwrap();
+    s.set_speaker(true).unwrap();
+    assert!(s.view().check.is_none());
+    // An answer to the last beep comes too late, and it stays over.
+    assert!(s.answer_check(true).is_err());
+    s.set_speaker(false).unwrap();
+    assert!(s.view().check.is_none());
+    s.start_check(2).unwrap();
+}
