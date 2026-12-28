@@ -1400,9 +1400,11 @@ dependencies = [
  "music-cache",
  "music-core",
  "music-library",
+ "music-recommend",
  "reqwest",
  "serde",
  "serde_json",
+ "source-ytmusic",
  "tempfile",
  "thiserror",
  "tokio",
@@ -1432,6 +1434,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "music-recommend"
+version = "0.1.0"
+dependencies = [
+ "music-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1960,6 +1971,7 @@ dependencies = [
  "music-engine",
  "music-enricher",
  "music-library",
+ "music-recommend",
  "music-tuning",
  "resolver-host",
  "resolver-ytdlp",

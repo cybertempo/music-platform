@@ -31,6 +31,8 @@ Only a real personal choice gets a setting in the app, next to the thing it chan
 | Setting | Read | Command |
 |---|---|---|
 | Lyrics | `features` (id `lyrics`) | `setFeature` |
+| Languages and favourite artists | `taste` | `setTasteLanguages`, `setTasteArtist` |
+| Familiar or new songs in "Made for you" | `session` | `setMixRatio` |
 | Headphone tuning, per device | `tuning` | `setTuningEnabled` |
 | Loud-volume warning | `loudness` | `setLoudnessWarnings` |
 
