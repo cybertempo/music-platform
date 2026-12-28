@@ -17,6 +17,7 @@ pub mod queue;
 pub mod registry;
 pub mod runtime;
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use music_core::{
@@ -122,6 +123,8 @@ struct Inner {
     queue: Mutex<Queue>,
     play: Mutex<PlayState>,
     pref: Mutex<AudioPreference>,
+    /// The filters playing now, by id.
+    filters: Mutex<BTreeMap<String, Arc<dyn AudioFilter>>>,
     player_tx: mpsc::UnboundedSender<PlayerCommand>,
     /// Held while checking the generation, swapping the Current handle and sending
     /// Load, so two commits can never interleave.
@@ -210,6 +213,7 @@ impl Engine {
                     wants_playing: false,
                 }),
                 pref: Mutex::new(AudioPreference::default()),
+                filters: Mutex::default(),
                 player_tx,
                 commit: tokio::sync::Mutex::new(()),
                 preload: Mutex::new(Preload::default()),
@@ -253,9 +257,17 @@ impl Engine {
         let _ = self.inner.player_tx.send(cmd);
     }
 
-    /// Replaces the player's filter chain. It stays in place across songs.
-    pub fn set_filters(&self, filters: &[&dyn AudioFilter]) -> Result<()> {
-        let af = compose_af(filters, &FilterContext::default())?;
+    /// Puts `filter` in the player's chain, replacing the one with the same id. Filters
+    /// with other ids stay, so features that change the sound don't know about each
+    /// other. The chain stays in place across songs.
+    pub fn set_filter(&self, filter: Arc<dyn AudioFilter>) -> Result<()> {
+        // Held until the chain is sent, so two changes reach the player in order.
+        let mut all = lock(&self.inner.filters);
+        let mut next = all.clone();
+        next.insert(filter.id().to_owned(), filter);
+        let chain: Vec<&dyn AudioFilter> = next.values().map(AsRef::as_ref).collect();
+        let af = compose_af(&chain, &FilterContext::default())?;
+        *all = next;
         self.send(PlayerCommand::SetFilters { af });
         Ok(())
     }

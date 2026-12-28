@@ -244,7 +244,23 @@ typedef Eq = ({
   double preampDb,
   bool autoHeadroom,
   bool bypass,
+
+  /// The selected output's own profile; empty when it uses the shared curve.
   String perOutputProfile,
+
+  /// How far everything is turned down while the equalizer plays: the preamp, or
+  /// more when auto headroom needs it.
+  double appliedPreampDb,
+
+  /// Auto headroom is off and the preamp isn't low enough: loud songs can distort.
+  bool mayDistort,
+
+  /// The Custom curve has changes that `saveCustomEq` would keep.
+  bool unsaved,
+
+  /// What the ten bands do together, from 20 Hz to 20 kHz, evenly spaced on a
+  /// logarithmic axis. Without the preamp.
+  List<({double hz, double db})> response,
 });
 typedef Session = ({
   bool privateMode,

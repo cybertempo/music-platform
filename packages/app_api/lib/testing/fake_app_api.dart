@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import '../app_api.dart';
 
@@ -1572,29 +1573,63 @@ class FakeAppApi implements AppApi {
     String? output,
   }) {
     final e = eq.current;
-    _eq.emit((
-      enabled: enabled ?? e.enabled,
-      presetNames: _profiles.keys.toList(),
-      activeProfile: name ?? e.activeProfile,
-      bandGains: List.unmodifiable(bands ?? e.bandGains),
-      preampDb: preamp ?? e.preampDb,
-      autoHeadroom: headroom ?? e.autoHeadroom,
-      bypass: bypass ?? e.bypass,
-      perOutputProfile: output ?? e.perOutputProfile,
-    ));
+    _eq.emit(
+      _eqWith(
+        enabled: enabled ?? e.enabled,
+        name: name ?? e.activeProfile,
+        bands: bands ?? e.bandGains,
+        preamp: preamp ?? e.preampDb,
+        headroom: headroom ?? e.autoHeadroom,
+        bypass: bypass ?? e.bypass,
+        output: output ?? e.perOutputProfile,
+      ),
+    );
     return ack;
   }
 
-  late final _eq = _value<Eq>((
-    enabled: false,
-    presetNames: _profiles.keys.toList(),
-    activeProfile: 'Flat',
-    bandGains: List<double>.filled(10, 0),
-    preampDb: 0.0,
-    autoHeadroom: true,
-    bypass: false,
-    perOutputProfile: 'Flat',
-  ));
+  /// The headroom and curve are close to the engine's, not the same.
+  Eq _eqWith({
+    bool enabled = false,
+    String name = 'Flat',
+    required List<double> bands,
+    double preamp = 0,
+    bool headroom = true,
+    bool bypass = false,
+    String output = '',
+  }) {
+    final needed = bands.fold<double>(0, max);
+    final applied = headroom ? min(preamp, -needed) : preamp;
+    final saved = _profiles['Custom'];
+    return (
+      enabled: enabled,
+      presetNames: _profiles.keys.toList(),
+      activeProfile: name,
+      bandGains: List.unmodifiable(bands),
+      preampDb: preamp,
+      autoHeadroom: headroom,
+      bypass: bypass,
+      perOutputProfile: output,
+      appliedPreampDb: applied,
+      mayDistort: enabled && -applied < needed,
+      unsaved:
+          name == 'Custom' &&
+          (saved == null ||
+              [for (var i = 0; i < 10; i++) i]
+                  .any((i) => saved[i] != bands[i])),
+      response: [
+        for (var i = 0; i <= 60; i++)
+          (
+            hz: 20 * pow(1000, i / 60).toDouble(),
+            db: [
+              for (final (b, g) in bands.indexed)
+                g * exp(-pow(i / 60 * 9.97 - b - 0.63, 2)),
+            ].fold<double>(0, (a, b) => a + b),
+          ),
+      ],
+    );
+  }
+
+  late final _eq = _value<Eq>(_eqWith(bands: List<double>.filled(10, 0)));
   final _words = <String, _Value<Lyrics>>{};
   _Value<Lyrics> _lines(String trackId) => _words.putIfAbsent(
     trackId,
@@ -3199,7 +3234,7 @@ class _Commands implements Commands {
     required String commandId,
     required bool enabled,
   }) async {
-    return f._tune(enabled: enabled);
+    return f._tune(enabled: enabled, bypass: false);
   }
 
   @override
@@ -3208,7 +3243,12 @@ class _Commands implements Commands {
     required String name,
   }) async {
     if (!f._profiles.containsKey(name)) return invalid;
-    return f._tune(enabled: true, name: name, bands: f._profiles[name]);
+    return f._tune(
+      enabled: true,
+      name: name,
+      bands: f._profiles[name],
+      bypass: false,
+    );
   }
 
   @override
@@ -3225,12 +3265,12 @@ class _Commands implements Commands {
       return invalid;
     final bands = [...f.eq.current.bandGains];
     bands[index] = gainDb;
-    return f._tune(enabled: true, name: 'Custom', bands: bands);
+    return f._tune(enabled: true, name: 'Custom', bands: bands, bypass: false);
   }
 
   @override
   Future<Reply> saveCustomEq({required String commandId}) async {
-    f._profiles['Custom'] = f.eq.current.bandGains;
+    f._profiles['Custom'] = [...f.eq.current.bandGains];
     return f._tune(name: 'Custom');
   }
 
@@ -3256,7 +3296,7 @@ class _Commands implements Commands {
     required String commandId,
     required bool on,
   }) async {
-    return f._tune(bypass: on);
+    return f._tune(bypass: on && f.eq.current.enabled);
   }
 
   @override
@@ -3267,17 +3307,28 @@ class _Commands implements Commands {
   }) async {
     final s = f.outputs.current;
     if (outputId != s.selected) return invalid;
+    // Empty: back to the shared curve, which the fake doesn't keep apart.
+    final shown = profile.isEmpty ? f.eq.current.activeProfile : profile;
+    if (!f._profiles.containsKey(shown) &&
+        shown != f.eq.current.activeProfile) {
+      return invalid;
+    }
     f._outputs.emit((
       selected: s.selected,
       available: [
         for (final o in s.available)
           if (o.id == outputId)
-            (id: o.id, name: o.name, kind: o.kind, eqProfile: profile)
+            (id: o.id, name: o.name, kind: o.kind, eqProfile: shown)
           else
             o,
       ],
     ));
-    return f._tune(output: profile);
+    return f._tune(
+      output: profile,
+      name: shown,
+      bands: f._profiles[shown],
+      bypass: false,
+    );
   }
 
   @override

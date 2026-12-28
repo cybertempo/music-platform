@@ -10,6 +10,7 @@ import 'api/browse.dart';
 import 'api/commands.dart';
 import 'api/dto.dart';
 import 'api/engine.dart';
+import 'api/equalizer.dart';
 import 'api/host.dart';
 import 'api/info.dart';
 import 'api/local.dart';
@@ -46,6 +47,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<EngineEventDto> dco_decode_StreamSink_engine_event_dto_Sse(
     dynamic raw,
   );
+
+  @protected
+  RustStreamSink<EqDto> dco_decode_StreamSink_eq_dto_Sse(dynamic raw);
 
   @protected
   RustStreamSink<List<LocalFolderDto>>
@@ -150,6 +154,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EntryOriginDto dco_decode_entry_origin_dto(dynamic raw);
 
   @protected
+  EqDto dco_decode_eq_dto(dynamic raw);
+
+  @protected
+  EqPointDto dco_decode_eq_point_dto(dynamic raw);
+
+  @protected
   double dco_decode_f_32(dynamic raw);
 
   @protected
@@ -210,6 +220,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ArtistRefDto> dco_decode_list_artist_ref_dto(dynamic raw);
 
   @protected
+  List<EqPointDto> dco_decode_list_eq_point_dto(dynamic raw);
+
+  @protected
   List<HeadphoneDto> dco_decode_list_headphone_dto(dynamic raw);
 
   @protected
@@ -225,6 +238,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<LyricLineDto> dco_decode_list_lyric_line_dto(dynamic raw);
+
+  @protected
+  Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
 
   @protected
   Uint64List dco_decode_list_prim_u_64_strict(dynamic raw);
@@ -419,6 +435,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<EqDto> sse_decode_StreamSink_eq_dto_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<List<LocalFolderDto>>
   sse_decode_StreamSink_list_local_folder_dto_Sse(SseDeserializer deserializer);
 
@@ -541,6 +562,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EntryOriginDto sse_decode_entry_origin_dto(SseDeserializer deserializer);
 
   @protected
+  EqDto sse_decode_eq_dto(SseDeserializer deserializer);
+
+  @protected
+  EqPointDto sse_decode_eq_point_dto(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_f_32(SseDeserializer deserializer);
 
   @protected
@@ -613,6 +640,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<EqPointDto> sse_decode_list_eq_point_dto(SseDeserializer deserializer);
+
+  @protected
   List<HeadphoneDto> sse_decode_list_headphone_dto(
     SseDeserializer deserializer,
   );
@@ -636,6 +666,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LyricLineDto> sse_decode_list_lyric_line_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
 
   @protected
   Uint64List sse_decode_list_prim_u_64_strict(SseDeserializer deserializer);
@@ -867,6 +900,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_eq_dto_Sse(
+    RustStreamSink<EqDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_list_local_folder_dto_Sse(
     RustStreamSink<List<LocalFolderDto>> self,
     SseSerializer serializer,
@@ -1026,6 +1065,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_eq_dto(EqDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_eq_point_dto(EqPointDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_f_32(double self, SseSerializer serializer);
 
   @protected
@@ -1113,6 +1158,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_eq_point_dto(
+    List<EqPointDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_headphone_dto(
     List<HeadphoneDto> self,
     SseSerializer serializer,
@@ -1139,6 +1190,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_lyric_line_dto(
     List<LyricLineDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_f_64_strict(
+    Float64List self,
     SseSerializer serializer,
   );
 

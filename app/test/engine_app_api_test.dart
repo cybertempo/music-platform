@@ -32,7 +32,7 @@ TrackDto t(String id, {String source = 'ytmusic'}) => TrackDto(
 );
 
 class FakePort implements EnginePort {
-  var features = {'lyrics', 'downloads'};
+  var features = {'lyrics', 'downloads', 'equalizer'};
   var lyricsOn = true;
   @override
   Set<String> enabledFeatures() => features;
@@ -151,6 +151,29 @@ class FakePort implements EnginePort {
       check('loudnessSetWarnings $on $limitDb');
   @override
   void loudnessDismiss() => check('loudnessDismiss');
+
+  final eq$ = StreamController<EqDto>.broadcast();
+  @override
+  Stream<EqDto> eqEvents() => eq$.stream;
+  @override
+  void eqSetOutput(String id) => check('eqSetOutput $id');
+  @override
+  void eqSetEnabled(bool on) => check('eqSetEnabled $on');
+  @override
+  void eqSelect(String name) => check('eqSelect $name');
+  @override
+  void eqSetBand(int index, double gainDb) => check('eqSetBand $index $gainDb');
+  @override
+  void eqSave() => check('eqSave');
+  @override
+  void eqSetPreamp(double db) => check('eqSetPreamp $db');
+  @override
+  void eqSetAutoHeadroom(bool on) => check('eqSetAutoHeadroom $on');
+  @override
+  void eqSetBypass(bool on) => check('eqSetBypass $on');
+  @override
+  void eqAssign(String outputId, String profile) =>
+      check('eqAssign $outputId $profile');
 
   CreditsDto? creditsReply;
   @override
@@ -1125,6 +1148,73 @@ void main() {
     },
   );
 
+  test('the equalizer reaches the UI and takes its commands', () async {
+    expect(api.playbackModes.current.effects['EQ'], isNull);
+    api.setOutput((id: 'bluetooth:Buds', name: 'Buds', kind: 'bluetooth'));
+    expect(port.calls, contains('eqSetOutput bluetooth:Buds'));
+    port.eq$.add(
+      EqDto(
+        enabled: true,
+        profile: 'Custom',
+        presets: const ['Flat', 'Warm'],
+        gains: Float64List.fromList([6, 0, 0, 0, 0, 0, 0, 0, 0, -2.5]),
+        preampDb: -1,
+        autoHeadroom: true,
+        bypass: false,
+        outputProfile: null,
+        appliedPreampDb: -7.8,
+        mayDistort: false,
+        unsaved: true,
+        response: const [EqPointDto(hz: 20, db: 3)],
+      ),
+    );
+    await settle();
+    final e = api.eq.current;
+    expect((e.enabled, e.activeProfile, e.unsaved), (true, 'Custom', true));
+    expect((e.bandGains.first, e.bandGains.last), (6.0, -2.5));
+    expect((e.preampDb, e.appliedPreampDb), (-1.0, -7.8));
+    expect(e.perOutputProfile, isEmpty);
+    expect(e.response.single, (hz: 20.0, db: 3.0));
+    expect(api.outputs.current.available.single.eqProfile, 'Custom');
+
+    final c = api.commands;
+    port.calls.clear();
+    for (final reply in [
+      await c.setEq(commandId: '1', enabled: false),
+      await c.selectEqPreset(commandId: '2', name: 'Warm'),
+      await c.setEqBand(commandId: '3', index: 2, gainDb: 1.5),
+      await c.saveCustomEq(commandId: '4'),
+      await c.setPreamp(commandId: '5', db: -3),
+      await c.setAutoHeadroom(commandId: '6', on: false),
+      await c.setEqBypass(commandId: '7', on: true),
+      await c.assignEqToOutput(commandId: '8', outputId: 'x', profile: ''),
+    ]) {
+      expect(reply, isA<Ack>());
+    }
+    expect(port.calls, [
+      'eqSetEnabled false',
+      'eqSelect Warm',
+      'eqSetBand 2 1.5',
+      'eqSave',
+      'eqSetPreamp -3.0',
+      'eqSetAutoHeadroom false',
+      'eqSetBypass true',
+      'eqAssign x ',
+    ]);
+    expect(
+      await c.setEqBand(commandId: '9', index: -1, gainDb: 0),
+      isA<Rejected>(),
+    );
+  });
+
+  test('without the equalizer in the build it stays unsupported', () {
+    final off = FakePort()..features = {'lyrics'};
+    final a = EngineAppApi(off, player: backend)..start();
+    expect(a.playbackModes.current.effects['EQ'], 'unsupported');
+    a.setOutput((id: 'x', name: 'x', kind: 'speaker'));
+    expect(off.calls, isNot(contains('eqSetOutput x')));
+  });
+
   test('the connected output and its tuning reach the UI', () async {
     api.setOutput((id: 'bluetooth:Buds', name: 'Buds', kind: 'bluetooth'));
     expect(port.calls, contains('tuningSetOutput bluetooth:Buds'));
@@ -1355,7 +1445,7 @@ void main() {
   });
 
   test('features not built yet say so', () async {
-    final r = await api.commands.setEq(commandId: '1', enabled: true);
+    final r = await api.commands.stopIntervals(commandId: '1');
     expect((r as Rejected).reason, ErrorCode.unsupported);
     expect(api.pulse.current, isA<Unsupported<Pulse>>());
     expect(api.home.current, isEmpty);

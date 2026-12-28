@@ -125,9 +125,16 @@ class EngineAppApi implements AppApi {
             noticeWarning('Headphone tuning unavailable: $e'),
       ),
     );
+    _subs.add(
+      port.eqEvents().listen(
+        onEq,
+        onError: (Object e) => noticeWarning('Equalizer unavailable: $e'),
+      ),
+    );
     try {
       enabled = port.enabledFeatures();
       publishFeatures();
+      playbackModesValue.set(_modes(equalizer: has('equalizer')));
     } on Object catch (e) {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
@@ -951,13 +958,75 @@ class EngineAppApi implements AppApi {
     } on BridgeError catch (e) {
       noticeWarning('Headphone tuning unavailable: ${e.message}');
     }
+    if (has('equalizer')) {
+      try {
+        port.eqSetOutput(o.id);
+      } on BridgeError catch (e) {
+        noticeWarning('Equalizer unavailable: ${e.message}');
+      }
+    }
     if (o.id != outputs.current.selected) {
       tuningChoicesValue.set(noTuningChoices);
     }
     outputsValue.set((
-      available: [(id: o.id, name: o.name, kind: o.kind, eqProfile: 'Flat')],
+      available: [
+        (
+          id: o.id,
+          name: o.name,
+          kind: o.kind,
+          eqProfile: eq.current.activeProfile,
+        ),
+      ],
       selected: o.id,
     ));
+  }
+
+  // ---- equalizer -------------------------------------------------------------------
+
+  late final eqValue = Value<Eq>((
+    enabled: false,
+    activeProfile: 'Flat',
+    presetNames: const ['Flat'],
+    bandGains: List.unmodifiable(List.filled(10, 0.0)),
+    preampDb: 0,
+    autoHeadroom: true,
+    bypass: false,
+    perOutputProfile: '',
+    appliedPreampDb: 0,
+    mayDistort: false,
+    unsaved: false,
+    response: const [],
+  ));
+  @override
+  Read<Eq> get eq => eqValue;
+
+  void onEq(EqDto e) {
+    eqValue.set((
+      enabled: e.enabled,
+      activeProfile: e.profile,
+      presetNames: List.unmodifiable(e.presets),
+      bandGains: List.unmodifiable(e.gains),
+      preampDb: e.preampDb,
+      autoHeadroom: e.autoHeadroom,
+      bypass: e.bypass,
+      perOutputProfile: e.outputProfile ?? '',
+      appliedPreampDb: e.appliedPreampDb,
+      mayDistort: e.mayDistort,
+      unsaved: e.unsaved,
+      response: List.unmodifiable([
+        for (final p in e.response) (hz: p.hz, db: p.db),
+      ]),
+    ));
+    final o = outputs.current;
+    if (o.available.any((x) => x.eqProfile != e.profile)) {
+      outputsValue.set((
+        available: [
+          for (final x in o.available)
+            (id: x.id, name: x.name, kind: x.kind, eqProfile: e.profile),
+        ],
+        selected: o.selected,
+      ));
+    }
   }
 
   late final hearingValue = Value<HearingCheck>((
@@ -1076,8 +1145,31 @@ class EngineAppApi implements AppApi {
     },
     source: h.source,
   );
+
+  /// EQ is there when the build has it; the other effects aren't built yet.
+  static ({
+    double? crossfadeSeconds,
+    bool gapless,
+    bool normalisation,
+    bool holdToPreview,
+    Map<String, String?> effects,
+  })
+  _modes({required bool equalizer}) => (
+    crossfadeSeconds: null,
+    gapless: false,
+    normalisation: false,
+    holdToPreview: false,
+    effects: Map.unmodifiable({
+      'crossfade': 'unsupported',
+      'Lift': 'unsupported',
+      'Pulse': 'unsupported',
+      'EQ': equalizer ? null : 'unsupported',
+      'normalisation': 'unsupported',
+    }),
+  );
+  late final playbackModesValue = Value(_modes(equalizer: false));
   @override
-  late final Read<
+  Read<
     ({
       double? crossfadeSeconds,
       bool gapless,
@@ -1086,19 +1178,7 @@ class EngineAppApi implements AppApi {
       Map<String, String?> effects,
     })
   >
-  playbackModes = fixed((
-    crossfadeSeconds: null,
-    gapless: false,
-    normalisation: false,
-    holdToPreview: false,
-    effects: const {
-      'crossfade': 'unsupported',
-      'Lift': 'unsupported',
-      'Pulse': 'unsupported',
-      'EQ': 'unsupported',
-      'normalisation': 'unsupported',
-    },
-  ));
+  get playbackModes => playbackModesValue;
   @override
   late final Read<List<LinkRule>> linkedTracks = fixed(const []);
   late final homeValue = Value<List<Shelf>>(const []);
@@ -1531,17 +1611,6 @@ class EngineAppApi implements AppApi {
   Read<List<Extra>> offlineExtras(String trackId) => fixed(const []);
   @override
   late final Read<ImportPreview?> importPreview = fixed(null);
-  @override
-  late final Read<Eq> eq = fixed((
-    enabled: false,
-    activeProfile: 'Flat',
-    presetNames: const ['Flat'],
-    bandGains: List.filled(10, 0.0),
-    preampDb: 0,
-    autoHeadroom: true,
-    bypass: true,
-    perOutputProfile: 'Flat',
-  ));
   @override
   late final Read<Session> session = fixed((
     privateMode: false,

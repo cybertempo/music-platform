@@ -32,6 +32,7 @@ Only a real personal choice gets a setting in the app, next to the thing it chan
 |---|---|---|
 | Lyrics | `features` (id `lyrics`) | `setFeature` |
 | Headphone tuning, per device | `tuning` | `setTuningEnabled` |
+| Equalizer | `eq` | `setEq` |
 | Loud-volume warning | `loudness` | `setLoudnessWarnings` |
 
 If the feature is off in the build, its setting does nothing and shouldn't be shown.
