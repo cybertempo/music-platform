@@ -67,13 +67,16 @@ pub fn popular_artists(lists: &[Vec<Track>], limit: usize) -> Vec<Artist> {
 }
 
 fn ranked(tracks: &[Track]) -> Vec<Artist> {
-    let mut found: Vec<(Artist, usize)> = Vec::new();
+    let mut found: Vec<(Artist, f64)> = Vec::new();
     let mut at: HashMap<&ArtistId, usize> = HashMap::new();
     for t in tracks {
+        // Film songs credit composers and lyricists as artists too. Sharing each song
+        // between its credits keeps a busy lyricist from outranking the singers.
+        let share = 1.0 / t.artists.len().max(1) as f64;
         for a in &t.artists {
             let Some(id) = &a.id else { continue };
             match at.get(id) {
-                Some(&i) => found[i].1 += 1,
+                Some(&i) => found[i].1 += share,
                 None => {
                     at.insert(id, found.len());
                     found.push((
@@ -82,14 +85,14 @@ fn ranked(tracks: &[Track]) -> Vec<Artist> {
                             name: a.name.clone(),
                             artwork: t.artwork.clone(),
                         },
-                        1,
+                        share,
                     ));
                 }
             }
         }
     }
     // Stable: ties keep the playlist's order, which is by popularity.
-    found.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    found.sort_by(|a, b| b.1.total_cmp(&a.1));
     found.into_iter().map(|(a, _)| a).collect()
 }
 
@@ -110,14 +113,15 @@ mod tests {
         let ml = vec![
             track("1", &["a"]),
             track("2", &["b"]),
-            track("3", &["b", "shared"]),
+            track("3", &["b"]),
+            track("6", &["a", "x", "y", "shared"]),
         ];
         let ta = vec![track("4", &["shared"]), track("5", &["c"])];
         let names: Vec<_> = popular_artists(&[ml.clone(), ta.clone()], 10)
             .into_iter()
             .map(|a| a.name)
             .collect();
-        assert_eq!(names, ["b", "shared", "a", "c"]);
+        assert_eq!(names, ["b", "shared", "a", "c", "x", "y"]);
         assert_eq!(popular_artists(&[ml, ta], 2).len(), 2);
         assert!(popular_artists(&[], 5).is_empty());
     }

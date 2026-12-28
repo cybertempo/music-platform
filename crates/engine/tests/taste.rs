@@ -216,7 +216,11 @@ async fn setup_offers_artists_in_the_chosen_languages() {
     assert_eq!(s.e.taste().status, SetupStatus::Needed);
     let names = |a: Vec<Artist>| a.into_iter().map(|a| a.name).collect::<Vec<_>>();
 
-    assert_eq!(names(s.e.suggested_artists().await.unwrap()), ["chart"]);
+    assert_eq!(
+        names(s.e.suggested_artists().await.unwrap()),
+        ["chart", "chart-like"],
+        "a short list is filled with similar artists"
+    );
     assert!(s.e.set_taste_languages(vec!["xx".into()]).is_err());
     s.e.set_taste_languages(vec!["ml".into(), "ml".into()])
         .unwrap();

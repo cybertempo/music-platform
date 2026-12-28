@@ -34,7 +34,8 @@ const fn l(
     }
 }
 
-/// In the order they are offered.
+/// In the order they are offered. The queries were checked against YouTube Music's own
+/// playlists (`crates/engine/tests/taste_live.rs`); re-run that after changing one.
 pub const LANGUAGES: &[Language] = &[
     l("en", "English", "English", "pop hits"),
     l("hi", "Hindi", "हिन्दी", "Hindi hits"),
@@ -43,7 +44,7 @@ pub const LANGUAGES: &[Language] = &[
     l("te", "Telugu", "తెలుగు", "Telugu hits"),
     l("kn", "Kannada", "ಕನ್ನಡ", "Kannada hits"),
     l("pa", "Punjabi", "ਪੰਜਾਬੀ", "Punjabi hits"),
-    l("bn", "Bengali", "বাংলা", "Bengali hits"),
+    l("bn", "Bengali", "বাংলা", "Bengali"),
     l("mr", "Marathi", "मराठी", "Marathi hits"),
     l("gu", "Gujarati", "ગુજરાતી", "Gujarati hits"),
     l("ur", "Urdu", "اردو", "Urdu hits"),
@@ -51,13 +52,13 @@ pub const LANGUAGES: &[Language] = &[
     l("es", "Spanish", "Español", "Latin hits"),
     l("pt", "Portuguese", "Português", "Brazil hits"),
     l("fr", "French", "Français", "French hits"),
-    l("de", "German", "Deutsch", "German hits"),
+    l("de", "German", "Deutsch", "Deutschpop hits"),
     l("it", "Italian", "Italiano", "Italian hits"),
     l("ko", "Korean", "한국어", "K-pop hits"),
     l("ja", "Japanese", "日本語", "J-pop hits"),
     l("zh", "Chinese", "中文", "Mandopop hits"),
     l("tr", "Turkish", "Türkçe", "Turkish hits"),
-    l("ru", "Russian", "Русский", "Russian hits"),
+    l("ru", "Russian", "Русский", "Russian pop"),
     l("id", "Indonesian", "Bahasa Indonesia", "Indonesian hits"),
     l("fil", "Filipino", "Filipino", "OPM hits"),
 ];

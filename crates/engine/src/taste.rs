@@ -33,6 +33,8 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(8);
 pub const MIX_LEN: usize = 25;
 /// Most artists offered in the setup before any search.
 pub const MAX_SUGGESTED_ARTISTS: usize = 48;
+/// With fewer than this, similar artists fill the grid.
+const FEW_ARTISTS: usize = 10;
 /// Artists a day's rows are built from: the most loved ones, then others in turn.
 const ALWAYS_USED: usize = 3;
 const USED_PER_DAY: usize = 8;
@@ -147,6 +149,15 @@ impl Engine {
                 Ok(a) => found = a,
                 Err(e) => {
                     first_err.get_or_insert(e);
+                }
+            }
+        }
+        if (1..FEW_ARTISTS).contains(&found.len()) {
+            // Some languages have few playlists: fill up with artists like the ones found.
+            let first = found.iter().take(3).map(|a| a.id.clone()).collect();
+            for a in similar_to(&self.artist_pages(first).await) {
+                if found.iter().all(|f| f.id != a.id) {
+                    found.push(a);
                 }
             }
         }
