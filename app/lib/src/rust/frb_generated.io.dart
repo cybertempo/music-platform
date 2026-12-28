@@ -11,6 +11,7 @@ import 'api/equalizer.dart';
 import 'api/host.dart';
 import 'api/info.dart';
 import 'api/local.dart';
+import 'api/taste.dart';
 import 'api/tuning.dart';
 
 import 'dart:async';
@@ -117,6 +118,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SavedTuningDto dco_decode_box_autoadd_saved_tuning_dto(dynamic raw);
+
+  @protected
+  TasteArtistDto dco_decode_box_autoadd_taste_artist_dto(dynamic raw);
 
   @protected
   TrackDto dco_decode_box_autoadd_track_dto(dynamic raw);
@@ -265,6 +269,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SourceResultsDto> dco_decode_list_source_results_dto(dynamic raw);
 
   @protected
+  List<TasteArtistDto> dco_decode_list_taste_artist_dto(dynamic raw);
+
+  @protected
+  List<TasteLanguageDto> dco_decode_list_taste_language_dto(dynamic raw);
+
+  @protected
   List<TrackBlockDto> dco_decode_list_track_block_dto(dynamic raw);
 
   @protected
@@ -381,6 +391,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SourceResultsDto dco_decode_source_results_dto(dynamic raw);
+
+  @protected
+  TasteArtistDto dco_decode_taste_artist_dto(dynamic raw);
+
+  @protected
+  TasteDto dco_decode_taste_dto(dynamic raw);
+
+  @protected
+  TasteLanguageDto dco_decode_taste_language_dto(dynamic raw);
+
+  @protected
+  TasteStatusDto dco_decode_taste_status_dto(dynamic raw);
 
   @protected
   TrackBlockDto dco_decode_track_block_dto(dynamic raw);
@@ -521,6 +543,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SavedTuningDto sse_decode_box_autoadd_saved_tuning_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TasteArtistDto sse_decode_box_autoadd_taste_artist_dto(
     SseDeserializer deserializer,
   );
 
@@ -703,6 +730,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TasteArtistDto> sse_decode_list_taste_artist_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<TasteLanguageDto> sse_decode_list_taste_language_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TrackBlockDto> sse_decode_list_track_block_dto(
     SseDeserializer deserializer,
   );
@@ -835,6 +872,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SourceResultsDto sse_decode_source_results_dto(SseDeserializer deserializer);
+
+  @protected
+  TasteArtistDto sse_decode_taste_artist_dto(SseDeserializer deserializer);
+
+  @protected
+  TasteDto sse_decode_taste_dto(SseDeserializer deserializer);
+
+  @protected
+  TasteLanguageDto sse_decode_taste_language_dto(SseDeserializer deserializer);
+
+  @protected
+  TasteStatusDto sse_decode_taste_status_dto(SseDeserializer deserializer);
 
   @protected
   TrackBlockDto sse_decode_track_block_dto(SseDeserializer deserializer);
@@ -1011,6 +1060,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_saved_tuning_dto(
     SavedTuningDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_taste_artist_dto(
+    TasteArtistDto self,
     SseSerializer serializer,
   );
 
@@ -1243,6 +1298,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_taste_artist_dto(
+    List<TasteArtistDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_taste_language_dto(
+    List<TasteLanguageDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_track_block_dto(
     List<TrackBlockDto> self,
     SseSerializer serializer,
@@ -1413,6 +1480,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_source_results_dto(
     SourceResultsDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_taste_artist_dto(
+    TasteArtistDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_taste_dto(TasteDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_taste_language_dto(
+    TasteLanguageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_taste_status_dto(
+    TasteStatusDto self,
     SseSerializer serializer,
   );
 

@@ -181,6 +181,79 @@ class FakeAppApi implements AppApi {
 
   @override
   Read<List<Shelf>> get home => _home;
+
+  static const _languages = [
+    ('en', 'English', 'English'),
+    ('hi', 'Hindi', 'हिन्दी'),
+    ('ml', 'Malayalam', 'മലയാളം'),
+    ('ta', 'Tamil', 'தமிழ்'),
+    ('ar', 'Arabic', 'العربية'),
+    ('ko', 'Korean', '한국어'),
+  ];
+  late final _taste = _value<Taste>(_newTaste(TasteStatus.done));
+  @override
+  Read<Taste> get taste => _taste;
+
+  /// For demos and tests: the first launch, before the setup was answered.
+  void startTasteSetup() => _taste.emit(_newTaste(TasteStatus.needed));
+
+  /// For tests: why artists can't be loaded, or null when they can.
+  ErrorCode? tasteError;
+
+  Taste _newTaste(TasteStatus status) => (
+    status: status,
+    languages: [
+      for (final (code, name, native) in _languages)
+        (code: code, name: name, nativeName: native, picked: false),
+    ],
+    query: '',
+    artists: const [],
+    pickedArtists: const [],
+    loading: false,
+    error: null,
+  );
+
+  void _setTaste({
+    TasteStatus? status,
+    List<TasteLanguage>? languages,
+    String? query,
+    List<TasteArtist>? artists,
+    List<TasteArtist>? pickedArtists,
+    ErrorCode? error,
+  }) {
+    final t = _taste.current;
+    _taste.emit((
+      status: status ?? t.status,
+      languages: languages ?? t.languages,
+      query: query ?? t.query,
+      artists: artists ?? t.artists,
+      pickedArtists: pickedArtists ?? t.pickedArtists,
+      loading: false,
+      error: error,
+    ));
+  }
+
+  Reply _findTasteArtists(String query) {
+    if (tasteError case final e?) {
+      _setTaste(query: query, artists: const [], error: e);
+      return Rejected(e);
+    }
+    final picked = {for (final a in _taste.current.pickedArtists) a.artistId};
+    final found = <String, TasteArtist>{
+      for (final t in samples)
+        if (t.artists.first case final a
+            when a.name.toLowerCase().contains(query.toLowerCase()))
+          a.artistId: (
+            artistId: a.artistId,
+            name: a.name,
+            artwork: t.artwork,
+            picked: picked.contains(a.artistId),
+          ),
+    };
+    _setTaste(query: query, artists: found.values.toList());
+    return ack;
+  }
+
   late final _explore = _value<List<Shelf>>(home.current);
   @override
   Read<List<Shelf>> get explore => _explore;
@@ -1978,6 +2051,11 @@ class _Commands implements Commands {
   }) async {
     final tracks = switch (kind) {
       'album' => f.album(id).current?.tracks,
+      'homeShelf' => [
+        for (final s in f.home.current)
+          if (s.shelfId == id)
+            for (final i in s.items) ?i.track,
+      ],
       'playlist' =>
         f.playlist(id).current?.entries.map((e) => e.track).toList(),
       _ => null,
@@ -2392,6 +2470,81 @@ class _Commands implements Commands {
   @override
   Future<Reply> refreshHome({required String commandId}) async {
     f._home.emit(f._homeRows());
+    return ack;
+  }
+
+  @override
+  Future<Reply> setTasteLanguages({
+    required String commandId,
+    required List<String> codes,
+  }) async {
+    final all = f.taste.current.languages;
+    if (!codes.every((c) => all.any((l) => l.code == c))) return invalid;
+    f._setTaste(
+      languages: [
+        for (final l in all)
+          (
+            code: l.code,
+            name: l.name,
+            nativeName: l.nativeName,
+            picked: codes.contains(l.code),
+          ),
+      ],
+    );
+    return ack;
+  }
+
+  @override
+  Future<Reply> loadTasteArtists({required String commandId}) async =>
+      f._findTasteArtists('');
+
+  @override
+  Future<Reply> searchTasteArtists({
+    required String commandId,
+    required String query,
+  }) async => f._findTasteArtists(query.trim());
+
+  @override
+  Future<Reply> setTasteArtist({
+    required String commandId,
+    required String artistId,
+    required bool on,
+  }) async {
+    final t = f.taste.current;
+    final a = [
+      ...t.artists,
+      ...t.pickedArtists,
+    ].where((a) => a.artistId == artistId).firstOrNull;
+    if (a == null) return invalid;
+    TasteArtist mark(TasteArtist a, bool picked) => (
+      artistId: a.artistId,
+      name: a.name,
+      artwork: a.artwork,
+      picked: picked,
+    );
+    f._setTaste(
+      artists: [
+        for (final x in t.artists) x.artistId == artistId ? mark(x, on) : x,
+      ],
+      pickedArtists: [
+        ...t.pickedArtists.where((x) => x.artistId != artistId),
+        if (on) mark(a, true),
+      ],
+    );
+    return ack;
+  }
+
+  @override
+  Future<Reply> finishTasteSetup({required String commandId}) async {
+    f._setTaste(status: TasteStatus.done);
+    return loadHome(commandId: commandId);
+  }
+
+  @override
+  Future<Reply> skipTasteSetup({required String commandId}) async {
+    if (f.taste.current.status == TasteStatus.needed) {
+      f._setTaste(status: TasteStatus.skipped);
+    }
     return ack;
   }
 
