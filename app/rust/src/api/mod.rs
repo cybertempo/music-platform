@@ -8,6 +8,7 @@ pub mod host;
 pub mod info;
 pub mod local;
 pub mod moment;
+pub mod playlists;
 pub mod sleep;
 pub mod taste;
 pub mod tuning;

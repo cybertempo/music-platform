@@ -415,4 +415,110 @@ void main() {
     expect(f.moment.current.status, MomentStatus.off);
     expect(queue().skip(1), before);
   });
+  test('a queue song can stop, loop and take songs after it', () async {
+    final c = f.commands;
+    QueueView q() => f.queue.current;
+    final second = q().entries[1].entryId;
+    await c.insertAfter(
+      commandId: '1',
+      expectedRevision: q().revision,
+      entryId: second,
+      trackIds: ['t8', 't9'],
+    );
+    expect(q().entries[2].track.trackId, 't8');
+    expect(q().entries[3].track.trackId, 't9');
+    await c.addCollectionToQueue(
+      commandId: '2',
+      kind: 'playlist',
+      id: 'slow',
+      afterEntryId: second,
+    );
+    expect(q().entries[2].track.trackId, 't0');
+    final rows = q().entries.length;
+
+    const kind = QueuePointKind.loopTo;
+    await c.setQueuePoint(
+      commandId: '3',
+      expectedRevision: q().revision,
+      point: (entryId: second, kind: kind),
+    );
+    await c.next(commandId: '4');
+    await c.next(commandId: '5');
+    expect(q().currentIndex, 0);
+    expect(q().entries.length, rows);
+    await c.remove(
+      commandId: '6',
+      expectedRevision: q().revision,
+      entryId: second,
+    );
+    expect(q().point, isNull);
+  });
+  test('playlists are edited, linked, deleted and brought back', () async {
+    final c = f.commands;
+    final id = (await c.createPlaylist(
+      commandId: '1',
+      name: 'Mine',
+    ) as Ack).createdId!;
+    Playlist list() =>
+        f.library.current.playlists.firstWhere((p) => p.playlistId == id);
+    await c.addToPlaylist(
+      commandId: '2',
+      id: id,
+      trackIds: ['t1', 't2'],
+      expectedRevision: 0,
+    );
+    await c.movePlaylistEntry(
+      commandId: '3',
+      id: id,
+      entryId: list().entries.last.entryId,
+      toIndex: 0,
+      expectedRevision: 1,
+    );
+    expect([for (final e in list().entries) e.track.trackId], ['t2', 't1']);
+    expect(f.playlist(id).current, list());
+    final stale = await c.renamePlaylist(
+      commandId: '4',
+      id: id,
+      name: 'x',
+      expectedRevision: 0,
+    );
+    expect((stale as Rejected).reason, ErrorCode.stale_revision);
+
+    await c.linkPlaylist(commandId: '5', playlistId: id);
+    await c.linkPlaylist(commandId: '6', playlistId: 'slow');
+    var links = f.queue.current.linkedPlaylists;
+    await c.moveLinkedPlaylist(
+      commandId: '7',
+      expectedRevision: f.queue.current.revision,
+      linkId: links.last.linkId,
+      toIndex: 0,
+    );
+    await c.unlinkPlaylist(
+      commandId: '8',
+      expectedRevision: f.queue.current.revision,
+      linkId: links.first.linkId,
+    );
+    links = f.queue.current.linkedPlaylists;
+    expect(links.single.title, 'Slow mornings');
+
+    await c.deletePlaylist(commandId: '9', id: id, expectedRevision: 2);
+    expect(f.library.current.playlists.length, 2);
+    final notice = f.notices.current.single;
+    expect(notice.kind, 'undo');
+    await c.undo(commandId: '10', noticeId: notice.noticeId);
+    expect(list().title, 'Mine');
+    expect(f.notices.current, isEmpty);
+  });
+  test('a disliked song loses its like and leaves the suggestions', () async {
+    final radio = f.queue.current.entries.last;
+    expect(radio.origin, Origin.radio);
+    final id = radio.track.trackId;
+    await f.commands.like(commandId: '1', trackId: id);
+    await f.commands.dislike(commandId: '2', trackId: id);
+    expect(f.dislikedTracks.current, {id});
+    expect(f.library.current.likedSongs.any((t) => t.trackId == id), isFalse);
+    expect(f.queue.current.entries.any((e) => e.track.trackId == id), isFalse);
+    await f.commands.like(commandId: '3', trackId: id);
+    expect(f.dislikedTracks.current, isEmpty);
+  });
 }

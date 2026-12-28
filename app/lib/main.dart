@@ -198,6 +198,7 @@ Set<UiCapability> capabilities(bool Function(String feature) has) => {
     UiCapability.removeDownload,
   },
   if (has('data_saver') && Platform.isAndroid) UiCapability.wifiOnly,
+  if (has('playlists')) UiCapability.createPlaylist,
 };
 
 class MusicApp extends StatelessWidget {

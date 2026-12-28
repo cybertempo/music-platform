@@ -21,7 +21,7 @@ use music_recommend::{Candidate, Moment, Signals, closest, mix};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::{SEARCH_TIMEOUT, personal};
-use crate::queue::{EndBehaviour, EntryOrigin, QueueEntry, Reason};
+use crate::queue::{EndBehaviour, EntryOrigin, LinkedPlaylist, QueueEntry, Reason};
 use crate::taste::{DAY_MS, in_parallel};
 use crate::{Engine, lock, now_unix_ms, runtime};
 
@@ -96,6 +96,8 @@ pub struct ActiveMoment {
 struct Before {
     songs: Vec<Track>,
     end: EndBehaviour,
+    #[serde(default)]
+    linked: Vec<LinkedPlaylist>,
 }
 
 /// A playlist's songs, and how well its title fits the description.
@@ -317,6 +319,7 @@ impl Engine {
                         q.remove(None, e.id)?;
                     }
                 }
+                q.take_linked();
                 q.append(songs.split_off(1));
                 q.set_end_behaviour(None, EndBehaviour::Radio)
             });
@@ -352,7 +355,11 @@ impl Engine {
             .map(|e| e.track.clone())
             .take(MAX_BEFORE)
             .collect();
-        Before { songs, end }
+        Before {
+            songs,
+            end,
+            linked: q.linked,
+        }
     }
 
     /// Turns the mode off and forgets it. The song that is playing finishes; after it
@@ -381,7 +388,7 @@ impl Engine {
             let mut after = q.entries.iter().skip_while(|e| Some(e.id) != q.current);
             after.next().is_some() && after.all(|e| e.origin == EntryOrigin::Radio)
         };
-        if !before.songs.is_empty() || !nothing_left {
+        if !before.songs.is_empty() || !before.linked.is_empty() || !nothing_left {
             return self.go_back(before, Vec::new());
         }
         // Until the picks are there the queue keeps the moment's songs, so the music
@@ -418,6 +425,7 @@ impl Engine {
                 q.append(before.songs);
             }
             q.append_picks(picks);
+            q.relink(before.linked);
             Ok(())
         })
     }

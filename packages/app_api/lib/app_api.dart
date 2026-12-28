@@ -120,6 +120,27 @@ typedef Entry = ({
   Reason? recommendationReason,
 });
 typedef Repeat = ({RepeatMode mode, int? count});
+
+/// What happens once a queue entry has played. Nothing is taken out of the queue.
+enum QueuePointKind {
+  /// The music stops. Play goes on with the next entry.
+  stopAfter,
+
+  /// The queue starts again from its first entry, until the point is cleared.
+  loopTo,
+}
+
+typedef QueuePoint = ({String entryId, QueuePointKind kind});
+
+/// A playlist that plays after the queue's own songs. Its songs join `entries` when
+/// their turn comes, and the link then goes away.
+typedef LinkedPlaylist = ({
+  String linkId,
+  String playlistId,
+  String title,
+  ArtworkHandle? artwork,
+  int? trackCount,
+});
 typedef QueueView = ({
   int revision,
   List<Entry> entries,
@@ -129,6 +150,8 @@ typedef QueueView = ({
   EndBehaviour endBehaviour,
   String? playlistId,
   bool temporary,
+  QueuePoint? point,
+  List<LinkedPlaylist> linkedPlaylists,
 });
 
 enum SourceDownReason {
@@ -173,6 +196,10 @@ typedef Playlist = ({
   OfflineState? offlineState,
   bool smart,
   String? folderId,
+
+  /// The listener made it here, so its songs and name can be changed. An online
+  /// playlist kept in the library can't be; `duplicatePlaylist` makes one that can.
+  bool editable,
 });
 typedef Library = ({
   List<Playlist> playlists,
@@ -915,6 +942,9 @@ abstract interface class AppApi {
   Read<QueueView> get queue;
   Read<SearchView> get search;
   Read<Library> get library;
+
+  /// Track IDs the listener disliked, for the menus' Dislike state.
+  Read<Set<String>> get dislikedTracks;
   Read<Downloads> get downloads;
   Read<List<Extra>> offlineExtras(String trackId);
   Read<ImportPreview?> get importPreview;
@@ -1015,6 +1045,48 @@ abstract interface class Commands {
     required String commandId,
     required int expectedRevision,
     required List<String> trackIds,
+  });
+
+  /// Adds songs right after an entry.
+  Future<Reply> insertAfter({
+    required String commandId,
+    required int expectedRevision,
+    required String entryId,
+    required List<String> trackIds,
+  });
+
+  /// Adds a whole `album` or `playlist` right after an entry, or without one after the
+  /// songs the listener queued. No revision: loading the songs can take a moment, and
+  /// the entry says where they go.
+  Future<Reply> addCollectionToQueue({
+    required String commandId,
+    required String kind,
+    required String id,
+    String? afterEntryId,
+  });
+
+  /// Stops or loops the queue at an entry; null plays on as usual.
+  Future<Reply> setQueuePoint({
+    required String commandId,
+    required int expectedRevision,
+    required QueuePoint? point,
+  });
+
+  /// Plays a playlist after the queue and the playlists linked before it.
+  Future<Reply> linkPlaylist({
+    required String commandId,
+    required String playlistId,
+  });
+  Future<Reply> unlinkPlaylist({
+    required String commandId,
+    required int expectedRevision,
+    required String linkId,
+  });
+  Future<Reply> moveLinkedPlaylist({
+    required String commandId,
+    required int expectedRevision,
+    required String linkId,
+    required int toIndex,
   });
   Future<Reply> remove({
     required String commandId,
@@ -1220,6 +1292,16 @@ abstract interface class Commands {
     required String commandId,
     required String id,
     required int expectedRevision,
+  });
+
+  /// Keeps an online playlist in the library. `savePlaylist` downloads instead.
+  Future<Reply> addPlaylistToLibrary({
+    required String commandId,
+    required String playlistId,
+  });
+  Future<Reply> removePlaylistFromLibrary({
+    required String commandId,
+    required String playlistId,
   });
   Future<Reply> createFolder({
     required String commandId,
@@ -1575,6 +1657,10 @@ abstract interface class Commands {
   Future<Reply> dismissLoudnessWarning({required String commandId});
   Future<Reply> like({required String commandId, required String trackId});
   Future<Reply> unlike({required String commandId, required String trackId});
+
+  /// The song stops being suggested and its artists are suggested less. Takes back a like.
+  Future<Reply> dislike({required String commandId, required String trackId});
+  Future<Reply> undislike({required String commandId, required String trackId});
   Future<Reply> likeAspect({
     required String commandId,
     String? trackId,

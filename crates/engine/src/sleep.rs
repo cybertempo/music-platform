@@ -8,9 +8,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use music_core::{
-    EngineEvent, Error, Feature, PlaybackState, PlayerCommand, PlayerEvent, QueueEntryId, Result,
-};
+use music_core::{Error, Feature, PlaybackState, PlayerCommand, PlayerEvent, QueueEntryId, Result};
 use tokio::sync::{Notify, watch};
 
 use crate::queue::{Advance, Trigger};
@@ -388,23 +386,10 @@ impl Engine {
             return false;
         }
         let step = lock(&self.inner.queue).advance(Trigger::Ended);
-        self.stop_playback();
-        let position_ms = match step {
+        self.rest(match step {
             Advance::RestorePrevious { position_ms, .. } => position_ms,
             _ => 0,
-        };
-        {
-            let mut p = lock(&self.inner.play);
-            p.wants_playing = false;
-            p.position_ms = position_ms;
-            p.resume_at = Some(position_ms);
-        }
-        let revision = lock(&self.inner.queue).revision();
-        self.emit(EngineEvent::QueueUpdated { revision });
-        self.emit(EngineEvent::PlaybackStateChanged {
-            state: PlaybackState::Idle,
         });
-        self.save_session();
         self.restore_level_soon();
         true
     }

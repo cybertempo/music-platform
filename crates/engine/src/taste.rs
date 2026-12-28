@@ -405,7 +405,8 @@ impl Engine {
         );
         let similar: Vec<Artist> = similar_to(&pages)
             .into_iter()
-            .filter(|a| !signals.knows_artist(&a.id) && !blocked.blocks_artist(&a.id))
+            .filter(|a| !signals.knows_artist(&a.id) && !signals.turned_down(&a.id))
+            .filter(|a| !blocked.blocks_artist(&a.id))
             .collect();
         let new_pages = self
             .artist_pages(
@@ -508,6 +509,11 @@ impl Engine {
             if let Ok(Some(t)) = self.library().track(&id) {
                 s.liked(&t);
                 own.push(t);
+            }
+        }
+        for id in self.library().disliked().unwrap_or_default() {
+            if let Ok(Some(t)) = self.library().track(&id) {
+                s.disliked(&t);
             }
         }
         let now = now_unix_ms();

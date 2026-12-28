@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.13, 2026-12-28. Changes to this file go through a pull request and bump the version.
+Status: draft v0.14, 2026-12-28. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -69,7 +69,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | Stream | Contents |
 | --- | --- |
 | `playback` | status (idle, loading, buffering, playing, paused, ended, error), current entry ID, track, position ms + sampled-at time, duration ms, volume (0–100, app volume only), output route name, error code |
-| `queue` | revision, entries (entry ID, track, origin: manual, radio, linked, fallback; pinned flag; recommendation reason if any: reason code, short text, source, algorithm version), current index, repeat (off, one, all, count N), shuffle (off, tracks, albums), end behaviour (stop, continue radio, play fallback playlist + its playlist ID), temporary flag (true while "Play temporarily" holds the previous queue) |
+| `queue` | revision, entries (entry ID, track, origin: manual, radio, linked, fallback; pinned flag; recommendation reason if any: reason code, short text, source, algorithm version), current index, repeat (off, one, all, count N), shuffle (off, tracks, albums), end behaviour (stop, continue radio, play fallback playlist + its playlist ID), temporary flag (true while "Play temporarily" holds the previous queue), point (the entry the queue stops after or loops up to, if any), linked playlists that play after it, in order (link ID, playlist ID, title, artwork, track count if known) |
 | `outputs` | available outputs (ID, name, kind: speaker, headphones, Bluetooth, USB, HDMI, cast receiver), selected output, per-output EQ profile name |
 | `playbackModes` | crossfade seconds (0 = off), gapless same-album on/off, loudness normalisation on/off, hold-to-preview available, and per effect (crossfade, Lift, Pulse, EQ, normalisation) whether this backend and output support it, with a reason when not (M4 effects: `unsupported` until M4) |
 | `linkedTracks` | rules: rule ID, track A, track B (B always follows A); rejected cycles come back as `invalid` |
@@ -93,13 +93,14 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | --- | --- |
 | `artist(artistId)` | name, romanized name, artwork, top tracks, albums, singles, appears on, related artists, blocked flag |
 | `album(albumId)` | title, artists, year (film year separate from reissue), artwork, tracks in order, total duration, offline state |
-| `playlist(playlistId)` | revision, title, description, artwork, owner (you, imported from + source), entries (entry ID, track), total duration, offline state, smart flag, folder ID |
+| `playlist(playlistId)` | revision, title, description, artwork, owner (you, imported from + source), entries (entry ID, track), total duration, offline state, smart flag, folder ID, editable flag (made here; an online playlist kept in the library isn't) |
 | `trackDetails(trackId)` | title, romanized title, artists, singers, composers, lyricists, album, year, language, genre, credits, versions (live, cover, remix, video) with links to each, sources it is available from, chosen version, trim (start ms, end ms), identity correction if any, play count (yours) and provider popularity (kept separate), offline state |
 
 ### Library
 
 | Stream | Contents |
 | --- | --- |
+| `dislikedTracks` | track IDs the listener disliked |
 | `library` | playlists, folders (ID, name, parent, children), Listen Later, tags (ID, name, count), liked songs, local files, server libraries |
 | `history` | paged listening log: event ID, track, played at, played ms, manual or automatic, device; not written in private mode or while a moment is on (M1) |
 | `localFolders` | folders added by the user: folder ID, display label, track count, last scan, scanning flag + progress, errors (M1) |
@@ -190,13 +191,14 @@ liked (true/false), in Listen Later (from M2a).
 | Area | Commands |
 | --- | --- |
 | Playback | `play(trackId or entryId)`, `playCollection(kind, id, startIndex, shuffle)`, `pause`, `resume`, `seek(ms)`, `seekBy(ms)` (±10 s buttons), `next`, `previous`, `setVolume(0–100)`, `selectOutput(outputId)`, `playTemporarily(trackIds)` (restores the previous queue afterwards) |
-| Queue | `playNext(trackId)`, `addToQueue(trackIds)`, `remove(entryId)`, `move(entryId, toIndex)`, `pinEntry(entryId, on)`, `setRepeat(off, one, all, count N)`, `setShuffle(off, tracks, albums)`, `setEndBehaviour(stop, radio, fallback playlistId)`, `clearAutoplay`, `clearQueue` |
+| Queue | `playNext(trackId)`, `addToQueue(trackIds)`, `insertAfter(entryId, trackIds)`, `addCollectionToQueue(album or playlist, id, afterEntryId?)` (no revision; without an entry: after the songs the listener queued), `setQueuePoint(stop after or loop to an entry, or none)`, `remove(entryId)`, `move(entryId, toIndex)`, `pinEntry(entryId, on)`, `setRepeat(off, one, all, count N)`, `setShuffle(off, tracks, albums)`, `setEndBehaviour(stop, radio, fallback playlistId)`, `clearAutoplay`, `clearQueue` |
+| Linked playlists | `linkPlaylist(playlistId)`, `unlinkPlaylist(linkId)`, `moveLinkedPlaylist(linkId, toIndex)` |
 | Linked tracks | `linkTracks(trackA, trackB)`, `unlinkTracks(ruleId)` |
 | Playback modes | `setCrossfade(seconds)` (M4), `setGapless(on)`, `setNormalisation(on)`, `startHoldPreview(trackId)` / `endHoldPreview` (M4) |
 | Search | `search(query, kind)`, `loadMore(target)`, `openLink(text)`, `clearRecentSearches`, `removeRecentSearch(query)` |
 | Browse | `loadHome`, `refreshHome`, `loadExplore(section)`, `openArtist(artistId)`, `openAlbum(albumId)`, `openPlaylist(playlistId)`, `openTrackDetails(trackId)` |
 | Track | `chooseVersion(trackId, versionTrackId)`, `correctIdentity(trackId, recordingId)`, `setTrim(trackId, startMs?, endMs?)` (M2b), `clearTrim(trackId)` (M2b), `shareLink(trackId)` (returns the public provider page link, never a stream link) |
-| Playlists | `createPlaylist(name, folderId?)`, `renamePlaylist(id, name)`, `setPlaylistDescription(id, text)`, `deletePlaylist(id)` (with Undo notice), `addToPlaylist(id, trackIds, expectedRevision)`, `removeFromPlaylist(id, entryIds, expectedRevision)`, `movePlaylistEntry(id, entryId, toIndex, expectedRevision)`, `duplicatePlaylist(id)` |
+| Playlists | `createPlaylist(name, folderId?)`, `renamePlaylist(id, name)`, `setPlaylistDescription(id, text)`, `deletePlaylist(id)` (with Undo notice), `addToPlaylist(id, trackIds, expectedRevision)`, `removeFromPlaylist(id, entryIds, expectedRevision)`, `movePlaylistEntry(id, entryId, toIndex, expectedRevision)`, `duplicatePlaylist(id)` (an online one becomes an editable copy), `addPlaylistToLibrary(playlistId)` and `removePlaylistFromLibrary(playlistId)` (keep an online playlist; `savePlaylist` downloads) |
 | Folders and tags (M2a) | `createFolder(name, parentId?)`, `renameFolder(folderId, name)`, `deleteFolder(folderId)` (playlists move up), `moveToFolder(playlistId or folderId, folderId?)`, `createTag(name)`, `renameTag(tagId, name)`, `deleteTag(tagId)`, `tag(trackIds, tagId)`, `untag(trackIds, tagId)` |
 | Listen Later (M2a) | `addToListenLater(trackIds)`, `removeFromListenLater(trackIds)` |
 | Smart playlists (M2b) | `previewSmartPlaylist(rules)`, `createSmartPlaylist(name, rules, options)`, `updateSmartPlaylist(id, rules, options)`, `refreshSmartPlaylist(id)` |
@@ -216,7 +218,7 @@ liked (true/false), in Listen Later (from M2a).
 | Loudness | `setLoudnessWarnings(on, limitDb)` (75 to 100), `dismissLoudnessWarning` |
 | Taste | `setTasteLanguages(codes)`, `loadTasteArtists`, `searchTasteArtists(query)` (empty: back to the suggestions), `setTasteArtist(artistId, on)`, `finishTasteSetup` (answers when the new home rows are there), `skipTasteSetup`. Every tap is saved at once |
 | Moment mode | `startMoment(text)`, `startMomentFromSongs(trackIds)` (empty: the next song played is the first pick), `stopMoment`, `previewMoment(text)`. A rejected start leaves the music and the mode as they were. While it follows picks, `play` and `playCollection` play only the chosen song, then similar ones |
-| Feedback | `like(trackId)`, `unlike(trackId)`, `likeAspect(trackId or passageId, melody, voice, rhythm, feeling)` (M3), `notNow(trackId)`, `blockArtist(artistId)`, `blockTrack(trackId)`, `unblock(blockId)`, `undoFeedback(feedbackId)` |
+| Feedback | `like(trackId)`, `unlike(trackId)`, `dislike(trackId)`, `undislike(trackId)`, `likeAspect(trackId or passageId, melody, voice, rhythm, feeling)` (M3), `notNow(trackId)`, `blockArtist(artistId)`, `blockTrack(trackId)`, `unblock(blockId)`, `undoFeedback(feedbackId)` |
 | Recommendations (M3) | `setRecommendationSource(sourceId, on)`, `pauseLearning(on)`, `resetLearning(scope: session, all)` |
 | Lyrics | `setLyricsOffset(trackId, ms)`, `setLyricsSecondLine(none, romanized, translation)` |
 | Session | `setPrivateMode(on)`, `setMixRatio(familiarPercent)`, `setSleepTimer(off, minutes N, end of track, after N tracks; fadeOut on/off)` |
@@ -240,6 +242,22 @@ refresh (manual, on open, daily), pin offline (on/off).
 Fixture: 45 minutes of pre-1990 Malayalam or Tamil, medium energy, at most two songs per singer.
 
 **Interval schedule.** `{ id, name, steps: [{ kind: work | rest, durationS, targetSpm?, energy?: low | medium | high }], repeat: N }`.
+
+**Queue point.** `{ entryId, kind: stopAfter | loopTo }`, one at a time, on the current entry or a later one.
+`stopAfter`: the music stops when that entry ends, Play goes on with the next one, and the point is gone.
+`loopTo`: the queue plays from its first entry to that one, over and over, until the point is cleared or an entry
+after it is played. Nothing leaves the queue. The point moves with its entry; if the entry is removed it goes to the
+one before. It wins over repeat and the end behaviour. Next at a `stopAfter` entry plays on; at a `loopTo` entry it
+starts the loop again.
+
+**Linked playlists.** They play in order once the songs the listener queued run out, ahead of radio suggestions. Shortly
+before its turn a playlist's songs join `entries` (origin `manual`) and it leaves `linkedPlaylists`. One that can't be
+loaded, for example offline, stays linked and is tried again; one that is empty or gone is dropped with a notice.
+`clearQueue` drops the links too.
+
+**Dislike.** The song is never suggested again and its artists are suggested less. `blockTrack` ("Don't recommend") only
+does the first. Both take upcoming suggestions of the song out of the queue; songs the listener queued stay. A like takes
+back a dislike and the other way round.
 
 **Sleep timer.** `{ mode: off | minutes | endOfTrack | afterTracks, value?, fadeOut: bool }`. `value` is 1 to 1440 minutes, or
 1 to 999 songs played to their end, counting the current one (skipped songs don't count).
@@ -271,6 +289,8 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Queue with priorities, pins, repeat-N | M1 | `queue` | Queue |
 | Album shuffle | M1 | `queue` | `setShuffle(albums)` |
 | End of queue: stop, radio, fallback playlist | M1 | `queue` | `setEndBehaviour` |
+| Queue song menu: add after, stop or loop here | M1 | `queue` (point) | `insertAfter`, `addCollectionToQueue`, `setQueuePoint` |
+| Linked playlists | M1 | `queue` (linked playlists) | Linked playlists |
 | Linked tracks | M1 | `linkedTracks`, `queue` | Linked tracks |
 | Gapless same-album, normalisation | M1 | `playbackModes` | `setGapless`, `setNormalisation` |
 | Play temporarily | after core | `queue` | `playTemporarily` |
@@ -284,7 +304,9 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Track details, credits, versions, share | M1 | `trackDetails` | Track |
 | Identity correction | M1 | `trackDetails` | `correctIdentity` |
 | Playlists: create, edit, reorder, delete | M1 | `library`, `playlist` | Playlists |
+| Online playlists in the library | M1 | `library` | `addPlaylistToLibrary`, `removePlaylistFromLibrary` |
 | Likes | M1 | `TrackView.liked` | `like`, `unlike` |
+| Dislikes | M1 | `dislikedTracks` | `dislike`, `undislike` |
 | Save and downloads (playlist tiles, Offline Library) | M1 | `downloads` | Save |
 | Everything about a song saved with it | M1 | `offlineExtras`, `downloadSettings` | `setOfflineExtra` |
 | Data saver | M1 | `dataSaver` | `setDataSaver` |

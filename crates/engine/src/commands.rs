@@ -258,6 +258,25 @@ impl Engine {
 
     /// A playlist and its tracks, up to [`MAX_COLLECTION_TRACKS`].
     pub async fn playlist(&self, id: &PlaylistId) -> Result<PlaylistView> {
+        if let Some(own) = self.own_playlist(id)? {
+            return Ok(own);
+        }
+        match self.source_playlist(id).await {
+            Ok(v) => {
+                self.refresh_followed(&v);
+                Ok(v)
+            }
+            Err(e) => match self.followed_playlist(id) {
+                Some(v) => {
+                    tracing::info!(error = %e, "using the stored copy of a playlist");
+                    Ok(v)
+                }
+                None => Err(e),
+            },
+        }
+    }
+
+    async fn source_playlist(&self, id: &PlaylistId) -> Result<PlaylistView> {
         let src = self.source_for(id.source())?;
         let playlist = timed(src.playlist(id)).await?;
         let mut tracks = Vec::new();
@@ -283,7 +302,7 @@ impl Engine {
 }
 
 /// Runs one source call with [`BROWSE_TIMEOUT`].
-async fn timed<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
+pub(crate) async fn timed<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::time::timeout(BROWSE_TIMEOUT, f)
         .await
         .unwrap_or_else(|_| {

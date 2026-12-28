@@ -10,6 +10,8 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+mod dislikes;
+mod followed;
 mod schema;
 
 use std::path::Path;
@@ -19,6 +21,7 @@ use music_core::{ArtistId, Error, PlaylistId, Result, Track, TrackId};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub use followed::FollowedPlaylist;
 pub use schema::LATEST as SCHEMA_VERSION;
 
 /// Source ID of playlists made in this app.
@@ -319,6 +322,11 @@ impl Library {
                 params![track.id.to_string(), now_ms()],
             )
             .map_err(db)?;
+            tx.execute(
+                "DELETE FROM dislikes WHERE track_id = ?1",
+                [track.id.to_string()],
+            )
+            .map_err(db)?;
             Ok(())
         })
     }
@@ -419,7 +427,8 @@ impl Library {
             .collect()
     }
 
-    /// A snapshot for filtering many suggestions at once (radio pages).
+    /// A snapshot for filtering many suggestions at once (radio pages). Disliked songs are
+    /// in it too.
     pub fn block_filter(&self) -> Result<BlockFilter> {
         let mut f = BlockFilter::default();
         for b in self.blocks()? {
@@ -428,6 +437,7 @@ impl Library {
                 BlockTarget::Track(t) => f.tracks.insert(t),
             };
         }
+        f.tracks.extend(self.disliked()?);
         Ok(f)
     }
 

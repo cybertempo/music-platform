@@ -11,6 +11,7 @@ void main() {
       'loudness_warning': {UiCapability.loudnessWarning},
       'recommendations': {UiCapability.mixRatio},
       'downloads': {UiCapability.offlineExtras, UiCapability.removeDownload},
+      'playlists': {UiCapability.createPlaylist},
     };
     // The IDs must be the build's own, or the screens would never show.
     final list = File('../crates/core/src/feature.rs').readAsStringSync();

@@ -12,6 +12,7 @@ import 'engine_port.dart';
 import 'data_saver.dart';
 import 'moment_mode.dart';
 import 'saved_songs.dart';
+import 'playlists.dart';
 import 'taste_setup.dart';
 import 'sleep_timer.dart';
 import 'value.dart';
@@ -177,6 +178,11 @@ class EngineAppApi implements AppApi {
     }
     refreshQueue();
     unawaited(loadTrackDetails([...liked, ...saved]));
+    unawaited(
+      playlists.start().catchError(
+        (Object e) => noticeWarning('Couldn\'t load your playlists: $e'),
+      ),
+    );
   }
 
   /// Re-reads the Local files list when a scan finishes or the song count
@@ -294,6 +300,15 @@ class EngineAppApi implements AppApi {
   void refreshQueue() {
     try {
       final q = port.queueSnapshot();
+      // While stopped, removing the current song can leave another one current: the
+      // old song's place and length aren't its.
+      if (status != Status.playing &&
+          queueDto != null &&
+          queueDto!.current != q.current) {
+        positionMs = 0;
+        sampledAt = _now();
+        playerDurationMs = null;
+      }
       queueDto = q;
       for (final e in q.entries) {
         tracks[e.track.id] = e.track;
@@ -313,19 +328,31 @@ class EngineAppApi implements AppApi {
     publishSearch(searchValue.current);
   }
 
-  void noticeWarning(String message) {
+  void noticeWarning(String message) => addNotice('warning', message, const []);
+
+  void dismissNotice(String noticeId) => noticesValue.set([
+    for (final n in noticesValue.current)
+      if (n.noticeId != noticeId) n,
+  ]);
+
+  /// Shows a notice for ten seconds and returns its ID.
+  String addNotice(String kind, String message, List<String> relatedIds) {
     final n = noticesValue.current;
+    final id = '$kind-${_now()}-${_notices++}';
     noticesValue.set([
       ...n.where((x) => x.expiresAt > _now()),
       (
-        noticeId: 'warning-${_now()}-${n.length}',
-        kind: 'warning',
+        noticeId: id,
+        kind: kind,
         textCode: message,
-        relatedIds: const [],
+        relatedIds: relatedIds,
         expiresAt: _now() + 10000,
       ),
     ]);
+    return id;
   }
+
+  int _notices = 0;
 
   // ---- mapping -------------------------------------------------------------------
 
@@ -444,6 +471,18 @@ class EngineAppApi implements AppApi {
     ));
   }
 
+  void showLibraryPlaylist(Playlist p) {
+    _collectionTrackIds['playlist:${p.playlistId}'] = [
+      for (final e in p.entries) e.track.trackId,
+    ];
+    (playlist(p.playlistId) as Value<Playlist?>).set(p);
+  }
+
+  void showPlaylistGone(String id) {
+    _collectionTrackIds.remove('playlist:$id');
+    (playlist(id) as Value<Playlist?>).set(null);
+  }
+
   void applyPlaylist(String requestedId, PlaylistDto p) {
     _collectionTrackIds['playlist:$requestedId'] = [
       for (final t in p.tracks) t.id,
@@ -464,6 +503,7 @@ class EngineAppApi implements AppApi {
       offlineState: null,
       smart: false,
       folderId: null,
+      editable: false,
     ));
   }
 
@@ -518,6 +558,8 @@ class EngineAppApi implements AppApi {
     endBehaviour: EndBehaviour.stop,
     playlistId: null,
     temporary: false,
+    point: null,
+    linkedPlaylists: [],
   );
   @override
   Read<QueueView> get queue => queueValue;
@@ -565,6 +607,27 @@ class EngineAppApi implements AppApi {
         _ => null,
       },
       temporary: q.temporary,
+      point: switch (q.point) {
+        null => null,
+        QueuePointDto_StopAfter(:final field0) => (
+          entryId: '$field0',
+          kind: QueuePointKind.stopAfter,
+        ),
+        QueuePointDto_LoopTo(:final field0) => (
+          entryId: '$field0',
+          kind: QueuePointKind.loopTo,
+        ),
+      },
+      linkedPlaylists: [
+        for (final l in q.linked)
+          (
+            linkId: '${l.linkId}',
+            playlistId: l.playlistId,
+            title: l.title,
+            artwork: l.artworkUrl == null ? null : UrlArt(l.artworkUrl!),
+            trackCount: l.trackCount,
+          ),
+      ],
     ));
   }
 
@@ -819,7 +882,7 @@ class EngineAppApi implements AppApi {
   void publishLibrary() {
     final l = libraryValue.current;
     libraryValue.set((
-      playlists: l.playlists,
+      playlists: playlists.views,
       folders: l.folders,
       listenLater: l.listenLater,
       tags: l.tags,
@@ -1141,6 +1204,10 @@ class EngineAppApi implements AppApi {
   late final tasteSetup = TasteSetup(this);
   @override
   Read<Taste> get taste => tasteSetup.value;
+
+  late final playlists = Playlists(this);
+  @override
+  Read<Set<String>> get dislikedTracks => playlists.dislikedValue;
 
   late final momentMode = MomentMode(this);
   @override

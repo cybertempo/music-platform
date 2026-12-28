@@ -8,6 +8,8 @@ import 'commands.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+
+import 'playlists.dart';
 part 'dto.freezed.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
@@ -240,6 +242,12 @@ class QueueDto {
   /// Playing a temporary queue; the previous one comes back afterwards.
   final bool temporary;
 
+  /// Where the queue stops or loops, if anywhere.
+  final QueuePointDto? point;
+
+  /// Playlists that play after the queue, in order.
+  final List<LinkedPlaylistDto> linked;
+
   const QueueDto({
     required this.revision,
     required this.entries,
@@ -248,6 +256,8 @@ class QueueDto {
     required this.repeat,
     required this.end,
     required this.temporary,
+    this.point,
+    required this.linked,
   });
 
   @override
@@ -258,7 +268,9 @@ class QueueDto {
       shuffled.hashCode ^
       repeat.hashCode ^
       end.hashCode ^
-      temporary.hashCode;
+      temporary.hashCode ^
+      point.hashCode ^
+      linked.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -271,7 +283,9 @@ class QueueDto {
           shuffled == other.shuffled &&
           repeat == other.repeat &&
           end == other.end &&
-          temporary == other.temporary;
+          temporary == other.temporary &&
+          point == other.point &&
+          linked == other.linked;
 }
 
 class QueueEntryDto {
