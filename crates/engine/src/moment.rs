@@ -159,10 +159,10 @@ impl Engine {
     }
 
     /// Whether a song being heard now belongs to a moment, so it must not be written
-    /// down. A moment's own pick still does when it plays on after the mode ended.
+    /// down. One queued in a moment still does when it plays after the mode ended.
     pub(crate) fn heard_in_moment(&self, entry: &QueueEntry) -> bool {
         if self.moment().is_none() {
-            return is_moments(entry);
+            return entry.in_moment;
         }
         let touched = self.change_moment(|a| {
             if let Some(a) = a {
@@ -175,7 +175,14 @@ impl Engine {
         true
     }
 
-    /// At start-up: a moment from long ago is over, and so are its songs in the queue.
+    /// Songs queued from now on belong to the moment, if one is on.
+    pub(crate) fn mark_new_entries(&self) {
+        let on = self.moment().is_some();
+        lock(&self.inner.queue).set_in_moment(on);
+    }
+
+    /// A moment from long ago is over, and so are its songs in the queue. Checked at
+    /// start-up and, as the app may have stayed open, whenever the listener plays again.
     /// The same goes for one left on by a build that had the feature.
     pub(crate) fn end_old_moment(&self) {
         let over = |a: &Active| is_old(a) || !self.has(Feature::MomentMode);
@@ -195,10 +202,6 @@ fn is_old(a: &Active) -> bool {
     now_unix_ms().saturating_sub(a.last_heard) >= MOMENT_IDLE_MS
 }
 
-fn is_moments(e: &QueueEntry) -> bool {
-    e.reason.as_ref().is_some_and(|r| r.code == MOMENT_REASON)
-}
-
 fn add_picks(picks: &mut Vec<Track>, more: &[Track]) {
     for t in more {
         picks.retain(|p| p.id != t.id);
@@ -214,6 +217,8 @@ impl Engine {
         if !self.has(Feature::MomentMode) {
             return Err(Error::unsupported("moment mode"));
         }
+        // First, or the queue it still has to give back would be overwritten.
+        self.end_old_moment();
         Ok(self.inner.moment.turn.fetch_add(1, SeqCst) + 1)
     }
 
@@ -229,7 +234,9 @@ impl Engine {
                 last_heard: now_unix_ms(),
                 loose,
             });
-        })
+        })?;
+        self.mark_new_entries();
+        Ok(())
     }
 
     /// Turns the mode on for a short description and plays. If the words mean nothing or
@@ -303,6 +310,7 @@ impl Engine {
         }
         if plays_on {
             return self.edit_queue(|q| {
+                q.move_current_into_moment();
                 let current = q.current().map(|e| e.id);
                 for e in q.snapshot().entries {
                     if Some(e.id) != current {
@@ -340,7 +348,7 @@ impl Engine {
             .iter()
             .skip_while(|e| Some(e.id) != q.current)
             .skip(usize::from(plays_on))
-            .filter(|e| e.origin != EntryOrigin::Radio)
+            .filter(|e| e.origin != EntryOrigin::Radio && !e.in_moment)
             .map(|e| e.track.clone())
             .take(MAX_BEFORE)
             .collect();

@@ -60,6 +60,10 @@ pub struct QueueEntry {
     /// Protected from radio refreshes and "clear autoplay".
     pub pinned: bool,
     pub reason: Option<Reason>,
+    /// Queued while a moment was on, by the listener or by the moment. Such an entry
+    /// never counts as general taste, also when it plays after the moment ended.
+    #[serde(default)]
+    pub in_moment: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -168,6 +172,8 @@ pub struct Queue {
     dragging: bool,
     #[serde(skip)]
     autoplay_blocked: bool,
+    #[serde(skip)]
+    in_moment: bool,
 }
 
 impl Queue {
@@ -315,6 +321,7 @@ impl Queue {
             origin,
             pinned: false,
             reason,
+            in_moment: self.in_moment,
         }
     }
 
@@ -604,6 +611,18 @@ impl Queue {
     /// A stop timer blocks radio and fallback (it overrides autoplay).
     pub fn set_autoplay_blocked(&mut self, on: bool) {
         self.autoplay_blocked = on;
+    }
+
+    /// Whether entries added from now on belong to a moment.
+    pub fn set_in_moment(&mut self, on: bool) {
+        self.in_moment = on;
+    }
+
+    /// The current song becomes part of the moment: the listener picked it for one.
+    pub fn move_current_into_moment(&mut self) {
+        if let Some(i) = self.current_index() {
+            self.entries[i].in_moment = true;
+        }
     }
 
     // ---- automatic edits -----------------------------------------------------
