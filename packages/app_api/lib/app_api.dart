@@ -466,6 +466,36 @@ typedef TuningChoices = ({
   List<HeadphoneSuggestion> suggestions,
   bool loading,
 });
+
+/// Where the first-launch setup stands. `needed`: never answered, so offer it.
+/// `unavailable`: this build doesn't have it, so show nothing.
+enum TasteStatus { needed, skipped, done, unavailable }
+
+typedef TasteLanguage = ({
+  String code,
+  String name,
+  String nativeName,
+  bool picked,
+});
+typedef TasteArtist = ({
+  String artistId,
+  String name,
+  ArtworkHandle? artwork,
+  bool picked,
+});
+
+/// What the listener said they like. Every tap is saved at once. `artists`: the grid to
+/// show: matches for `query`, or suggestions when it is empty; similar artists appear
+/// right after one that is picked. `error`: why the grid couldn't load.
+typedef Taste = ({
+  TasteStatus status,
+  List<TasteLanguage> languages,
+  String query,
+  List<TasteArtist> artists,
+  List<TasteArtist> pickedArtists,
+  bool loading,
+  ErrorCode? error,
+});
 typedef LinkRule = ({String ruleId, TrackView trackA, TrackView trackB});
 typedef Notice = ({
   String noticeId,
@@ -615,6 +645,7 @@ abstract interface class AppApi {
   Read<List<LinkRule>> get linkedTracks;
   Read<List<Notice>> get notices;
   Read<List<Shelf>> get home;
+  Read<Taste> get taste;
   Read<List<Shelf>> get explore;
   Read<List<String>> get recentSearches;
   Read<Artist?> artist(String artistId);
@@ -1031,6 +1062,30 @@ abstract interface class Commands {
   });
   Future<Reply> loadHome({required String commandId});
   Future<Reply> refreshHome({required String commandId});
+
+  /// Replaces the picked languages, by `code`.
+  Future<Reply> setTasteLanguages({
+    required String commandId,
+    required List<String> codes,
+  });
+
+  /// Fills `taste.artists` with popular artists in the picked languages.
+  Future<Reply> loadTasteArtists({required String commandId});
+
+  /// Empty: back to the suggestions.
+  Future<Reply> searchTasteArtists({
+    required String commandId,
+    required String query,
+  });
+  Future<Reply> setTasteArtist({
+    required String commandId,
+    required String artistId,
+    required bool on,
+  });
+
+  /// Saves the setup and reloads home; answers when the new rows are there.
+  Future<Reply> finishTasteSetup({required String commandId});
+  Future<Reply> skipTasteSetup({required String commandId});
   Future<Reply> loadExplore({
     required String commandId,
     required String section,

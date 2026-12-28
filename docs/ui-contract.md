@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.8, 2026-12-23. Changes to this file go through a pull request and bump the version.
+Status: draft v0.10, 2026-12-28. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -79,7 +79,8 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 
 | Stream | Contents |
 | --- | --- |
-| `home` | ordered shelves: shelf ID, kind (daily station, mixes, recent, forgotten favourites, Listen Later, downloads ready, continue listening), title, items (tracks, albums, playlists, artists); per-shelf loading and error |
+| `home` | ordered shelves: shelf ID, kind (`personal`: made for or from the listener, such as `me:mix` "Made for you", `me:recent`, `me:new-from-artists`, `me:similar-artists`, `me:language-…`; `source`: a provider's charts and new releases; planned: daily station, mixes, recent, forgotten favourites, Listen Later, downloads ready, continue listening), title, items (tracks, albums, playlists, artists); per-shelf loading and error |
+| `taste` | what the listener said they like, asked at first launch and editable later: status (needed, skipped, done, unavailable), every language on offer (code, name, native name, picked), search text, the artist grid (suggestions or matches: ID, name, picture, picked), picked artists, loading, error |
 | `explore` | shelves from the providers (charts, moods, genres, new releases), by language where the provider supports it |
 | `search` | query, kind, groups (recording ID, primary `TrackView`, versions: each with kind original, live, cover, remix or video and its `TrackView`), other results as `MediaItem` (albums, artists, playlists), per-source status, loading flag, has-more |
 | `recentSearches` | recent queries (not written in private mode) |
@@ -211,6 +212,7 @@ liked (true/false), in Listen Later (from M2a).
 | Tuning | `searchHeadphones(query)` (empty: loads the guesses; send it when the page opens), `loadTuningSuggestions(device?, form)`, `applyTuning(device?, target?, mine)` (`mine`: the listener's own sound), `setTuningEnabled(on)`, `setTuningMode(mode)`, `compareTuning(original)`, `removeTuning`, `startTuningTest`, `playTuningTestSide(a, b)`, `answerTuningTest(a, b, same)`, `undoTuningTestAnswer`, `cancelTuningTest`, `setTuningSpeaker(speaker)` |
 | Hearing check | `startHearingCheck` (pauses the music and plays the volume test beep), `answerHearingCheck(heard)` (plays the next; while the volume is set, `true` means it is right), `replayHearingBeep`, `cancelHearingCheck`, `setHearingHelp(on)`, `removeHearingCheck` |
 | Loudness | `setLoudnessWarnings(on, limitDb)` (75 to 100), `dismissLoudnessWarning` |
+| Taste | `setTasteLanguages(codes)`, `loadTasteArtists`, `searchTasteArtists(query)` (empty: back to the suggestions), `setTasteArtist(artistId, on)`, `finishTasteSetup` (answers when the new home rows are there), `skipTasteSetup`. Every tap is saved at once |
 | Feedback | `like(trackId)`, `unlike(trackId)`, `likeAspect(trackId or passageId, melody, voice, rhythm, feeling)` (M3), `notNow(trackId)`, `blockArtist(artistId)`, `blockTrack(trackId)`, `unblock(blockId)`, `undoFeedback(feedbackId)` |
 | Recommendations (M3) | `setRecommendationSource(sourceId, on)`, `pauseLearning(on)`, `resetLearning(scope: session, all)` |
 | Lyrics | `setLyricsOffset(trackId, ms)`, `setLyricsSecondLine(none, romanized, translation)` |
@@ -309,6 +311,7 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Scrobbling (off by default) | M2b | `scrobbling` | Scrobbling |
 | Stats | M2b | `stats` | none |
 | Backup, export and restore | M2b | `backups` | Backup |
+| First-launch setup (languages, artists) and picks on home | M2b | `taste`, `home` | Taste, `setMixRatio` |
 | Recommender reasons and controls | M3 | `queue` (reasons), `recommendation`, `feedbackLog` | Recommendations, Feedback |
 | Blocks (automatic suggestions only) | M3 | `blocks` | `blockArtist`, `blockTrack`, `unblock` |
 | Passage marks (pulse regions, favourites) | M3 | `passages`, `waveform`, `waveformDetail` | Passages |

@@ -12,6 +12,7 @@ import '../update/updater.dart';
 import 'check_volume.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
+import 'taste_setup.dart';
 import 'value.dart';
 
 /// The production [AppApi]: the Luma screens talking to the Rust engine.
@@ -140,6 +141,7 @@ class EngineAppApi implements AppApi {
     } on Object catch (e) {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
+    tasteSetup.start(on: has('taste_setup'));
     try {
       libraryProblem = port.libraryProblem();
       if (libraryProblem case final p?) {
@@ -1195,6 +1197,23 @@ class EngineAppApi implements AppApi {
   late final homeValue = Value<List<Shelf>>(const []);
   @override
   Read<List<Shelf>> get home => homeValue;
+
+  /// The song IDs of a home row, in order, for playing the row from one of them.
+  List<String>? homeShelfTrackIds(String shelfId) {
+    for (final s in homeValue.current) {
+      if (s.shelfId == shelfId) {
+        return [
+          for (final i in s.items)
+            if (i.kind == MediaKind.track) i.id,
+        ];
+      }
+    }
+    return null;
+  }
+
+  late final tasteSetup = TasteSetup(this);
+  @override
+  Read<Taste> get taste => tasteSetup.value;
   @override
   late final Read<List<Shelf>> explore = fixed(const []);
   @override
@@ -1635,13 +1654,15 @@ class EngineAppApi implements AppApi {
     perOutputProfile: 'Flat',
   ));
   @override
-  late final Read<Session> session = fixed((
+  Read<Session> get session => sessionValue;
+  late final sessionValue = Value<Session>(sessionView(69));
+  static Session sessionView(int familiarPercent) => (
     privateMode: false,
     outsideRequests: const [],
-    familiarPercent: 69,
+    familiarPercent: familiarPercent,
     sleepTimerRemaining: null,
     sleepTimer: (mode: TimerMode.off, value: null, fadeOut: false),
-  ));
+  );
   @override
   late final Read<Connectivity> connectivity = fixed((
     state: Connection.online,

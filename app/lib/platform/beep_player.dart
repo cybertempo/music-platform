@@ -16,7 +16,7 @@ class MediaKitBeepPlayer implements BeepPlayer {
   MediaKitBeepPlayer(this._dir);
 
   final Directory _dir;
-  static const _startLimit = Duration(seconds: 5);
+  static const _limit = Duration(seconds: 5);
 
   /// Made for the first beep: most listeners never take the check.
   Player? _player;
@@ -26,7 +26,11 @@ class MediaKitBeepPlayer implements BeepPlayer {
   int _turn = 0;
 
   @override
-  Future<void> play(Uint8List wav, {required void Function() onDone}) async {
+  Future<void> play(Uint8List wav, {required void Function() onDone}) =>
+      // All of it: a phone that never answers must not leave the buttons waiting.
+      _play(wav, onDone).timeout(_limit);
+
+  Future<void> _play(Uint8List wav, void Function() onDone) async {
     final file = File('${_dir.path}/hearing_beep_${_turn ^= 1}.wav');
     await file.writeAsBytes(wav, flush: true);
     final p = _player ??= Player();
@@ -54,7 +58,7 @@ class MediaKitBeepPlayer implements BeepPlayer {
         }),
       );
     await p.open(Media(file.uri.toString()));
-    await started.future.timeout(_startLimit);
+    await started.future;
   }
 
   @override
@@ -62,7 +66,7 @@ class MediaKitBeepPlayer implements BeepPlayer {
     await _unsubscribe();
     final p = _player;
     _player = null;
-    await p?.dispose();
+    await p?.dispose().timeout(_limit);
   }
 
   Future<void> _unsubscribe() async {

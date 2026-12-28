@@ -12,6 +12,8 @@ import '../src/rust/api/info.dart' as rust_info;
 import '../src/rust/api/info.dart' show CreditsDto, LyricsDto;
 import '../src/rust/api/local.dart' as rust_local;
 import '../src/rust/api/local.dart' show LocalFolderDto;
+import '../src/rust/api/taste.dart' as rust_taste;
+import '../src/rust/api/taste.dart';
 import '../src/rust/api/tuning.dart' as rust_tuning;
 import '../src/rust/api/tuning.dart';
 
@@ -45,6 +47,8 @@ export '../src/rust/api/commands.dart'
 export '../src/rust/api/dto.dart';
 export '../src/rust/api/info.dart' show CreditsDto, LyricLineDto, LyricsDto;
 export '../src/rust/api/local.dart' show LocalFolderDto;
+export '../src/rust/api/taste.dart'
+    show TasteArtistDto, TasteDto, TasteLanguageDto, TasteStatusDto;
 export '../src/rust/api/tuning.dart'
     show
         HeadphoneDto,
@@ -86,6 +90,16 @@ abstract interface class EnginePort {
   Future<ArtistDto> artist(String id);
   Future<PlaylistDto> playlist(String id);
   Future<HomeDto> home();
+
+  List<TasteLanguageDto> tasteLanguages();
+  TasteDto taste();
+  void setTasteLanguages(List<String> codes);
+  void setTasteArtist(TasteArtistDto artist, bool on);
+  void endTasteSetup({required bool skipped});
+  void setFamiliarPercent(int percent);
+  Future<List<TasteArtistDto>> suggestedArtists();
+  Future<List<TasteArtistDto>> similarArtists(String id);
+  Future<TasteArtistDto> artistPhoto(String id);
 
   Future<void> playTracks(List<String> ids, int start);
   Future<void> playEntry(BigInt entryId);
@@ -211,6 +225,32 @@ class FrbEnginePort implements EnginePort {
   Future<PlaylistDto> playlist(String id) => rust_browse.playlist(id: id);
   @override
   Future<HomeDto> home() => rust_browse.home();
+
+  @override
+  List<TasteLanguageDto> tasteLanguages() => rust_taste.tasteLanguages();
+  @override
+  TasteDto taste() => rust_taste.taste();
+  @override
+  void setTasteLanguages(List<String> codes) =>
+      rust_taste.setTasteLanguages(codes: codes);
+  @override
+  void setTasteArtist(TasteArtistDto artist, bool on) =>
+      rust_taste.setTasteArtist(artist: artist, on_: on);
+  @override
+  void endTasteSetup({required bool skipped}) =>
+      rust_taste.endTasteSetup(skipped: skipped);
+  @override
+  void setFamiliarPercent(int percent) =>
+      rust_taste.setFamiliarPercent(percent: percent);
+  @override
+  Future<List<TasteArtistDto>> suggestedArtists() =>
+      rust_taste.suggestedArtists();
+  @override
+  Future<List<TasteArtistDto>> similarArtists(String id) =>
+      rust_taste.similarArtists(id: id);
+  @override
+  Future<TasteArtistDto> artistPhoto(String id) =>
+      rust_taste.artistPhoto(id: id);
 
   @override
   Future<void> playTracks(List<String> ids, int start) =>

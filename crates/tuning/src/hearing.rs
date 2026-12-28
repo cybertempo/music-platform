@@ -530,6 +530,30 @@ mod tests {
         assert_eq!(c.step(), HearingCheck::STEPS);
     }
 
+    /// Whatever is pressed, in any order, as when the volume is changed all the time: the
+    /// screen must move with every answer, and the check must not stay at one pitch.
+    #[test]
+    fn no_order_of_answers_gets_stuck() {
+        const ANSWERS: u32 = 12;
+        for seed in 0..10 {
+            for bits in 0..1u32 << ANSWERS {
+                let mut c = started(seed);
+                let mut at_pitch = 0;
+                for n in 0.. {
+                    let (progress, step) = (c.progress(), c.step());
+                    // The same twelve again and again.
+                    c.answer(bits >> (n % ANSWERS) & 1 == 1);
+                    if c.outcome().is_some() {
+                        break;
+                    }
+                    assert!(c.progress() > progress, "{bits:b} {n}");
+                    at_pitch = if c.step() == step { at_pitch + 1 } else { 0 };
+                    assert!(at_pitch < 2 * MAX_TRIES, "{bits:b}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_beep_is_in_one_ear_at_its_level() {
         let w = wav(&Beep {

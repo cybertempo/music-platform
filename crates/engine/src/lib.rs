@@ -17,6 +17,7 @@ pub mod queue;
 pub mod registry;
 pub mod runtime;
 mod steps;
+mod taste;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -40,6 +41,7 @@ pub use queue::{
 };
 pub use registry::Registry;
 use steps::{Plan, Request, Token, Turn};
+pub use taste::{MAX_SUGGESTED_ARTISTS, MIX_LEN};
 
 /// Wall clock in unix ms. One place so tests can reason about it.
 pub fn now_unix_ms() -> u64 {
@@ -148,6 +150,8 @@ struct Inner {
     /// Held while radio is fetched, so a top-up and an end-of-queue fetch never
     /// add the same page twice.
     radio: tokio::sync::Mutex<RadioCursor>,
+    /// Held while the taste settings are read, changed and written back.
+    taste: Mutex<()>,
 }
 
 /// Cheap to clone; all clones share state.
@@ -236,6 +240,7 @@ impl Engine {
                 preload: Mutex::new(Preload::default()),
                 preload_turn: tokio::sync::Mutex::new(()),
                 radio: tokio::sync::Mutex::new(RadioCursor::default()),
+                taste: Mutex::new(()),
             }),
         };
         let warm = engine.clone();

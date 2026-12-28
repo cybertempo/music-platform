@@ -13,7 +13,9 @@ permissions:
 
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt == 1
+    # A run whose jobs were cancelled is reported as "failure", not "cancelled", so look at
+    # both; the step below then checks that only never-started jobs went wrong.
+    if: contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion) && github.event.workflow_run.run_attempt == 1
     runs-on: ubuntu-latest
     steps:
       - env:

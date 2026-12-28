@@ -122,6 +122,7 @@ impl MusicSource for Source {
             },
             top_tracks: vec![track(self.id.as_str(), "top-1")],
             albums: Page::last(vec![album(AlbumId::new(self.id.clone(), "al").unwrap())]),
+            similar: vec![],
         })
     }
     async fn playlist(&self, id: &PlaylistId) -> Result<Playlist> {
