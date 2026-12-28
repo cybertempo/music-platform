@@ -25,6 +25,7 @@ enum ErrorCode {
   server_unreachable,
   permission_needed,
   cycle_rejected,
+  needs_wifi,
 }
 
 sealed class Reply {
@@ -505,6 +506,19 @@ typedef Moment = ({
   List<String> preview,
   ErrorCode? error,
 });
+
+enum DataSaverMode { off, mobileData, always }
+
+/// Data saver: smaller audio and covers, off unless the listener turns it on. Saved songs
+/// are always the best quality. `available`: false means this build doesn't have it, so
+/// show nothing. `active`: data is being saved right now. `knowsConnection`: the device
+/// can tell mobile data from Wi-Fi; when false, don't offer `mobileData`.
+typedef DataSaver = ({
+  bool available,
+  DataSaverMode mode,
+  bool active,
+  bool knowsConnection,
+});
 typedef LinkRule = ({String ruleId, TrackView trackA, TrackView trackB});
 typedef Notice = ({
   String noticeId,
@@ -665,6 +679,7 @@ abstract interface class AppApi {
   Read<({List<HistoryEvent> items, bool hasMore})> get history;
   Read<List<LocalFolder>> get localFolders;
   Read<DownloadSettings> get downloadSettings;
+  Read<DataSaver> get dataSaver;
   Read<({Map<String, int> totals, Map<String, List<String>> reasons})>
   get storage;
   Read<Settings> get settings;
@@ -1293,6 +1308,10 @@ abstract interface class Commands {
     required Quality quality,
   });
   Future<Reply> setWifiOnly({required String commandId, required bool on});
+  Future<Reply> setDataSaver({
+    required String commandId,
+    required DataSaverMode mode,
+  });
   Future<Reply> setStorageLimit({
     required String commandId,
     required int bytes,

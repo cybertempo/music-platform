@@ -10,6 +10,7 @@ import '../player/player_backend.dart';
 import '../update/updater.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
+import 'data_saver.dart';
 import 'moment_mode.dart';
 import 'taste_setup.dart';
 import 'value.dart';
@@ -175,6 +176,7 @@ class EngineAppApi implements AppApi {
     }
     tasteSetup.start(on: has('taste_setup'));
     momentMode.start(on: has('moment_mode'));
+    dataSaverControl.start(on: has('data_saver'));
     try {
       libraryProblem = port.libraryProblem();
       if (libraryProblem case final p?) {
@@ -294,6 +296,7 @@ class EngineAppApi implements AppApi {
   }
 
   Future<void> dispose() async {
+    dataSaverControl.dispose();
     for (final s in _subs) {
       // FRB stream cancels complete only when Rust drops the sink; don't await.
       unawaited(s.cancel());
@@ -1235,6 +1238,9 @@ class EngineAppApi implements AppApi {
   late final momentMode = MomentMode(this);
   @override
   Read<Moment> get moment => momentMode.value;
+  late final dataSaverControl = DataSaverControl(this);
+  @override
+  Read<DataSaver> get dataSaver => dataSaverControl.value;
   @override
   late final Read<List<Shelf>> explore = fixed(const []);
   @override
@@ -1303,7 +1309,8 @@ class EngineAppApi implements AppApi {
     errors: List.unmodifiable(f.errors),
   );
   @override
-  late final Read<DownloadSettings> downloadSettings = fixed((
+  Read<DownloadSettings> get downloadSettings => downloadSettingsValue;
+  late final downloadSettingsValue = Value<DownloadSettings>((
     quality: Quality.best,
     wifiOnly: false,
     storageLimit: 0,
