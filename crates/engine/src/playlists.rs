@@ -254,6 +254,7 @@ impl Engine {
                 });
             }
             self.remember(&songs);
+            self.mark_new_entries();
             let revision = {
                 let mut q = lock(&self.inner.queue);
                 q.load_linked(next.id, songs);

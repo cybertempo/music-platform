@@ -812,6 +812,7 @@ impl Engine {
         let tracks = self.playlist_songs(id).await?;
         let n = tracks.len();
         if n > 0 {
+            self.mark_new_entries();
             lock(&self.inner.queue).append_fallback(tracks);
         }
         Ok(n)

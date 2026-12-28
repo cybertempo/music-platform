@@ -741,6 +741,32 @@ async fn a_moment_gives_the_linked_playlists_back() {
 }
 
 #[tokio::test]
+async fn a_playlist_linked_in_a_moment_belongs_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), None);
+    a.play(&["a", "b", "c", "d"]).await;
+    a.e.link_playlist(&pid("B")).await.unwrap();
+    a.e.start_moment_from_songs(&[track("x").id]).await.unwrap();
+    a.e.link_playlist(&pid("C")).await.unwrap();
+    a.until("C loads", |a| a.titles().contains(&"C1".into()))
+        .await;
+    let of = |a: &App, n: &str| {
+        let q = a.e.queue_snapshot();
+        q.entries.iter().find(|e| e.track.title == n).cloned()
+    };
+    assert!(
+        of(&a, "C1").unwrap().in_moment,
+        "it must not tune the taste"
+    );
+    a.e.stop_moment().unwrap();
+    a.play(&["a"]).await;
+    a.e.link_playlist(&pid("B")).await.unwrap();
+    a.until("B loads", |a| a.titles().contains(&"B1".into()))
+        .await;
+    assert!(!of(&a, "B1").unwrap().in_moment);
+}
+
+#[tokio::test]
 async fn switched_off_they_refuse_and_leave_nothing_behind() {
     let unsupported = |r: Result<()>| assert!(matches!(r, Err(Error::Unsupported { .. })), "{r:?}");
     let dir = tempfile::tempdir().unwrap();
