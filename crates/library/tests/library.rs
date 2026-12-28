@@ -381,12 +381,14 @@ fn a_song_is_liked_or_disliked_never_both() {
     l.dislike(&track("a")).unwrap();
     assert!(!l.is_liked(&id("a")).unwrap());
     assert_eq!(l.disliked().unwrap(), [id("a")]);
-    assert!(l.block_filter().unwrap().blocks(&track("a")));
+    let hidden = |t: &str| l.block_and_dislike_filter().unwrap().blocks(&track(t));
+    assert!(hidden("a"));
+    assert!(!l.block_filter().unwrap().blocks(&track("a")));
     l.like(&track("a")).unwrap();
     assert!(l.disliked().unwrap().is_empty());
     l.dislike(&track("b")).unwrap();
     l.undislike(&id("b")).unwrap();
-    assert!(!l.block_filter().unwrap().blocks(&track("b")));
+    assert!(!hidden("b"));
 }
 
 #[test]

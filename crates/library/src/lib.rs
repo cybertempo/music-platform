@@ -427,8 +427,7 @@ impl Library {
             .collect()
     }
 
-    /// A snapshot for filtering many suggestions at once (radio pages). Disliked songs are
-    /// in it too.
+    /// The blocks, as a snapshot for filtering many suggestions at once (radio pages).
     pub fn block_filter(&self) -> Result<BlockFilter> {
         let mut f = BlockFilter::default();
         for b in self.blocks()? {
@@ -437,6 +436,12 @@ impl Library {
                 BlockTarget::Track(t) => f.tracks.insert(t),
             };
         }
+        Ok(f)
+    }
+
+    /// As [`Library::block_filter`], with the disliked songs.
+    pub fn block_and_dislike_filter(&self) -> Result<BlockFilter> {
+        let mut f = self.block_filter()?;
         f.tracks.extend(self.disliked()?);
         Ok(f)
     }

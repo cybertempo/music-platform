@@ -783,12 +783,7 @@ impl Engine {
             source: source.id().to_string(),
             algorithm_version: RADIO_ALGORITHM_VERSION,
         };
-        // Blocks apply to automatic suggestions like these (never to what the listener
-        // queues). If they can't be read, radio goes on unfiltered rather than stopping.
-        let blocks = self.inner.library.block_filter().unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "blocks unavailable");
-            Default::default()
-        });
+        let blocks = self.blocked();
         let added = {
             let mut q = lock(&self.inner.queue);
             let mut seen = std::collections::HashSet::new();

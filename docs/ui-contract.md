@@ -247,8 +247,8 @@ Fixture: 45 minutes of pre-1990 Malayalam or Tamil, medium energy, at most two s
 `stopAfter`: the music stops when that entry ends, Play goes on with the next one, and the point is gone.
 `loopTo`: the queue plays from its first entry to that one, over and over, until the point is cleared or an entry
 after it is played. Nothing leaves the queue. The point moves with its entry; if the entry is removed it goes to the
-one before. It wins over repeat and the end behaviour. Next at a `stopAfter` entry plays on; at a `loopTo` entry it
-starts the loop again.
+one before. It wins over the end behaviour and over repeat: repeating one song, or each song a number of times, waits
+until the point is gone. Next at a `stopAfter` entry plays on; at a `loopTo` entry it starts the loop again.
 
 **Linked playlists.** They play in order once the songs the listener queued run out, ahead of radio suggestions. Shortly
 before its turn a playlist's songs join `entries` (origin `manual`) and it leaves `linkedPlaylists`. One that can't be

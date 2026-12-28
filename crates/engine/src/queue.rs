@@ -260,15 +260,21 @@ impl Queue {
     /// on its own. `None` when it repeats, playback stops, the queue runs out or a
     /// temporary queue is about to restore the previous one.
     pub fn planned_next(&self) -> Option<QueueEntryId> {
-        let repeats = match self.repeat {
-            RepeatMode::One => true,
-            RepeatMode::Count(n) => self.plays_of_current + 1 < n,
-            _ => false,
-        };
-        if repeats || self.stops_here() {
+        if self.repeats_after(self.plays_of_current + 1) || self.stops_here() {
             return None;
         }
         self.peek_next()
+    }
+
+    /// Whether the current entry plays again once it has played `plays` times. Not while
+    /// the queue has a stop or loop point, or it might never get there.
+    fn repeats_after(&self, plays: u32) -> bool {
+        self.point.is_none()
+            && match self.repeat {
+                RepeatMode::One => true,
+                RepeatMode::Count(n) => plays < n,
+                _ => false,
+            }
     }
 
     /// Number of entries after the current one.
@@ -748,12 +754,7 @@ impl Queue {
         let stops = self.stops_here() && trigger != Trigger::Skip;
         if trigger == Trigger::Ended {
             self.plays_of_current += 1;
-            let again = match self.repeat {
-                RepeatMode::One => !stops,
-                RepeatMode::Count(n) => self.plays_of_current < n,
-                _ => false,
-            };
-            if again {
+            if self.repeats_after(self.plays_of_current) {
                 return Advance::Play(self.entries[i].id);
             }
         }

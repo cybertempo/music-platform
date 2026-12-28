@@ -118,7 +118,7 @@ fn next_goes_past_a_stop_but_an_unplayable_song_does_not() {
 
 #[test]
 fn a_stop_wins_over_repeat_and_radio() {
-    for repeat in [RepeatMode::One, RepeatMode::All] {
+    for repeat in [RepeatMode::One, RepeatMode::All, RepeatMode::Count(2)] {
         let (mut q, ids) = queue_of(&["a"]);
         q.set_repeat(None, repeat).unwrap();
         q.set_end_behaviour(None, EndBehaviour::Radio).unwrap();
@@ -126,13 +126,32 @@ fn a_stop_wins_over_repeat_and_radio() {
             .unwrap();
         assert_eq!(q.advance(Trigger::Ended), Advance::Stop, "{repeat:?}");
     }
-    // "Three times, then stop" plays three times.
-    let (mut q, ids) = queue_of(&["a", "b"]);
-    q.set_repeat(None, RepeatMode::Count(2)).unwrap();
-    q.set_point(None, Some(QueuePoint::StopAfter(ids[0])))
-        .unwrap();
-    assert_eq!(q.advance(Trigger::Ended), Advance::Play(ids[0]));
-    assert_eq!(q.advance(Trigger::Ended), Advance::Stop);
+}
+
+#[test]
+fn repeating_a_song_waits_until_the_point_is_gone() {
+    for repeat in [RepeatMode::One, RepeatMode::Count(3)] {
+        let (mut q, ids) = queue_of(&["a", "b", "c"]);
+        q.set_repeat(None, repeat).unwrap();
+        q.set_point(None, Some(QueuePoint::LoopTo(ids[1]))).unwrap();
+        for next in [ids[1], ids[0], ids[1]] {
+            assert_eq!(q.planned_next(), Some(next), "{repeat:?}");
+            assert_eq!(q.advance(Trigger::Ended), Advance::Play(next));
+        }
+        q.set_point(None, None).unwrap();
+        assert_eq!(q.planned_next(), None);
+        assert_eq!(q.advance(Trigger::Ended), Advance::Play(ids[1]));
+
+        // A stop further on is reached too, and then the song after it repeats.
+        let (mut q, ids) = queue_of(&["a", "b", "c"]);
+        q.set_repeat(None, repeat).unwrap();
+        q.set_point(None, Some(QueuePoint::StopAfter(ids[1])))
+            .unwrap();
+        assert_eq!(q.advance(Trigger::Ended), Advance::Play(ids[1]));
+        assert_eq!(q.advance(Trigger::Ended), Advance::Stop);
+        assert_eq!(now(&q), "c");
+        assert_eq!(q.advance(Trigger::Ended), Advance::Play(ids[2]));
+    }
 }
 
 #[test]
@@ -788,4 +807,12 @@ async fn switched_off_they_refuse_and_leave_nothing_behind() {
     unsupported(a.e.library_playlists().map(|_| ()));
     let a = open(dir.path(), Some(Feature::Dislikes));
     unsupported(a.e.dislike(&track("a").id).await);
+    a.e.library().dislike(&track("r1")).unwrap();
+    a.e.edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Radio))
+        .unwrap();
+    a.play(&["a"]).await;
+    a.until("radio offers a song disliked before", |a| {
+        a.titles().contains(&"r1".into())
+    })
+    .await;
 }
