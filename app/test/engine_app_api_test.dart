@@ -876,6 +876,41 @@ void main() {
     expect(api.sleep.ended, 1);
   });
 
+  test('the sleep timer and the mix ratio leave each other alone', () async {
+    Future<void> ratio(int percent) =>
+        api.commands.setMixRatio(commandId: 'm', familiarPercent: percent);
+    SleepViewDto songs(int left) => SleepViewDto(
+      timer: const SleepTimerDto(
+        after: SleepAfterDto.songs(3),
+        fadeOut: true,
+      ),
+      songsLeft: left,
+      ended: 0,
+    );
+    const timer = (mode: TimerMode.afterTracks, value: 3, fadeOut: true);
+
+    await ratio(40);
+    port.sleep$.add(songs(3));
+    await settle();
+    expect(api.session.current.familiarPercent, 40);
+    expect(api.session.current.sleepTimer, timer);
+
+    await ratio(55);
+    expect(api.session.current.familiarPercent, 55);
+    expect(api.session.current.sleepTimer, timer);
+    expect(api.session.current.sleepTimerRemaining, 3);
+
+    port.sleep$.add(songs(2));
+    await settle();
+    expect(api.session.current.familiarPercent, 55);
+    expect(api.session.current.sleepTimerRemaining, 2);
+
+    port.sleep$.add(const SleepViewDto(ended: 1));
+    await settle();
+    expect(api.session.current.familiarPercent, 55);
+    expect(api.session.current.sleepTimer.mode, TimerMode.off);
+  });
+
   test('load more appends the next page without duplicates', () async {
     port.results = {
       SearchKindDto.tracks: [

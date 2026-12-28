@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use music_core::{Error, Feature, PlaybackState, PlayerCommand, PlayerEvent, QueueEntryId, Result};
 use tokio::sync::{Notify, watch};
 
-use crate::queue::{Advance, Trigger};
+use crate::queue::Trigger;
 use crate::{Engine, lock, now_unix_ms, runtime};
 
 /// Longest timer: a day.
@@ -381,15 +381,12 @@ impl Engine {
 
     /// The current song ended. If the timer waited for that, the queue moves on without
     /// playing, so Play carries on with the next song. True when it did.
-    pub(crate) fn sleep_after_ended(&self) -> bool {
+    pub(crate) fn sleep_after_ended(&self, entry: QueueEntryId) -> bool {
         if !self.count_song() {
             return false;
         }
         let step = lock(&self.inner.queue).advance(Trigger::Ended);
-        self.rest(match step {
-            Advance::RestorePrevious { position_ms, .. } => position_ms,
-            _ => 0,
-        });
+        self.rest_after(entry, step);
         self.restore_level_soon();
         true
     }

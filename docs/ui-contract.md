@@ -244,7 +244,8 @@ Fixture: 45 minutes of pre-1990 Malayalam or Tamil, medium energy, at most two s
 **Interval schedule.** `{ id, name, steps: [{ kind: work | rest, durationS, targetSpm?, energy?: low | medium | high }], repeat: N }`.
 
 **Queue point.** `{ entryId, kind: stopAfter | loopTo }`, one at a time, on the current entry or a later one.
-`stopAfter`: the music stops when that entry ends, Play goes on with the next one, and the point is gone.
+`stopAfter`: the music stops when that entry ends, Play goes on with the next one, and the point is gone. If what
+comes next still has to be loaded (a linked playlist, radio, the fallback), Play loads it; `playback` is `loading` meanwhile.
 `loopTo`: the queue plays from its first entry to that one, over and over, until the point is cleared or an entry
 after it is played. Nothing leaves the queue. The point moves with its entry; if the entry is removed it goes to the
 one before. It wins over the end behaviour and over repeat: repeating one song, or each song a number of times, waits

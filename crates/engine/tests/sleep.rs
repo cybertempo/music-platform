@@ -7,12 +7,15 @@ use std::time::Duration;
 use async_trait::async_trait;
 use music_core::*;
 use music_engine::{
-    EndBehaviour, Engine, MAX_SLEEP, PlayerCommands, Registry, RepeatMode, SleepAfter, SleepTimer,
+    EndBehaviour, Engine, MAX_SLEEP, PlayerCommands, QueuePoint, Registry, RepeatMode, SleepAfter,
+    SleepTimer,
 };
 use tokio::sync::Semaphore;
 
 /// Resolves and radio wait while `held`, one permit each.
 struct Net {
+    /// Radio and playlists fail.
+    offline: AtomicBool,
     held: AtomicBool,
     gate: Semaphore,
     waiting: AtomicUsize,
@@ -24,6 +27,12 @@ impl Net {
         if self.held.load(SeqCst) {
             self.waiting.fetch_add(1, SeqCst);
             self.gate.acquire().await.unwrap().forget();
+        }
+    }
+    fn online(&self) -> Result<()> {
+        match self.offline.load(SeqCst) {
+            true => Err(Error::Offline),
+            false => Ok(()),
         }
     }
     async fn until_waiting(&self) {
@@ -73,6 +82,7 @@ impl MusicSource for Net {
     fn capabilities(&self) -> SourceCapabilities {
         SourceCapabilities {
             radio: true,
+            playlists: true,
             ..Default::default()
         }
     }
@@ -81,8 +91,32 @@ impl MusicSource for Net {
     }
     async fn radio(&self, _: &TrackId, _: Option<&Continuation>) -> Result<Page<Track>> {
         self.pass().await;
+        self.online()?;
         Ok(Page {
             items: vec![track("radio1"), track("radio2")],
+            next: None,
+        })
+    }
+    async fn playlist(&self, id: &PlaylistId) -> Result<Playlist> {
+        Ok(Playlist {
+            id: id.clone(),
+            title: "List".into(),
+            owner: None,
+            description: None,
+            track_count: None,
+            artwork: vec![],
+            revision: None,
+        })
+    }
+    async fn playlist_tracks(
+        &self,
+        _: &PlaylistId,
+        _: Option<&Continuation>,
+    ) -> Result<Page<Track>> {
+        self.pass().await;
+        self.online()?;
+        Ok(Page {
+            items: vec![track("list1"), track("list2")],
             next: None,
         })
     }
@@ -107,6 +141,7 @@ struct Rig {
 impl Rig {
     fn with(features: Features) -> Self {
         let net = Arc::new(Net {
+            offline: AtomicBool::new(false),
             held: AtomicBool::new(false),
             gate: Semaphore::new(0),
             waiting: AtomicUsize::new(0),
@@ -442,4 +477,152 @@ async fn refuses_nonsense_and_a_build_without_it() {
         off.engine.set_sleep_timer(timer),
         Err(Error::Unsupported { .. })
     ));
+}
+
+/// What can follow the queue's last song, and the first song it brings.
+const FOLLOWERS: [(&str, &str); 3] = [
+    ("linked", "list1"),
+    ("radio", "radio1"),
+    ("fallback", "list1"),
+];
+
+impl Rig {
+    /// Offline at the last song, "a", with `what` to come after it.
+    async fn before(what: &str) -> Self {
+        let mut r = Self::playing(&["a"]).await;
+        r.net.offline.store(true, SeqCst);
+        let list: PlaylistId = "fake:list".parse().unwrap();
+        if what == "linked" {
+            r.engine.link_playlist(&list).await.unwrap();
+        } else {
+            let end = match what {
+                "radio" => EndBehaviour::Radio,
+                _ => EndBehaviour::Fallback(list),
+            };
+            r.engine
+                .edit_queue(|q| q.set_end_behaviour(None, end))
+                .unwrap();
+        }
+        r.sent().await;
+        r
+    }
+}
+
+#[tokio::test]
+async fn play_goes_on_with_what_could_not_be_loaded_when_the_timer_ended() {
+    for (what, first) in FOLLOWERS {
+        let mut r = Rig::before(what).await;
+        r.sleep(SleepAfter::EndOfSong, false);
+        r.end_song().await;
+        r.net.offline.store(false, SeqCst);
+        assert!(!starts(&r.sent().await), "{what}: silent until Play");
+        r.engine.resume();
+        assert!(starts(&r.sent().await), "{what}");
+        assert_eq!(r.title(), first, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn play_while_still_offline_keeps_the_place() {
+    for (what, first) in FOLLOWERS {
+        let mut r = Rig::before(what).await;
+        r.sleep(SleepAfter::EndOfSong, false);
+        r.end_song().await;
+        r.engine.resume();
+        assert!(
+            !starts(&r.sent().await),
+            "{what}: the old song isn't repeated"
+        );
+        assert_eq!(r.engine.playback_state(), PlaybackState::Idle, "{what}");
+        r.net.offline.store(false, SeqCst);
+        r.engine.resume();
+        r.sent().await;
+        assert_eq!(r.title(), first, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn the_place_is_kept_after_a_restart() {
+    for (what, first) in FOLLOWERS {
+        let r = Rig::before(what).await;
+        r.sleep(SleepAfter::EndOfSong, false);
+        r.end_song().await;
+        r.net.offline.store(false, SeqCst);
+        let reg = r.engine.registry().clone();
+        let (engine, mut commands) = Engine::new(r.engine.env().clone(), reg);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(commands.0.try_recv().is_err(), "{what}: silent until Play");
+        engine.resume();
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let q = engine.queue_snapshot();
+        let now = q.entries.iter().find(|e| Some(e.id) == q.current).unwrap();
+        assert_eq!(now.track.title, first, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn a_stop_point_on_the_last_song_goes_on_the_same_way() {
+    for (what, first) in FOLLOWERS {
+        let mut r = Rig::before(what).await;
+        let stop = QueuePoint::StopAfter(r.current());
+        r.engine
+            .edit_queue(|q| q.set_point(None, Some(stop)))
+            .unwrap();
+        r.end_song().await;
+        r.net.offline.store(false, SeqCst);
+        assert!(!starts(&r.sent().await), "{what}: silent until Play");
+        r.engine.resume();
+        r.sent().await;
+        assert_eq!(r.title(), first, "{what}");
+    }
+}
+
+#[tokio::test]
+async fn pressing_play_twice_or_pausing_while_it_loads() {
+    for pause in [false, true] {
+        let mut r = Rig::before("linked").await;
+        r.sleep(SleepAfter::EndOfSong, false);
+        r.end_song().await;
+        r.net.offline.store(false, SeqCst);
+        r.net.held.store(true, SeqCst);
+        r.engine.resume();
+        r.net.until_waiting().await;
+        r.engine.resume();
+        if pause {
+            r.engine.pause();
+        }
+        r.net.release();
+        assert_eq!(starts(&r.sent().await), !pause);
+        assert_eq!(r.title(), "list1", "not two songs further");
+    }
+}
+
+#[tokio::test]
+async fn a_song_chosen_while_it_loads_wins() {
+    let mut r = Rig::before("linked").await;
+    r.sleep(SleepAfter::EndOfSong, false);
+    r.end_song().await;
+    r.net.offline.store(false, SeqCst);
+    r.net.held.store(true, SeqCst);
+    r.engine.resume();
+    r.net.until_waiting().await;
+    let a = r.current();
+    let engine = r.engine.clone();
+    let chosen = tokio::spawn(async move { engine.play_entry(a, 0).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    r.net.release();
+    chosen.await.unwrap().unwrap();
+    r.sent().await;
+    assert_eq!(r.title(), "a");
+}
+
+#[tokio::test]
+async fn with_nothing_to_follow_play_repeats_the_last_song() {
+    let mut r = Rig::playing(&["a"]).await;
+    r.sleep(SleepAfter::EndOfSong, false);
+    r.end_song().await;
+    r.sent().await;
+    r.engine.resume();
+    assert!(starts(&r.sent().await));
+    assert_eq!(r.title(), "a");
 }
