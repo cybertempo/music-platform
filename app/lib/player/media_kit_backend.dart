@@ -26,9 +26,12 @@ class MediaKitBackend implements PlayerBackend {
 
   static bool _looksForbidden(String e) => e.contains('403') || e.contains('410') || e.contains('Forbidden');
 
-  void _emitState() {
+  void _emitState() => _events.add(state);
+
+  @override
+  BackendStateChanged get state {
     final s = _player.state;
-    _events.add(BackendStateChanged(playing: s.playing, buffering: s.buffering, completed: s.completed));
+    return BackendStateChanged(playing: s.playing, buffering: s.buffering, completed: s.completed);
   }
 
   @override
