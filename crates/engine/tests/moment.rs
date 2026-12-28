@@ -8,7 +8,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use music_core::*;
 use music_engine::moment::{MAX_PICKS, MOMENT_IDLE_MS, MOMENT_LEN};
-use music_engine::{EndBehaviour, Engine, EntryOrigin, MomentKind, PlayerCommands, Registry};
+use music_engine::{
+    EndBehaviour, Engine, EntryOrigin, MomentKind, PlayerCommands, Registry, RepeatMode,
+    ShuffleMode,
+};
 
 struct Resolver;
 
@@ -257,7 +260,7 @@ async fn a_description_plays_fitting_songs_and_leaves_no_trace() {
     a.e.stop_moment().unwrap();
     assert!(a.e.moment().is_none());
     assert_eq!(
-        a.queue()[2..],
+        a.queue()[1..],
         ["mine1", "mine2"],
         "back to the queue from before"
     );
@@ -562,4 +565,455 @@ async fn a_moment_left_on_overnight_ends_when_music_starts_again() {
     a.play(&["morning"]).await;
     a.hear().await;
     assert_eq!(a.heard(), 1, "and listening counts again");
+}
+
+#[tokio::test]
+async fn a_pin_comes_back_after_a_moment() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["a", "b", "c"]).await;
+    let b = a.e.queue_snapshot().entries[1].id;
+    a.e.edit_queue(|q| q.pin(None, b, true)).unwrap();
+    a.e.start_moment_from_songs(&[track("x").id]).await.unwrap();
+    a.e.stop_moment().unwrap();
+    assert!(
+        a.e.queue_snapshot()
+            .entries
+            .iter()
+            .find(|e| e.track.id == track("b").id)
+            .unwrap()
+            .pinned
+    );
+}
+
+#[tokio::test]
+async fn a_very_long_queue_comes_back_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    let mut ids = vec!["a"; 501];
+    ids.push("tail");
+    a.play(&ids).await;
+    assert!(a.queue().contains(&"tail".into()));
+    a.e.start_moment_from_songs(&[track("x").id]).await.unwrap();
+    a.e.stop_moment().unwrap();
+    assert!(a.queue().contains(&"tail".into()), "tail lost");
+}
+
+#[tokio::test]
+async fn songs_before_the_current_one_come_back_when_repeating() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["m1", "m2", "m3"]).await;
+    a.e.edit_queue(|q| q.set_repeat(None, music_engine::RepeatMode::All))
+        .unwrap();
+    a.e.next().await.unwrap();
+    a.e.start_moment_from_words("malayalam party")
+        .await
+        .unwrap();
+    a.e.stop_moment().unwrap();
+    assert!(
+        a.queue().contains(&"m1".to_string()),
+        "m1 lost from a repeating queue"
+    );
+}
+
+#[tokio::test]
+async fn songs_added_before_the_first_pick_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["m1", "m2"]).await;
+    a.e.start_moment_from_songs(&[]).await.unwrap();
+    a.e.enqueue(vec![track("added")]);
+    a.play(&["pick"]).await;
+    a.e.stop_moment().unwrap();
+    let q = a.queue();
+    assert!(
+        q.contains(&"m2".to_string()) && q.contains(&"added".to_string()),
+        "{q:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_linked_track_added_after_a_restart_stays_out_of_taste() {
+    // the moment is on, the app restarts, a linked partner is added on advance
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.e.start_moment_from_songs(&[track("p1").id, track("p2").id])
+        .await
+        .unwrap();
+    a.e.edit_queue(|q| q.link(None, track("p2").id, track("partner")))
+        .unwrap();
+    a.hear().await;
+    a.e.pause();
+    a.e.edit_queue(|_| Ok(())).unwrap();
+    drop(a);
+    let a = open(&dir);
+    a.e.restore_session();
+    a.e.next().await.unwrap();
+    assert_eq!(a.playing(), "p2");
+    a.e.stop_moment().unwrap();
+    a.e.next().await.unwrap();
+    assert_eq!(a.playing(), "partner");
+    a.hear().await;
+    assert_eq!(a.heard(), 0, "partner added in the moment reached history");
+}
+
+#[tokio::test]
+async fn going_on_with_a_moment_that_ran_out_stays_out_of_taste() {
+    // left idle over 4 h, then Next is pressed instead of Play
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["m1", "m2"]).await;
+    a.e.start_moment_from_words("malayalam party")
+        .await
+        .unwrap();
+    let mut s: serde_json::Value = a.e.library().setting("moment").unwrap().unwrap();
+    s["last_heard"] = (s["last_heard"].as_u64().unwrap() - MOMENT_IDLE_MS).into();
+    a.e.library().set_setting("moment", &s).unwrap();
+    let last = a.e.queue_snapshot().entries[35].id;
+    a.e.play_entry(last, 0).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    a.e.next().await.unwrap();
+    a.hear().await;
+    for e in a.e.queue_snapshot().entries.into_iter().rev().take(1) {
+        a.e.play_entry(e.id, 0).await.unwrap();
+        a.hear().await;
+    }
+    assert_eq!(
+        a.heard(),
+        0,
+        "radio from the moment's songs reached history"
+    );
+}
+
+#[tokio::test]
+async fn the_queue_comes_back_exactly_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = |a: &App, n: &str| {
+        let q = a.e.queue_snapshot();
+        q.entries.iter().find(|e| e.track == track(n)).unwrap().id
+    };
+    let was = {
+        let a = open(&dir);
+        a.play(&["a", "b", "c", "b", "d", "e", "f"]).await;
+        a.e.next().await.unwrap();
+        a.e.edit_queue(|q| q.set_shuffle(None, ShuffleMode::Tracks, 7))
+            .unwrap();
+        let d = id(&a, "d");
+        a.e.edit_queue(|q| {
+            q.set_repeat(None, RepeatMode::All)?;
+            q.pin(None, d, true)
+        })
+        .unwrap();
+        let was = a.e.queue_snapshot();
+        a.e.start_moment_from_words("malayalam party")
+            .await
+            .unwrap();
+        let q = a.e.queue_snapshot();
+        assert_eq!(
+            (q.repeat, q.shuffle),
+            (RepeatMode::Off, ShuffleMode::Off),
+            "or the moment would never go on"
+        );
+        // Also when changed in it, and from one moment to the next.
+        a.e.edit_queue(|q| q.set_repeat(None, RepeatMode::One))
+            .unwrap();
+        a.e.start_moment_from_songs(&[track("p").id]).await.unwrap();
+        was
+    };
+    let a = open(&dir);
+    a.e.stop_moment().unwrap();
+    let q = a.e.queue_snapshot();
+    assert_eq!(q.entries[1].track, track("p"), "finishes first");
+    // It was at `b`, which plays next, and then the moment's song is gone.
+    a.e.next().await.unwrap();
+    let q = a.e.queue_snapshot();
+    assert_eq!(q.entries, was.entries);
+    assert_eq!(
+        (q.current, q.repeat, q.shuffle),
+        (was.current, was.repeat, was.shuffle)
+    );
+    a.e.edit_queue(|q| q.set_shuffle(None, ShuffleMode::Off, 0))
+        .unwrap();
+    assert_eq!(a.queue(), ["a", "b", "c", "b", "d", "e", "f"]);
+}
+
+#[tokio::test]
+async fn repeating_one_song_waits_for_the_moments_songs() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["mine1", "mine2"]).await;
+    a.e.edit_queue(|q| q.set_repeat(None, RepeatMode::One))
+        .unwrap();
+    a.e.start_moment_from_songs(&[track("p1").id, track("p2").id])
+        .await
+        .unwrap();
+    a.e.stop_moment().unwrap();
+    for now in ["p1", "p2", "mine1", "mine1"] {
+        assert_eq!(a.playing(), now);
+        let entry = a.e.queue_snapshot().current.unwrap();
+        a.e.on_player_event(PlayerEvent::Ended { entry })
+            .await
+            .unwrap();
+    }
+}
+
+/// Makes writing the setting `key` fail, or work again.
+fn break_setting(dir: &tempfile::TempDir, key: Option<&str>) {
+    let db = rusqlite::Connection::open(dir.path().join("data/library.db")).unwrap();
+    for on in ["INSERT", "UPDATE"] {
+        let sql = match key {
+            Some(k) => format!(
+                "CREATE TRIGGER no_{on} BEFORE {on} ON settings WHEN NEW.key = '{k}'
+                 BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+            ),
+            None => format!("DROP TRIGGER no_{on}"),
+        };
+        db.execute(&sql, []).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_moment_that_cannot_be_stored_does_not_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["mine1", "mine2"]).await;
+    let was = a.e.queue_snapshot();
+    for key in ["moment.before", "moment"] {
+        break_setting(&dir, Some(key));
+        assert!(a.e.start_moment_from_words("party").await.is_err());
+        let picks = [track("p").id];
+        assert!(a.e.start_moment_from_songs(&picks).await.is_err());
+        break_setting(&dir, None);
+        assert!(a.e.moment().is_none());
+        assert_eq!(a.e.queue_snapshot(), was);
+    }
+    // The first pick is refused in the same way, and can be tried again.
+    a.e.start_moment_from_songs(&[]).await.unwrap();
+    break_setting(&dir, Some("moment.before"));
+    assert!(a.e.play_tracks(&[track("p").id], 0).await.is_err());
+    break_setting(&dir, None);
+    assert_eq!(a.queue(), ["mine1", "mine2"]);
+    a.play(&["p"]).await;
+    a.e.stop_moment().unwrap();
+    assert_eq!(a.queue(), ["p", "mine1", "mine2"]);
+}
+
+#[tokio::test]
+async fn closing_the_app_halfway_through_a_change_loses_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let set = |a: &App, k: &str, v: &serde_json::Value| a.e.library().set_setting(k, v).unwrap();
+    let get = |a: &App, k: &str| -> serde_json::Value {
+        a.e.library().setting(k).unwrap().unwrap_or_default()
+    };
+    let own = ["mine1", "mine2"];
+    let (session, before, moment) = {
+        let a = open(&dir);
+        a.play(&own).await;
+        a.e.enqueue(vec![]);
+        let session = get(&a, "session.v1");
+        a.e.start_moment_from_songs(&[track("p").id]).await.unwrap();
+        (session, get(&a, "moment.before"), get(&a, "moment"))
+    };
+    {
+        // Ended, but the queue wasn't given back yet.
+        let a = open(&dir);
+        set(&a, "moment", &serde_json::Value::Null);
+    }
+    {
+        let a = open(&dir);
+        assert_eq!(a.queue(), ["p", "mine1", "mine2"]);
+        assert!(get(&a, "moment.before").is_null());
+        // Given back, but still stored.
+        set(&a, "moment.before", &before);
+    }
+    {
+        let a = open(&dir);
+        assert_eq!(a.queue(), ["p", "mine1", "mine2"], "not twice");
+        // Started, but its queue wasn't stored yet.
+        set(&a, "session.v1", &session);
+        set(&a, "moment.before", &before);
+        set(&a, "moment", &moment);
+    }
+    {
+        let a = open(&dir);
+        a.e.stop_moment().unwrap();
+        assert_eq!(a.queue(), own);
+        // The own queue was stored, and then nothing started.
+        set(&a, "moment.before", &before);
+    }
+    let a = open(&dir);
+    assert_eq!(a.queue(), own);
+    assert!(get(&a, "moment.before").is_null());
+}
+
+#[tokio::test]
+async fn radio_after_a_moment_goes_by_the_listeners_own_songs() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.e.edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Radio))
+        .unwrap();
+    a.play(&["mine"]).await;
+    a.e.start_moment_from_songs(&[track("p").id]).await.unwrap();
+    a.e.stop_moment().unwrap();
+    until("radio", || a.queue().contains(&"mine-like".into())).await;
+    assert!(!a.queue().contains(&"p-like".into()));
+    let q = a.e.queue_snapshot().entries;
+    let marked: Vec<_> = q.iter().filter(|e| e.in_moment).collect();
+    assert_eq!(marked.len(), 1, "only the pick is the moment's");
+}
+
+/// The queue the listener left, whatever moments come in between.
+#[derive(Debug, PartialEq)]
+struct Own {
+    entries: Vec<music_engine::QueueEntry>,
+    links: usize,
+}
+
+fn own(a: &App) -> Own {
+    let q = a.e.queue_snapshot();
+    Own {
+        entries: q.entries.into_iter().filter(|e| !e.in_moment).collect(),
+        links: q.links.len(),
+    }
+}
+
+/// Moments in a row, from the song that is playing and from others, each ended while its
+/// first song plays, with and without a restart after every step.
+#[tokio::test]
+async fn moments_in_a_row_leave_the_listeners_queue_alone() {
+    for restart in [false, true] {
+        for picks in [
+            &["a", "x"][..],
+            &["a", "a"],
+            &["x", "a"],
+            &["a", "x", "a"],
+            &["a", "a", "a"],
+            &["x", "y", "a"],
+        ] {
+            // On the shared song, and on the same song further on.
+            for on in [0, 3] {
+                let case = format!("{picks:?}, pin on {on}, {restart}");
+                let dir = tempfile::tempdir().unwrap();
+                let mut a = open(&dir);
+                a.play(&["a", "b", "a", "c"]).await;
+                let link =
+                    |q: &mut music_engine::Queue| q.link(None, track("a").id, track("partner"));
+                a.e.edit_queue(link).unwrap();
+                assert_eq!(a.queue(), ["a", "partner", "b", "a", "c"]);
+                a.e.edit_queue(|q| {
+                    let e = q.snapshot().entries[on].id;
+                    q.pin(None, e, true)
+                })
+                .unwrap();
+                let was = own(&a);
+                for pick in picks {
+                    a.e.start_moment_from_songs(&[track(pick).id])
+                        .await
+                        .unwrap();
+                    if restart {
+                        drop(a);
+                        a = open(&dir);
+                    }
+                    assert_eq!(a.playing(), *pick, "{case}");
+                    a.e.stop_moment().unwrap();
+                    assert_eq!(own(&a), was, "{case}");
+                    if restart {
+                        drop(a);
+                        a = open(&dir);
+                    }
+                    assert_eq!(a.playing(), *pick, "{case}");
+                    assert_eq!(own(&a), was, "{case}");
+                }
+                a.hear().await;
+                assert_eq!(a.heard(), 0, "{case}: still the moment's play");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_the_shared_play_stays_out_of_history() {
+    let ended = async |a: &App| {
+        let entry = a.e.queue_snapshot().current.unwrap();
+        a.e.on_player_event(PlayerEvent::Ended { entry })
+            .await
+            .unwrap();
+    };
+    let shared = async |a: &App| {
+        a.play(&["a", "b"]).await;
+        a.e.start_moment_from_songs(&[track("a").id]).await.unwrap();
+        a.e.stop_moment().unwrap();
+        a.hear().await;
+        assert_eq!(a.heard(), 0);
+        let home = a.e.home().await.shelves;
+        assert!(home.iter().all(|s| s.id != "me:recent"));
+    };
+    // It repeats.
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    shared(&a).await;
+    a.e.edit_queue(|q| q.set_repeat(None, RepeatMode::One))
+        .unwrap();
+    ended(&a).await;
+    assert_eq!(a.playing(), "a");
+    a.hear().await;
+    assert_eq!(a.heard(), 1);
+
+    // The listener goes back to it.
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    shared(&a).await;
+    a.e.next().await.unwrap();
+    a.e.previous().await.unwrap();
+    assert_eq!(a.playing(), "a");
+    a.hear().await;
+    assert_eq!(a.heard(), 1);
+
+    // They tap it while it plays.
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    shared(&a).await;
+    let entry = a.e.queue_snapshot().current.unwrap();
+    a.e.play_entry(entry, 0).await.unwrap();
+    a.hear().await;
+    assert_eq!(a.heard(), 1);
+
+    // Another moment interrupts it, and it plays again after that.
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    shared(&a).await;
+    a.e.start_moment_from_songs(&[track("x").id]).await.unwrap();
+    a.e.stop_moment().unwrap();
+    ended(&a).await;
+    assert_eq!(a.playing(), "a");
+    a.hear().await;
+    assert_eq!(a.heard(), 1);
+
+    // After a restart in the middle, it is still the same play.
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let a = open(&dir);
+        a.play(&["a", "b"]).await;
+        a.e.start_moment_from_songs(&[track("a").id]).await.unwrap();
+        a.e.stop_moment().unwrap();
+    }
+    let mut a = open(&dir);
+    a.e.resume();
+    until("it plays", || a.loads() == 1).await;
+    a.hear().await;
+    assert_eq!(a.heard(), 0);
+}
+
+#[tokio::test]
+async fn switching_to_a_moment_without_songs_keeps_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["old", "old2"]).await;
+    a.e.start_moment_from_songs(&[track("m1").id])
+        .await
+        .unwrap();
+    a.e.start_moment_from_songs(&[]).await.unwrap();
+    a.e.stop_moment().unwrap();
+    assert!(a.queue().contains(&"old2".into()), "got {:?}", a.queue());
 }

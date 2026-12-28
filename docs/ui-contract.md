@@ -240,6 +240,11 @@ Fixture: 45 minutes of pre-1990 Malayalam or Tamil, medium energy, at most two s
 
 **Interval schedule.** `{ id, name, steps: [{ kind: work | rest, durationS, targetSpm?, energy?: low | medium | high }], repeat: N }`.
 
+**Moment and the queue.** A moment plays from a queue of its own, with repeat and shuffle off. The first pick, or the
+start of a typed moment, sets the listener's queue aside, and songs added while waiting for that pick play after it. When
+the moment ends the queue comes back as it was: songs, order, pins, repeat and shuffle. The song that is playing finishes
+first, then the songs the listener added in the moment, each once.
+
 **Sleep timer.** `{ mode: off | minutes | endOfTrack | afterTracks, value?, fadeOut: bool }`. A timer stops autoplay.
 
 ## Error codes

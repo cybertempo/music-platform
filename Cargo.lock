@@ -1402,6 +1402,7 @@ dependencies = [
  "music-library",
  "music-recommend",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "source-ytmusic",

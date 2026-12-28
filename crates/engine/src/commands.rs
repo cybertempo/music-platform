@@ -167,17 +167,19 @@ impl Engine {
                 what: "any of these tracks".into(),
             });
         }
-        if picking {
-            self.moment_picked(&tracks)?;
-        }
         self.mark_new_entries();
         // One queue edit that never restarts playback by itself: a separate
         // "current changed, play it" here raced the explicit play below, and the
         // first song could win over the one that was tapped.
         let (first, rev) = {
             let mut q = lock(&self.inner.queue);
+            let added = if picking {
+                self.pick_in_moment(&mut q, &tracks)?
+            } else {
+                q.clear(None)?;
+                Vec::new()
+            };
             let shuffle = q.snapshot().shuffle;
-            q.clear(None)?;
             let entries = q.append(tracks.clone());
             let first = tracks
                 .iter()
@@ -187,6 +189,9 @@ impl Engine {
                 .copied()
                 .ok_or_else(|| Error::internal("queue is empty after adding tracks"))?;
             q.set_current(first)?;
+            if !added.is_empty() {
+                q.append(added);
+            }
             // Shuffle stays on for the new collection; the tapped song plays first.
             if shuffle != ShuffleMode::Off {
                 q.set_shuffle(None, shuffle, crate::now_unix_ms())?;
@@ -200,6 +205,7 @@ impl Engine {
     /// Restarts the song after a few seconds of play, otherwise goes to the previous
     /// entry (or restarts when there is none).
     pub async fn previous(&self) -> Result<()> {
+        self.end_old_moment();
         let (state, position) = {
             let p = lock(&self.inner.play);
             (p.state, p.position_ms)

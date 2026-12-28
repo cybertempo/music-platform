@@ -18,6 +18,8 @@
 //!
 //! The planner is plain data with no I/O, so it can be persisted (serde) and tested alone.
 
+mod moment;
+
 use std::collections::HashMap;
 
 use music_core::{Error, PlaylistId, QueueEntryId, Result, Track, TrackId};
@@ -60,10 +62,18 @@ pub struct QueueEntry {
     /// Protected from radio refreshes and "clear autoplay".
     pub pinned: bool,
     pub reason: Option<Reason>,
-    /// Queued while a moment was on, by the listener or by the moment. Such an entry
-    /// never counts as general taste, also when it plays after the moment ended.
+    /// Belongs to a moment, not to the listener's own queue: queued while one was on, by
+    /// them or by the app. Such an entry never counts as general taste, also when it plays
+    /// after the moment ended. See [`Queue::plays_for_moment`] for the listener's own.
     #[serde(default)]
     pub in_moment: bool,
+}
+
+impl QueueEntry {
+    /// Added by the app and not pinned, so the listener's own additions go ahead of it.
+    fn is_loose(&self) -> bool {
+        self.origin.is_automatic() && !self.pinned
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -168,6 +178,12 @@ pub struct Queue {
     revision: u64,
     /// The queue that "Play temporarily" replaced.
     saved: Option<Saved>,
+    /// Songs left from a moment that ended. They play once, whatever repeats.
+    #[serde(default)]
+    passing: Vec<QueueEntryId>,
+    /// See [`Queue::plays_for_moment`].
+    #[serde(default)]
+    shared_play: bool,
     #[serde(skip)]
     dragging: bool,
     #[serde(skip)]
@@ -228,12 +244,7 @@ impl Queue {
     /// is about to restore the previous one.
     pub fn planned_next(&self) -> Option<QueueEntryId> {
         let i = self.current_index()?;
-        let repeats = match self.repeat {
-            RepeatMode::One => true,
-            RepeatMode::Count(n) => self.plays_of_current + 1 < n,
-            _ => false,
-        };
-        if repeats {
+        if self.repeats_after(self.plays_of_current + 1) {
             return None;
         }
         match self.entries.get(i + 1) {
@@ -241,6 +252,16 @@ impl Queue {
             None if self.repeat == RepeatMode::All => self.entries.first().map(|e| e.id),
             None => None,
         }
+    }
+
+    /// Whether the current entry plays again once it has played `plays` times.
+    fn repeats_after(&self, plays: u32) -> bool {
+        !self.is_passing()
+            && match self.repeat {
+                RepeatMode::One => true,
+                RepeatMode::Count(n) => plays < n,
+                _ => false,
+            }
     }
 
     /// Number of entries after the current one.
@@ -261,13 +282,17 @@ impl Queue {
     }
 
     /// The track radio continues from: the last entry that the listener chose
-    /// (manual, linked or fallback), or the last entry when all are radio.
+    /// (manual, linked or fallback), or the last entry when all are radio. What is left
+    /// of a moment is used only when there is nothing else.
     pub fn radio_seed(&self) -> Option<&Track> {
-        self.entries
-            .iter()
-            .rev()
+        let general = self.entries.iter().any(|e| !e.in_moment);
+        let from_last = || {
+            let entries = self.entries.iter().rev();
+            entries.filter(move |e| !general || !e.in_moment)
+        };
+        from_last()
             .find(|e| e.origin != EntryOrigin::Radio)
-            .or_else(|| self.entries.last())
+            .or_else(|| from_last().next())
             .map(|e| &e.track)
     }
 
@@ -364,7 +389,7 @@ impl Queue {
         let start = self.current_index().map_or(0, |i| i + 1);
         self.entries[start..]
             .iter()
-            .position(|e| e.origin.is_automatic() && !e.pinned)
+            .position(QueueEntry::is_loose)
             .map_or(self.entries.len(), |p| start + p)
     }
 
@@ -372,6 +397,7 @@ impl Queue {
     fn make_current(&mut self, id: QueueEntryId) {
         if self.current != Some(id) {
             self.plays_of_current = 0;
+            self.shared_play = false;
         }
         self.current = Some(id);
         self.apply_links();
@@ -384,6 +410,7 @@ impl Queue {
             return;
         };
         let track_id = &self.entries[i].track.id;
+        let in_moment = self.entries[i].in_moment;
         let Some(rule) = self.links.iter().find(|r| &r.a == track_id).cloned() else {
             return;
         };
@@ -394,7 +421,8 @@ impl Queue {
         {
             return;
         }
-        let entry = self.new_entry(rule.b, EntryOrigin::Linked, None);
+        let mut entry = self.new_entry(rule.b, EntryOrigin::Linked, None);
+        entry.in_moment = in_moment;
         self.insert_entries(i + 1, vec![entry]);
     }
 
@@ -505,6 +533,7 @@ impl Queue {
         }
         self.repeat = mode;
         self.plays_of_current = 0;
+        self.passing.clear();
         self.bump();
         Ok(())
     }
@@ -555,7 +584,7 @@ impl Queue {
         let start = self.current_index().map_or(0, |i| i + 1);
         let drop: Vec<QueueEntryId> = self.entries[start..]
             .iter()
-            .filter(|e| e.origin.is_automatic() && !e.pinned)
+            .filter(|e| e.is_loose())
             .map(|e| e.id)
             .collect();
         self.drop_ids(&drop);
@@ -611,18 +640,6 @@ impl Queue {
     /// A stop timer blocks radio and fallback (it overrides autoplay).
     pub fn set_autoplay_blocked(&mut self, on: bool) {
         self.autoplay_blocked = on;
-    }
-
-    /// Whether entries added from now on belong to a moment.
-    pub fn set_in_moment(&mut self, on: bool) {
-        self.in_moment = on;
-    }
-
-    /// The current song becomes part of the moment: the listener picked it for one.
-    pub fn move_current_into_moment(&mut self) {
-        if let Some(i) = self.current_index() {
-            self.entries[i].in_moment = true;
-        }
     }
 
     // ---- automatic edits -----------------------------------------------------
@@ -699,7 +716,9 @@ impl Queue {
         self.index_of(id)
             .ok_or_else(|| Error::not_found("queue entry"))?;
         if self.current != Some(id) {
+            let last = self.current;
             self.make_current(id);
+            self.let_pass(last);
             self.bump();
         }
         Ok(())
@@ -707,17 +726,22 @@ impl Queue {
 
     /// Decides what plays after the current entry ends or is skipped.
     pub fn advance(&mut self, trigger: Trigger) -> Advance {
+        let last = self.current;
+        if trigger == Trigger::Ended {
+            self.shared_play = false;
+        }
+        let step = self.step(trigger);
+        self.let_pass(last);
+        step
+    }
+
+    fn step(&mut self, trigger: Trigger) -> Advance {
         let Some(i) = self.current_index() else {
             return Advance::Stop;
         };
         if trigger == Trigger::Ended {
             self.plays_of_current += 1;
-            let again = match self.repeat {
-                RepeatMode::One => true,
-                RepeatMode::Count(n) => self.plays_of_current < n,
-                _ => false,
-            };
-            if again {
+            if self.repeats_after(self.plays_of_current) {
                 return Advance::Play(self.entries[i].id);
             }
         }
@@ -781,6 +805,7 @@ impl Queue {
             next_link_id,
             revision,
             saved: Some(saved),
+            in_moment: self.in_moment,
             ..Queue::default()
         };
         let ids = self.append(tracks);
