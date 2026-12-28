@@ -547,6 +547,14 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
+  Future<Reply> chooseDownloadFolder({required String commandId}) async =>
+      unsupported;
+
+  @override
+  Future<Reply> resetDownloadFolder({required String commandId}) async =>
+      unsupported;
+
+  @override
   Future<Reply> setDownloadQuality({
     required String commandId,
     required Quality quality,

@@ -58,13 +58,15 @@ enum EndBehaviour { stop, continueRadio, playFallbackPlaylist }
 
 enum Connection { online, offline, limited }
 
+/// What can be saved with a song. `songInfo`: title, artist, album, year.
 enum ExtraKind {
   artwork,
   lyrics,
-  metadataAndCredits,
+  songInfo,
   analysisAndWaveform,
   offlineRadio,
   artistAndAlbum,
+  credits,
 }
 
 enum ExtraState { ready, missing, off }
@@ -527,11 +529,18 @@ typedef Notice = ({
   List<String> relatedIds,
   int expiresAt,
 });
+
+/// `extras`: only the kinds this build can save. `folder`: a short name such as
+/// "Music/Xendale"; `folderWorks` is false when songs had to be kept inside the app
+/// instead. `moving`: songs moving to a newly chosen folder.
 typedef DownloadSettings = ({
   Quality quality,
   bool wifiOnly,
   int storageLimit,
   Map<ExtraKind, bool> extras,
+  String folder,
+  bool folderWorks,
+  ({int done, int total})? moving,
 });
 typedef Settings = ({
   String scriptDisplay,
@@ -1303,6 +1312,10 @@ abstract interface class Commands {
     required bool on,
     required bool applyToExisting,
   });
+
+  /// The shell opens the folder picker; the songs already saved move along.
+  Future<Reply> chooseDownloadFolder({required String commandId});
+  Future<Reply> resetDownloadFolder({required String commandId});
   Future<Reply> setDownloadQuality({
     required String commandId,
     required Quality quality,

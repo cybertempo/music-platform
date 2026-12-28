@@ -85,6 +85,9 @@ class DataSaverControl {
       wifiOnly: s.wifiOnlySaves,
       storageLimit: d.storageLimit,
       extras: d.extras,
+      folder: d.folder,
+      folderWorks: d.folderWorks,
+      moving: d.moving,
     ));
   }
 

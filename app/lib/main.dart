@@ -56,6 +56,8 @@ Future<void> main() async {
     appVersion: engineVersion(),
     osLabel: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
     pickFolder: pickFolder,
+    pickDownloadFolder: () =>
+        getDirectoryPath(confirmButtonText: 'Save songs here'),
     openSetting: Platform.isAndroid ? (_) => openAppSettings() : null,
   )..start();
   // Data saver's "on mobile data". Desktop systems don't say, so there it isn't offered.
@@ -141,7 +143,7 @@ OsDto currentOs() => Platform.isAndroid
 Future<EngineConfig> engineConfig() async {
   final data = await getApplicationSupportDirectory();
   final cache = await getApplicationCacheDirectory();
-  // Android: shared Music/<App>; desktop: ~/Music/<App>. Phase 2 makes this a setting.
+  // Android: shared Music/<App>; desktop: ~/Music/<App>. The listener can change it.
   final musicRoot = Platform.isAndroid
       ? '/storage/emulated/0/Music/$appName'
       : '${(await getDownloadsDirectory())?.parent.path ?? data.path}/Music/$appName';
@@ -186,6 +188,11 @@ Set<UiCapability> capabilities(bool Function(String feature) has) => {
   if (has('headphone_tuning')) UiCapability.headphoneTuning,
   if (has('loudness_warning')) UiCapability.loudnessWarning,
   if (has('recommendations')) UiCapability.mixRatio,
+  if (has('downloads')) ...{
+    UiCapability.offlineExtras,
+    UiCapability.removeDownload,
+  },
+  if (has('data_saver') && Platform.isAndroid) UiCapability.wifiOnly,
 };
 
 class MusicApp extends StatelessWidget {

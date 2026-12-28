@@ -11,6 +11,7 @@ import 'engine_commands.dart';
 import 'engine_port.dart';
 import 'data_saver.dart';
 import 'moment_mode.dart';
+import 'saved_songs.dart';
 import 'taste_setup.dart';
 import 'value.dart';
 
@@ -26,6 +27,7 @@ class EngineAppApi implements AppApi {
     required this.player,
     int Function()? now,
     this.pickFolder,
+    this.pickDownloadFolder,
     this.openSetting,
     this.searchPause = const Duration(milliseconds: 400),
     this.crashEntries,
@@ -45,6 +47,9 @@ class EngineAppApi implements AppApi {
   /// listener cancels. Null where there is no picker yet (Android), so
   /// `addLocalFolder` answers `unsupported`. The path goes to the engine only.
   final Future<String?> Function()? pickFolder;
+
+  /// Opens the system's folder picker for where downloads go.
+  final Future<String?> Function()? pickDownloadFolder;
 
   /// Opens one of the phone's settings pages for the app (`localFiles`,
   /// `notifications`, `batteryOptimisation`). Returns false if it can't.
@@ -134,6 +139,7 @@ class EngineAppApi implements AppApi {
     } on Object catch (e) {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
+    _subs.add(savedSongs.start());
     tasteSetup.start(on: has('taste_setup'));
     momentMode.start(on: has('moment_mode'));
     dataSaverControl.start(on: has('data_saver'));
@@ -151,7 +157,6 @@ class EngineAppApi implements AppApi {
     }
     try {
       liked.addAll(port.likedTrackIds());
-      saved.addAll(port.savedTrackIds());
       for (final b in port.trackBlocks()) {
         blocked[b.trackId] = b.blockId;
         blockedAt[b.trackId] = b.createdAt;
@@ -357,7 +362,10 @@ class EngineAppApi implements AppApi {
         (artistId: a.id ?? 'name:${a.name}', name: a.name, romanizedName: null),
     ],
     album: (albumId: t.albumId, title: t.album ?? ''),
-    artwork: t.artworkUrl == null ? null : UrlArt(t.artworkUrl!),
+    artwork: switch (savedSongs.covers[t.id] ?? t.artworkUrl) {
+      final url? => UrlArt(url),
+      null => null,
+    },
     durationMs: t.durationMs?.toInt() ?? 0,
     sourceLabel: sourceLabel(t.source),
     versionLabel: '',
@@ -863,7 +871,7 @@ class EngineAppApi implements AppApi {
           items: items,
         ),
       ],
-      storageUsed: d.storageUsed,
+      storageUsed: savedSongs.bytes,
       storageLimit: d.storageLimit,
     ));
   }
@@ -1126,6 +1134,7 @@ class EngineAppApi implements AppApi {
     return null;
   }
 
+  late final savedSongs = SavedSongs(this);
   late final tasteSetup = TasteSetup(this);
   @override
   Read<Taste> get taste => tasteSetup.value;
@@ -1208,19 +1217,7 @@ class EngineAppApi implements AppApi {
   );
   @override
   Read<DownloadSettings> get downloadSettings => downloadSettingsValue;
-  late final downloadSettingsValue = Value<DownloadSettings>((
-    quality: Quality.best,
-    wifiOnly: false,
-    storageLimit: 0,
-    extras: const {
-      ExtraKind.artwork: true,
-      ExtraKind.lyrics: true,
-      ExtraKind.metadataAndCredits: true,
-      ExtraKind.analysisAndWaveform: true,
-      ExtraKind.offlineRadio: true,
-      ExtraKind.artistAndAlbum: true,
-    },
-  ));
+  Value<DownloadSettings> get downloadSettingsValue => savedSongs.settings;
   @override
   late final Read<
     ({Map<String, int> totals, Map<String, List<String>> reasons})
@@ -1561,7 +1558,7 @@ class EngineAppApi implements AppApi {
   }
 
   @override
-  Read<List<Extra>> offlineExtras(String trackId) => fixed(const []);
+  Read<List<Extra>> offlineExtras(String trackId) => savedSongs.extras(trackId);
   @override
   late final Read<ImportPreview?> importPreview = fixed(null);
   @override

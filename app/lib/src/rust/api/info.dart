@@ -8,8 +8,9 @@ import 'dto.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `cached`, `enricher`, `from_found`, `network`, `none`, `now_ms`, `query`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `from`
+// These functions are ignored because they are not marked as `pub`: `cached`, `enricher`, `find_credits`, `find_lyrics`, `from_found`, `lyrics_text`, `may_look_up`, `network`, `none`, `now_ms`, `query`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Lookups`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `credits`, `fmt`, `fmt`, `fmt`, `from`, `lyrics`
 
 /// Whether the app may look songs up online.
 bool onlineInfoEnabled() =>

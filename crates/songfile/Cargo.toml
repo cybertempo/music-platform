@@ -1,0 +1,21 @@
+[package]
+name = "music-songfile"
+description = "The files of saved songs: repackages WebM as Ogg Opus without touching the audio, writes tags, names files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+lofty = "0.26"
+matroska-demuxer = "0.8"
+ogg = "0.9"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

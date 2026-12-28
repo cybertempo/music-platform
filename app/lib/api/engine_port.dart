@@ -6,6 +6,9 @@ import '../src/rust/api/browse.dart'
 import '../src/rust/api/commands.dart' as rust;
 import '../src/rust/api/commands.dart'
     show EndBehaviourDto, RepeatDto, SearchKindDto, SourceResultsDto;
+import '../src/rust/api/downloads.dart' as rust_downloads;
+import '../src/rust/api/downloads.dart'
+    show DownloadsDto, SavedExtraDto, SavedExtraKindDto;
 import '../src/rust/api/dto.dart';
 import '../src/rust/api/engine.dart' as rust_engine;
 import '../src/rust/api/info.dart' as rust_info;
@@ -48,6 +51,13 @@ export '../src/rust/api/commands.dart'
         SearchItemDto_Track,
         SearchKindDto,
         SourceResultsDto;
+export '../src/rust/api/downloads.dart'
+    show
+        DownloadsDto,
+        ExtraChoiceDto,
+        SavedExtraDto,
+        SavedExtraKindDto,
+        SavedSongDto;
 export '../src/rust/api/dto.dart';
 export '../src/rust/api/info.dart' show CreditsDto, LyricLineDto, LyricsDto;
 export '../src/rust/api/local.dart' show LocalFolderDto;
@@ -127,7 +137,16 @@ abstract interface class EnginePort {
   Future<void> next();
   Future<void> previous();
   Future<void> saveTrack(String id);
-  List<String> savedTrackIds();
+  Future<void> unsaveTrack(String id);
+  DownloadsDto downloads();
+  Stream<void> downloadsEvents();
+  List<SavedExtraDto> savedExtras(String id);
+  Future<void> setDownloadExtra(
+    SavedExtraKindDto kind,
+    bool on,
+    bool applyToExisting,
+  );
+  Future<void> setDownloadFolder(String? path);
   String? libraryProblem();
   Future<void> clearCache();
 
@@ -312,9 +331,29 @@ class FrbEnginePort implements EnginePort {
   @override
   Future<void> previous() => rust.previous();
   @override
-  Future<void> saveTrack(String id) => rust.saveTrack(id: id);
+  Future<void> saveTrack(String id) => rust_downloads.saveTrack(id: id);
   @override
-  List<String> savedTrackIds() => rust.savedTrackIds();
+  Future<void> unsaveTrack(String id) => rust_downloads.unsaveTrack(id: id);
+  @override
+  DownloadsDto downloads() => rust_downloads.downloads();
+  @override
+  Stream<void> downloadsEvents() => rust_downloads.downloadsEvents();
+  @override
+  List<SavedExtraDto> savedExtras(String id) =>
+      rust_downloads.savedExtras(id: id);
+  @override
+  Future<void> setDownloadExtra(
+    SavedExtraKindDto kind,
+    bool on,
+    bool applyToExisting,
+  ) => rust_downloads.setDownloadExtra(
+    kind: kind,
+    on_: on,
+    applyToExisting: applyToExisting,
+  );
+  @override
+  Future<void> setDownloadFolder(String? path) =>
+      rust_downloads.setDownloadFolder(path: path);
   @override
   String? libraryProblem() => rust.libraryProblem();
   @override

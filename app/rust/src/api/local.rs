@@ -48,16 +48,16 @@ impl From<FolderView> for LocalFolderDto {
 pub struct Dirs {
     data_dir: PathBuf,
     library_dirs: Vec<PathBuf>,
-    music_root: PathBuf,
+    downloads: PathBuf,
 }
 
 impl Dirs {
     #[flutter_rust_bridge::frb(ignore)]
-    pub fn of(env: &HostEnv) -> Self {
+    pub fn of(env: &HostEnv, downloads: PathBuf) -> Self {
         Self {
             data_dir: env.data_dir.clone(),
             library_dirs: env.library_dirs.clone(),
-            music_root: env.music_root.clone(),
+            downloads,
         }
     }
 }
@@ -69,11 +69,22 @@ pub fn start(dirs: &Dirs, source: Arc<LocalSource>) {
     let folders = Arc::new(Folders::load(
         &dirs.data_dir,
         &dirs.library_dirs,
-        dirs.music_root.clone(),
+        dirs.downloads.clone(),
         source,
     ));
     if FOLDERS.set(folders.clone()).is_ok() {
         runtime::spawn(async move { folders.rescan().await });
+    }
+}
+
+/// The songs the app saved moved to `folder`: leave that one out of the scans.
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) fn downloads_moved(folder: PathBuf) {
+    let Some(f) = FOLDERS.get().cloned() else {
+        return;
+    };
+    if f.set_downloads(folder) {
+        runtime::spawn(async move { f.rescan().await });
     }
 }
 

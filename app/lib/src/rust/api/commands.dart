@@ -53,15 +53,6 @@ Future<void> next() => RustLib.instance.api.crateApiCommandsNext();
 
 Future<void> previous() => RustLib.instance.api.crateApiCommandsPrevious();
 
-/// Saves a track for offline play (audio only; extras come with the downloads work).
-Future<void> saveTrack({required String id}) =>
-    RustLib.instance.api.crateApiCommandsSaveTrack(id: id);
-
-/// Every song saved on this device, newest first, so the offline list survives
-/// a restart.
-List<String> savedTrackIds() =>
-    RustLib.instance.api.crateApiCommandsSavedTrackIds();
-
 /// Why the library couldn't be opened, if it couldn't (shown at start).
 String? libraryProblem() =>
     RustLib.instance.api.crateApiCommandsLibraryProblem();

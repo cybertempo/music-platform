@@ -9,6 +9,7 @@
 import 'api/browse.dart';
 import 'api/commands.dart';
 import 'api/data_saver.dart';
+import 'api/downloads.dart';
 import 'api/dto.dart';
 import 'api/engine.dart';
 import 'api/host.dart';
@@ -61,6 +62,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<TuningDto> dco_decode_StreamSink_tuning_dto_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<void> dco_decode_StreamSink_unit_Sse(dynamic raw);
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -117,6 +121,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlayerEventDto dco_decode_box_autoadd_player_event_dto(dynamic raw);
 
   @protected
+  (int, int) dco_decode_box_autoadd_record_u_32_u_32(dynamic raw);
+
+  @protected
   RepeatDto dco_decode_box_autoadd_repeat_dto(dynamic raw);
 
   @protected
@@ -153,6 +160,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DataSaverModeDto dco_decode_data_saver_mode_dto(dynamic raw);
 
   @protected
+  DownloadsDto dco_decode_downloads_dto(dynamic raw);
+
+  @protected
   EndBehaviourDto dco_decode_end_behaviour_dto(dynamic raw);
 
   @protected
@@ -163,6 +173,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EntryOriginDto dco_decode_entry_origin_dto(dynamic raw);
+
+  @protected
+  ExtraChoiceDto dco_decode_extra_choice_dto(dynamic raw);
 
   @protected
   double dco_decode_f_32(dynamic raw);
@@ -225,6 +238,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ArtistRefDto> dco_decode_list_artist_ref_dto(dynamic raw);
 
   @protected
+  List<ExtraChoiceDto> dco_decode_list_extra_choice_dto(dynamic raw);
+
+  @protected
   List<HeadphoneDto> dco_decode_list_headphone_dto(dynamic raw);
 
   @protected
@@ -252,6 +268,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
+
+  @protected
+  List<SavedExtraDto> dco_decode_list_saved_extra_dto(dynamic raw);
+
+  @protected
+  List<SavedSongDto> dco_decode_list_saved_song_dto(dynamic raw);
 
   @protected
   List<SearchItemDto> dco_decode_list_search_item_dto(dynamic raw);
@@ -330,6 +352,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MomentDto? dco_decode_opt_box_autoadd_moment_dto(dynamic raw);
 
   @protected
+  (int, int)? dco_decode_opt_box_autoadd_record_u_32_u_32(dynamic raw);
+
+  @protected
   SavedTuningDto? dco_decode_opt_box_autoadd_saved_tuning_dto(dynamic raw);
 
   @protected
@@ -375,7 +400,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
+  (int, int) dco_decode_record_u_32_u_32(dynamic raw);
+
+  @protected
   RepeatDto dco_decode_repeat_dto(dynamic raw);
+
+  @protected
+  SavedExtraDto dco_decode_saved_extra_dto(dynamic raw);
+
+  @protected
+  SavedExtraKindDto dco_decode_saved_extra_kind_dto(dynamic raw);
+
+  @protected
+  SavedSongDto dco_decode_saved_song_dto(dynamic raw);
 
   @protected
   SavedTuningDto dco_decode_saved_tuning_dto(dynamic raw);
@@ -472,6 +509,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<void> sse_decode_StreamSink_unit_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
@@ -540,6 +582,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (int, int) sse_decode_box_autoadd_record_u_32_u_32(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RepeatDto sse_decode_box_autoadd_repeat_dto(SseDeserializer deserializer);
 
   @protected
@@ -582,6 +629,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DataSaverModeDto sse_decode_data_saver_mode_dto(SseDeserializer deserializer);
 
   @protected
+  DownloadsDto sse_decode_downloads_dto(SseDeserializer deserializer);
+
+  @protected
   EndBehaviourDto sse_decode_end_behaviour_dto(SseDeserializer deserializer);
 
   @protected
@@ -592,6 +642,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EntryOriginDto sse_decode_entry_origin_dto(SseDeserializer deserializer);
+
+  @protected
+  ExtraChoiceDto sse_decode_extra_choice_dto(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_32(SseDeserializer deserializer);
@@ -666,6 +719,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<ExtraChoiceDto> sse_decode_list_extra_choice_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<HeadphoneDto> sse_decode_list_headphone_dto(
     SseDeserializer deserializer,
   );
@@ -703,6 +761,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<(String, String)> sse_decode_list_record_string_string(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SavedExtraDto> sse_decode_list_saved_extra_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<SavedSongDto> sse_decode_list_saved_song_dto(
     SseDeserializer deserializer,
   );
 
@@ -803,6 +871,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (int, int)? sse_decode_opt_box_autoadd_record_u_32_u_32(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   SavedTuningDto? sse_decode_opt_box_autoadd_saved_tuning_dto(
     SseDeserializer deserializer,
   );
@@ -856,7 +929,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  (int, int) sse_decode_record_u_32_u_32(SseDeserializer deserializer);
+
+  @protected
   RepeatDto sse_decode_repeat_dto(SseDeserializer deserializer);
+
+  @protected
+  SavedExtraDto sse_decode_saved_extra_dto(SseDeserializer deserializer);
+
+  @protected
+  SavedExtraKindDto sse_decode_saved_extra_kind_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SavedSongDto sse_decode_saved_song_dto(SseDeserializer deserializer);
 
   @protected
   SavedTuningDto sse_decode_saved_tuning_dto(SseDeserializer deserializer);
@@ -968,6 +1055,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_unit_Sse(
+    RustStreamSink<void> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
@@ -1055,6 +1148,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_record_u_32_u_32(
+    (int, int) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_repeat_dto(
     RepeatDto self,
     SseSerializer serializer,
@@ -1109,6 +1208,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_downloads_dto(DownloadsDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_end_behaviour_dto(
     EndBehaviourDto self,
     SseSerializer serializer,
@@ -1126,6 +1228,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_entry_origin_dto(
     EntryOriginDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_extra_choice_dto(
+    ExtraChoiceDto self,
     SseSerializer serializer,
   );
 
@@ -1217,6 +1325,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_extra_choice_dto(
+    List<ExtraChoiceDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_headphone_dto(
     List<HeadphoneDto> self,
     SseSerializer serializer,
@@ -1267,6 +1381,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_record_string_string(
     List<(String, String)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_saved_extra_dto(
+    List<SavedExtraDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_saved_song_dto(
+    List<SavedSongDto> self,
     SseSerializer serializer,
   );
 
@@ -1388,6 +1514,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_record_u_32_u_32(
+    (int, int)? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_saved_tuning_dto(
     SavedTuningDto? self,
     SseSerializer serializer,
@@ -1457,7 +1589,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_record_u_32_u_32((int, int) self, SseSerializer serializer);
+
+  @protected
   void sse_encode_repeat_dto(RepeatDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_saved_extra_dto(SavedExtraDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_saved_extra_kind_dto(
+    SavedExtraKindDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_saved_song_dto(SavedSongDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_saved_tuning_dto(

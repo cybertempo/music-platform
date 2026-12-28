@@ -5,7 +5,7 @@
 //!   file's size, first 64 KiB and last 64 KiB, so moving or renaming a file keeps its
 //!   id (and so its likes, marks and playlist entries). Editing the tags changes the
 //!   fingerprint; the library layer reconciles that by path on rescan.
-//! * Scans skip hidden files and folders and do not follow symbolic links (no loops).
+//! * Scans skip hidden files and folders and folders of recordings, and do not follow symbolic links (no loops).
 //! * Embedded artwork is copied to the engine's cache folder and referenced as `file://`;
 //!   the UI only ever receives opaque handles for it.
 
@@ -31,6 +31,25 @@ use sha2::{Digest, Sha256};
 /// File extensions read as audio: the formats both the tag reader and the player handle.
 pub const AUDIO_EXTENSIONS: [&str; 9] = [
     "mp3", "flac", "m4a", "aac", "ogg", "opus", "wav", "aiff", "aif",
+];
+
+/// Folders phones keep recordings and alert sounds in (lower case). They often sit
+/// inside `Music`, so a scan skips them; adding one of them itself still works.
+const NOT_MUSIC: [&str; 14] = [
+    "recordings",
+    "call recordings",
+    "callrecordings",
+    "call_rec",
+    "sound recordings",
+    "soundrecorder",
+    "sound recorder",
+    "voice recorder",
+    "voice recordings",
+    "whatsapp audio",
+    "whatsapp voice notes",
+    "ringtones",
+    "notifications",
+    "alarms",
 ];
 
 const EDGE_BYTES: u64 = 64 * 1024;
@@ -88,7 +107,7 @@ pub struct LocalSource {
     id: SourceId,
     roots: RwLock<Vec<PathBuf>>,
     art_dir: PathBuf,
-    excluded: Vec<PathBuf>,
+    excluded: RwLock<Vec<PathBuf>>,
     index: Arc<RwLock<Index>>,
     missing: Arc<RwLock<usize>>,
     stats: RwLock<HashMap<PathBuf, FolderStats>>,
@@ -104,7 +123,7 @@ impl LocalSource {
             id: SourceId::new("local")?,
             roots: RwLock::new(roots),
             art_dir,
-            excluded: Vec::new(),
+            excluded: RwLock::default(),
             index: Arc::default(),
             missing: Arc::default(),
             stats: RwLock::default(),
@@ -141,9 +160,16 @@ impl LocalSource {
 
     /// Folders inside the roots to leave out, such as the app's own downloads folder,
     /// whose songs the library already lists as saved.
-    pub fn excluding(mut self, folders: Vec<PathBuf>) -> Self {
-        self.excluded = folders;
+    pub fn excluding(self, folders: Vec<PathBuf>) -> Self {
+        self.set_excluded(folders);
         self
+    }
+
+    /// Replaces the folders left out. Takes effect at the next [`LocalSource::rescan`].
+    pub fn set_excluded(&self, folders: Vec<PathBuf>) {
+        if let Ok(mut e) = self.excluded.write() {
+            *e = folders;
+        }
     }
 
     /// Rescans every root on a blocking thread and replaces the index.
@@ -151,7 +177,7 @@ impl LocalSource {
         let _one = self.scan_lock.lock().await;
         let roots = self.roots();
         let art_dir = self.art_dir.clone();
-        let excluded = self.excluded.clone();
+        let excluded = self.excluded.read().map_err(|_| poisoned())?.clone();
         let source = self.id.clone();
         let progress = Arc::clone(&self.progress);
         progress.done.store(0, Ordering::SeqCst);
@@ -296,6 +322,12 @@ fn poisoned() -> Error {
 
 fn is_hidden(name: &std::ffi::OsStr) -> bool {
     name.to_str().is_some_and(|n| n.starts_with('.'))
+}
+
+fn is_not_music(folder: &std::ffi::OsStr) -> bool {
+    folder
+        .to_str()
+        .is_some_and(|n| NOT_MUSIC.contains(&n.trim().to_lowercase().as_str()))
 }
 
 fn is_audio(path: &Path) -> bool {
@@ -443,7 +475,9 @@ fn scan(
             .into_iter()
             .filter_entry(|e| {
                 e.depth() == 0
-                    || (!is_hidden(e.file_name()) && !excluded.iter().any(|x| e.path() == x))
+                    || (!is_hidden(e.file_name())
+                        && !(e.file_type().is_dir() && is_not_music(e.file_name()))
+                        && !excluded.iter().any(|x| e.path() == x))
             });
         for entry in walk.filter_map(std::result::Result::ok) {
             if entry.file_type().is_file() && is_audio(entry.path()) {
@@ -869,6 +903,28 @@ mod tests {
         all.sort();
         assert!(!all.contains(&"മഴ".to_string()));
         assert!(all.contains(&"untagged song".to_string()));
+    }
+
+    #[tokio::test]
+    async fn phone_recordings_are_not_songs() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("Music");
+        let calls = music.join("Recordings/Call Recordings");
+        for d in [&calls, &music.join("Live Recordings")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        wav(&calls.join("call.wav"), 3);
+        wav(&music.join("Live Recordings/concert.wav"), 5);
+        wav(&music.join("recordings.wav"), 7);
+        let src = LocalSource::new(vec![music.clone()], dir.path().join("art")).unwrap();
+        assert_eq!(
+            src.rescan().await.unwrap().tracks,
+            2,
+            "albums and files stay"
+        );
+        // Picking the recordings folder itself is a clear wish.
+        src.set_roots(vec![calls]);
+        assert_eq!(src.rescan().await.unwrap().tracks, 1);
     }
 
     #[tokio::test]

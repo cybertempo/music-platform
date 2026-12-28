@@ -82,10 +82,15 @@ class EngineCommands extends UnsupportedCommands {
     return await open(setting) ? const Ack() : unsupported;
   }
 
-  /// The shell opens the picker; the chosen path goes straight to the engine.
   @override
-  Future<Reply> addLocalFolder({required String commandId}) async {
-    final pick = api.pickFolder;
+  Future<Reply> addLocalFolder({required String commandId}) =>
+      _pickThen(api.pickFolder, _e.addLocalFolder);
+
+  /// The shell opens the picker; the chosen path goes straight to the engine.
+  Future<Reply> _pickThen(
+    Future<String?> Function()? pick,
+    Future<void> Function(String path) use,
+  ) async {
     if (pick == null) return unsupported;
     final String? path;
     try {
@@ -97,7 +102,7 @@ class EngineCommands extends UnsupportedCommands {
     }
     if (path == null) return const Rejected(ErrorCode.cancelled);
     final chosen = path;
-    return _run(() => _e.addLocalFolder(chosen));
+    return _run(() => use(chosen));
   }
 
   @override
@@ -783,21 +788,47 @@ class EngineCommands extends UnsupportedCommands {
         api.publishBlocks();
       });
 
-  /// Saves the audio for offline play. Extras (lyrics, artwork files) come with
-  /// the downloads work.
   /// Empties the streamed-song cache; saved songs stay.
   @override
   Future<Reply> clearTemporaryCache({required String commandId}) =>
       _run(_e.clearCache);
 
+  /// Saves the song for offline play. The extras follow in the background.
   @override
   Future<Reply> save({required String commandId, required String trackId}) =>
       _run(() async {
         await _e.saveTrack(trackId);
-        api.saved.add(trackId);
         await _know(trackId);
-        api.republishTracks();
+        api.savedSongs.refresh();
       });
+
+  @override
+  Future<Reply> unsave({required String commandId, required String trackId}) =>
+      _run(() async {
+        await _e.unsaveTrack(trackId);
+        api.savedSongs.refresh();
+      });
+
+  @override
+  Future<Reply> setOfflineExtra({
+    required String commandId,
+    required ExtraKind kind,
+    required bool on,
+    required bool applyToExisting,
+  }) => _run(() => api.savedSongs.setExtra(kind, on, applyToExisting));
+
+  @override
+  Future<Reply> chooseDownloadFolder({required String commandId}) =>
+      _pickThen(api.pickDownloadFolder, _useDownloadFolder);
+
+  @override
+  Future<Reply> resetDownloadFolder({required String commandId}) =>
+      _run(() => _useDownloadFolder(null));
+
+  Future<void> _useDownloadFolder(String? path) async {
+    await _e.setDownloadFolder(path);
+    api.savedSongs.refresh();
+  }
 
   Future<void> _know(String trackId) async {
     if (!api.tracks.containsKey(trackId)) {

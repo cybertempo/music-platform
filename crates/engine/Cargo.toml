@@ -11,11 +11,13 @@ music-core.workspace = true
 music-cache.workspace = true
 music-library.workspace = true
 music-recommend.workspace = true
+music-songfile.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+reqwest = { version = "0.12", default-features = false }
 
 [lints]
 workspace = true
@@ -24,7 +26,7 @@ workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "test-util"] }
 serde_json.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-reqwest = { version = "0.12", default-features = false }
 tempfile = "3"
+lofty = "0.26"
 music-library.workspace = true
 source-ytmusic.workspace = true

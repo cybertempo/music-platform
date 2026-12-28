@@ -23,7 +23,7 @@ class _ExtrasState extends State<_Extras> {
               ? const Text('May fetch missing extras or remove saved copies.')
               : null,
         ),
-        for (final kind in ExtraKind.values)
+        for (final kind in d.extras.keys)
           SwitchListTile(
             title: Text(extrasNames[kind.index]),
             value: d.extras[kind]!,

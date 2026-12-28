@@ -446,10 +446,63 @@ class FakePort implements EnginePort {
   @override
   Future<void> previous() async => check('previous');
   @override
-  Future<void> saveTrack(String id) async => check('save $id');
-  final savedIds = <String>[];
+  Future<void> saveTrack(String id) async {
+    check('save $id');
+    savedIds.insert(0, id);
+  }
+
   @override
-  List<String> savedTrackIds() => savedIds;
+  Future<void> unsaveTrack(String id) async {
+    check('unsave $id');
+    savedIds.remove(id);
+  }
+
+  final savedIds = <String>[];
+  final savedCovers = <String, String>{};
+  final savedWith = <String, List<SavedExtraDto>>{};
+  final downloadsChanged = StreamController<void>.broadcast();
+  final extraChoices = {
+    SavedExtraKindDto.info: true,
+    SavedExtraKindDto.artwork: true,
+    SavedExtraKindDto.lyrics: true,
+    SavedExtraKindDto.credits: false,
+  };
+  var folder = 'Music/Xendale';
+  var folderWorks = true;
+  @override
+  DownloadsDto downloads() => DownloadsDto(
+    songs: [
+      for (final id in savedIds)
+        SavedSongDto(trackId: id, coverUrl: savedCovers[id]),
+    ],
+    bytes: BigInt.from(savedIds.length * 100),
+    folder: folder,
+    folderWorks: folderWorks,
+    extras: [
+      for (final e in extraChoices.entries)
+        ExtraChoiceDto(kind: e.key, on_: e.value),
+    ],
+  );
+  @override
+  Stream<void> downloadsEvents() => downloadsChanged.stream;
+  @override
+  List<SavedExtraDto> savedExtras(String id) => savedWith[id] ?? const [];
+  @override
+  Future<void> setDownloadExtra(
+    SavedExtraKindDto kind,
+    bool on,
+    bool applyToExisting,
+  ) async {
+    check('extra ${kind.name} $on $applyToExisting');
+    extraChoices[kind] = on;
+  }
+
+  @override
+  Future<void> setDownloadFolder(String? path) async {
+    check('download folder $path');
+    folder = path == null ? 'Music/Xendale' : 'Podcasts/Xendale';
+  }
+
   String? problem;
   @override
   String? libraryProblem() => problem;
@@ -886,6 +939,85 @@ void main() {
       key: 'appearance.colourProfile',
     );
     expect(again.uiPrefs.current, isEmpty);
+  });
+
+  test('saved songs keep their cover and list what came with them', () async {
+    port.savedIds.add('ytmusic:a');
+    port.savedCovers['ytmusic:a'] = 'file:///covers/a.jpg';
+    port.savedWith['ytmusic:a'] = [
+      SavedExtraDto(
+        kind: SavedExtraKindDto.lyrics,
+        off: false,
+        missing: 'waiting',
+        bytes: BigInt.zero,
+      ),
+    ];
+    api.tracks['ytmusic:a'] = t('a');
+    final extras = api.offlineExtras('ytmusic:a');
+    port.downloadsChanged.add(null);
+    await pumpEventQueue();
+    final item = api.downloads.current.tiles.single.items.single;
+    expect(item.track.artwork, const UrlArt('file:///covers/a.jpg'));
+    expect(api.downloads.current.storageUsed, 100);
+    expect(extras.current.single.reason, 'On its way');
+
+    port.savedWith['ytmusic:a'] = [
+      SavedExtraDto(
+        kind: SavedExtraKindDto.lyrics,
+        off: false,
+        bytes: BigInt.from(12),
+      ),
+    ];
+    port.downloadsChanged.add(null);
+    await pumpEventQueue();
+    expect(extras.current.single, (
+      kind: ExtraKind.lyrics,
+      state: ExtraState.ready,
+      reason: null,
+      storageUsed: 12,
+    ));
+
+    expect(
+      await api.commands.unsave(commandId: '1', trackId: 'ytmusic:a'),
+      isA<Ack>(),
+    );
+    expect(api.downloads.current.tiles.single.items, isEmpty);
+  });
+
+  test('the listener chooses what is saved and where', () async {
+    api = EngineAppApi(
+      port,
+      player: backend,
+      pickDownloadFolder: () async => '/picked',
+    )..start();
+    final before = api.downloadSettings.current;
+    expect(before.extras, {
+      ExtraKind.songInfo: true,
+      ExtraKind.artwork: true,
+      ExtraKind.lyrics: true,
+      ExtraKind.credits: false,
+    });
+    await api.commands.setOfflineExtra(
+      commandId: '1',
+      kind: ExtraKind.credits,
+      on: true,
+      applyToExisting: true,
+    );
+    expect(port.calls, contains('extra credits true true'));
+    expect(api.downloadSettings.current.extras[ExtraKind.credits], isTrue);
+    final r = await api.commands.setOfflineExtra(
+      commandId: '2',
+      kind: ExtraKind.offlineRadio,
+      on: true,
+      applyToExisting: false,
+    );
+    expect((r as Rejected).reason, ErrorCode.unsupported);
+
+    await api.commands.chooseDownloadFolder(commandId: '3');
+    expect(port.calls, contains('download folder /picked'));
+    expect(api.downloadSettings.current.folder, 'Podcasts/Xendale');
+    await api.commands.resetDownloadFolder(commandId: '4');
+    expect(api.downloadSettings.current.folder, 'Music/Xendale');
   });
 
   test('likes and saves show up in the library and downloads', () async {

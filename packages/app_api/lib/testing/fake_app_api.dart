@@ -448,8 +448,38 @@ class FakeAppApi implements AppApi {
     quality: Quality.best,
     wifiOnly: true,
     storageLimit: 20000000000,
-    extras: {for (final kind in ExtraKind.values) kind: true},
+    extras: {
+      for (final kind in const [
+        ExtraKind.artwork,
+        ExtraKind.lyrics,
+        ExtraKind.songInfo,
+      ])
+        kind: true,
+      ExtraKind.credits: false,
+    },
+    folder: 'Music/Xendale',
+    folderWorks: true,
+    moving: null,
   ));
+
+  /// For previews: another folder, a folder that refused songs, or songs moving.
+  void setDownloadFolder(
+    String folder, {
+    bool works = true,
+    ({int done, int total})? moving,
+  }) {
+    final d = _downloadSettings.current;
+    _downloadSettings.emit((
+      quality: d.quality,
+      wifiOnly: d.wifiOnly,
+      storageLimit: d.storageLimit,
+      extras: d.extras,
+      folder: folder,
+      folderWorks: works,
+      moving: moving,
+    ));
+  }
+
   @override
   Read<DownloadSettings> get downloadSettings => _downloadSettings;
   late final _dataSaver = _value<DataSaver>((
@@ -1581,7 +1611,7 @@ class FakeAppApi implements AppApi {
   }
 
   List<Extra> _extras(String id) => [
-    for (final k in ExtraKind.values)
+    for (final k in downloadSettings.current.extras.keys)
       (
         kind: k,
         state: downloadSettings.current.extras[k] != true
@@ -3055,12 +3085,29 @@ class _Commands implements Commands {
       wifiOnly: s.wifiOnly,
       storageLimit: s.storageLimit,
       extras: {...s.extras, kind: on},
+      folder: s.folder,
+      folderWorks: s.folderWorks,
+      moving: s.moving,
     ));
     if (applyToExisting) {
       for (final entry in f._extra.entries) {
         entry.value.emit(f._extras(entry.key));
       }
     }
+    return ack;
+  }
+
+  @override
+  Future<Reply> chooseDownloadFolder({required String commandId}) async {
+    final result = f.folderPickerResult;
+    if (result is Rejected) return result;
+    f.setDownloadFolder('Podcasts/Xendale');
+    return ack;
+  }
+
+  @override
+  Future<Reply> resetDownloadFolder({required String commandId}) async {
+    f.setDownloadFolder('Music/Xendale');
     return ack;
   }
 
@@ -3075,6 +3122,9 @@ class _Commands implements Commands {
       wifiOnly: d.wifiOnly,
       storageLimit: d.storageLimit,
       extras: d.extras,
+      folder: d.folder,
+      folderWorks: d.folderWorks,
+      moving: d.moving,
     ));
     f._downloads.emit(f._tiles());
     return ack;
@@ -3100,6 +3150,9 @@ class _Commands implements Commands {
       wifiOnly: on,
       storageLimit: d.storageLimit,
       extras: d.extras,
+      folder: d.folder,
+      folderWorks: d.folderWorks,
+      moving: d.moving,
     ));
     f._downloads.emit(f._tiles());
     return ack;
@@ -3116,6 +3169,9 @@ class _Commands implements Commands {
       wifiOnly: d.wifiOnly,
       storageLimit: bytes,
       extras: d.extras,
+      folder: d.folder,
+      folderWorks: d.folderWorks,
+      moving: d.moving,
     ));
     f._downloads.emit(f._tiles());
     return ack;

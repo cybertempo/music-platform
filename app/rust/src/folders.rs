@@ -47,7 +47,7 @@ pub enum AddError {
 
 pub struct Folders {
     file: PathBuf,
-    downloads: PathBuf,
+    downloads: Mutex<PathBuf>,
     source: Arc<LocalSource>,
     saved: Mutex<Vec<Saved>>,
     /// Bumped on every change; the `localFolders` stream wakes on it.
@@ -80,15 +80,30 @@ impl Folders {
                 })
                 .collect(),
         };
+        source.set_excluded(vec![downloads.clone()]);
         source.set_roots(saved.iter().map(|s| s.path.clone()).collect());
         let (changed, _) = watch::channel(0);
         Self {
             file,
-            downloads,
+            downloads: Mutex::new(downloads),
             source,
             saved: Mutex::new(saved),
             changed,
         }
+    }
+
+    /// Follows the downloads folder when the listener changes it, and stops listing it
+    /// as one of their own folders. Returns whether a rescan is needed.
+    pub fn set_downloads(&self, path: PathBuf) -> bool {
+        let mut downloads = self.downloads.lock().unwrap_or_else(|e| e.into_inner());
+        if *downloads == path {
+            return false;
+        }
+        self.source.set_excluded(vec![path.clone()]);
+        *downloads = path.clone();
+        drop(downloads);
+        self.remove(&folder_id(&path));
+        true
     }
 
     /// Every song found in the folders, sorted by title.
@@ -130,7 +145,7 @@ impl Folders {
         if !path.is_dir() {
             return Err(AddError::NotAFolder);
         }
-        if path == self.downloads {
+        if path == *self.downloads.lock().unwrap_or_else(|e| e.into_inner()) {
             return Err(AddError::DownloadsFolder);
         }
         let mut saved = self.lock();
@@ -335,5 +350,24 @@ mod tests {
         std::fs::remove_dir_all(&music).unwrap();
         f.rescan().await;
         assert_eq!(f.snapshot()[0].errors, vec!["folder_not_found".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn the_downloads_folder_can_move() {
+        let (dir, music, downloads) = setup();
+        let picked = dir.path().join("Picked");
+        std::fs::create_dir_all(&picked).unwrap();
+        let f = Folders::load(
+            &dir.path().join("data"),
+            std::slice::from_ref(&music),
+            downloads.clone(),
+            source(dir.path()),
+        );
+        f.add(picked.clone()).unwrap();
+        assert!(!f.set_downloads(downloads.clone()), "same folder");
+        assert!(f.set_downloads(picked.clone()));
+        assert_eq!(f.snapshot().len(), 1, "no longer a music folder");
+        assert_eq!(f.add(picked), Err(AddError::DownloadsFolder));
+        assert!(f.add(downloads).is_ok());
     }
 }

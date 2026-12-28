@@ -77,10 +77,14 @@ void main() {
     );
   });
   test(
-    'extras default on, apply flag affects old songs without changing audio',
+    'extras have defaults, apply flag affects old songs without changing audio',
     () async {
-      expect(f.downloadSettings.current.extras.values, everyElement(true));
-      expect(f.downloadSettings.current.extras.length, 6);
+      expect(f.downloadSettings.current.extras, {
+        ExtraKind.artwork: true,
+        ExtraKind.lyrics: true,
+        ExtraKind.songInfo: true,
+        ExtraKind.credits: false,
+      });
       final ready = f.downloads.current.tiles.first.ready;
       await f.commands.setOfflineExtra(
         commandId: 'f1',
@@ -99,6 +103,12 @@ void main() {
       expect(f.downloads.current.tiles.first.ready, ready);
     },
   );
+  test('the download folder can be chosen and reset', () async {
+    await f.commands.chooseDownloadFolder(commandId: 'g1');
+    expect(f.downloadSettings.current.folder, 'Podcasts/Xendale');
+    await f.commands.resetDownloadFolder(commandId: 'g2');
+    expect(f.downloadSettings.current.folder, 'Music/Xendale');
+  });
   test('later Pulse is unsupported', () async {
     expect(
       (await f.commands.setPulseMode(

@@ -213,23 +213,6 @@ pub async fn previous() -> Result<(), BridgeError> {
     on_engine(|e| async move { e.previous().await }).await
 }
 
-/// Saves a track for offline play (audio only; extras come with the downloads work).
-pub async fn save_track(id: String) -> Result<(), BridgeError> {
-    let id = track_id(&id)?;
-    on_engine(move |e| async move { e.save(&id).await.map(|_| ()) }).await
-}
-
-/// Every song saved on this device, newest first, so the offline list survives
-/// a restart.
-#[flutter_rust_bridge::frb(sync)]
-pub fn saved_track_ids() -> Result<Vec<String>, BridgeError> {
-    Ok(engine()?
-        .saved_tracks()
-        .into_iter()
-        .map(|t| t.to_string())
-        .collect())
-}
-
 /// Why the library couldn't be opened, if it couldn't (shown at start).
 #[flutter_rust_bridge::frb(sync)]
 pub fn library_problem() -> Result<Option<String>, BridgeError> {

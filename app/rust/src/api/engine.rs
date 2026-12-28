@@ -95,10 +95,11 @@ pub fn start_engine(config: EngineConfig) -> Result<(), BridgeError> {
     let _guard = runtime::handle().enter();
     // Local folders, local files and (desktop) yt-dlp: see crate::plugins.
     let (reg, local) = crate::plugins::registry(&env, registry(&env));
-    let config_dirs = super::local::Dirs::of(&env);
     let (engine, cmds) = Engine::new(env, reg);
-    if ENGINE.set(engine).is_ok() {
+    let config_dirs = super::local::Dirs::of(engine.env(), engine.download_folder());
+    if ENGINE.set(engine.clone()).is_ok() {
         forward_player_commands(cmds);
+        engine.start_downloads(Arc::new(super::info::Lookups));
         if let Some(local) = local {
             super::local::start(&config_dirs, local);
         }

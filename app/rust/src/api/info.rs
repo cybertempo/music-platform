@@ -4,8 +4,8 @@
 
 use std::sync::OnceLock;
 
-use music_core::{Feature, Track, TrackId};
-use music_engine::Engine;
+use music_core::{Error, Feature, Track, TrackId};
+use music_engine::{CreditTags, Engine, SongInfo};
 use music_enricher::{Credits, Enricher, Lyrics, SongQuery};
 
 use super::commands::{on_engine, track_id};
@@ -161,11 +161,7 @@ pub async fn lyrics(track_id: String) -> Result<LyricsDto, BridgeError> {
         if !e.has(Feature::Lyrics) {
             return Ok(LyricsDto::none());
         }
-        let found = cached(&e, LYRICS, &id, |t| async move {
-            let Some(q) = query(&t) else { return Ok(None) };
-            enricher()?.lyrics(&q).await.map_err(network)
-        })
-        .await?;
+        let found = cached(&e, LYRICS, &id, find_lyrics).await?;
         Ok(found.map_or_else(LyricsDto::none, LyricsDto::from_found))
     })
     .await
@@ -179,17 +175,89 @@ pub async fn song_credits(track_id: String) -> Result<CreditsDto, BridgeError> {
         if !e.has(Feature::SongCredits) {
             return Ok(CreditsDto::default());
         }
-        let found = cached(&e, CREDITS, &id, |t| async move {
-            let Some(q) = query(&t) else { return Ok(None) };
-            enricher()?
-                .credits(&q, t.isrc.as_deref())
-                .await
-                .map_err(network)
-        })
-        .await?;
+        let found = cached(&e, CREDITS, &id, find_credits).await?;
         Ok(found.map(CreditsDto::from).unwrap_or_default())
     })
     .await
+}
+
+async fn find_lyrics(t: Track) -> music_core::Result<Option<Lyrics>> {
+    let Some(q) = query(&t) else { return Ok(None) };
+    enricher()?.lyrics(&q).await.map_err(network)
+}
+
+async fn find_credits(t: Track) -> music_core::Result<Option<Credits>> {
+    let Some(q) = query(&t) else { return Ok(None) };
+    enricher()?
+        .credits(&q, t.isrc.as_deref())
+        .await
+        .map_err(network)
+}
+
+/// Gives saved songs their lyrics and credits. Looking them up here also stores them,
+/// so the lyrics screen has them with no network.
+#[flutter_rust_bridge::frb(ignore)]
+pub(crate) struct Lookups;
+
+#[async_trait::async_trait]
+impl SongInfo for Lookups {
+    async fn lyrics(&self, e: &Engine, t: &Track) -> music_core::Result<Option<String>> {
+        let on = e.has(Feature::Lyrics) && e.library().setting(LYRICS_KEY)?.unwrap_or(true);
+        may_look_up::<Lyrics>(e, LYRICS, &t.id, on)?;
+        let found = cached(e, LYRICS, &t.id, find_lyrics).await?;
+        Ok(found.and_then(lyrics_text))
+    }
+
+    async fn credits(&self, e: &Engine, t: &Track) -> music_core::Result<Option<CreditTags>> {
+        may_look_up::<Credits>(e, CREDITS, &t.id, e.has(Feature::SongCredits))?;
+        let found = cached(e, CREDITS, &t.id, find_credits).await?;
+        Ok(found.map(|c| CreditTags {
+            singers: c.singers,
+            composers: c.composers,
+            lyricists: c.lyricists,
+            others: c.credits,
+            year: c.year,
+            genre: c.genre,
+        }))
+    }
+}
+
+/// An error when the answer isn't stored and the listener turned lookups off, so the
+/// song is asked about again once they are back on.
+fn may_look_up<T: serde::de::DeserializeOwned>(
+    e: &Engine,
+    kind: &str,
+    id: &TrackId,
+    on: bool,
+) -> music_core::Result<()> {
+    let lib = e.library();
+    let stored = matches!(
+        lib.enrichment::<T>(kind, &id.to_string())?,
+        Some((Some(_), _))
+    );
+    if stored || (on && lib.setting::<bool>(ONLINE_KEY)?.unwrap_or(true)) {
+        return Ok(());
+    }
+    Err(Error::unsupported("looking songs up"))
+}
+
+/// Timed lyrics as LRC, which most players show in time; otherwise the plain words.
+fn lyrics_text(l: Lyrics) -> Option<String> {
+    match l {
+        Lyrics::Synced { lines, .. } => Some(
+            lines
+                .iter()
+                .map(|l| {
+                    let ms = l.start_ms;
+                    let (m, s, c) = (ms / 60_000, ms / 1000 % 60, ms % 1000 / 10);
+                    format!("[{m:02}:{s:02}.{c:02}] {}", l.text)
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        Lyrics::Plain { text } => Some(text),
+        Lyrics::Instrumental => None,
+    }
 }
 
 fn network(e: music_enricher::Error) -> music_core::Error {
@@ -297,6 +365,16 @@ mod tests {
         assert_eq!(d.year, Some(2017));
         assert_eq!(d.source_label, "MusicBrainz");
         assert!(CreditsDto::default().source_label.is_empty());
+    }
+
+    #[test]
+    fn saved_lyrics_keep_their_times() {
+        let lrc = "[01:02.03] a\n[61:00.50] b";
+        let lines = music_enricher::parse_lrc(lrc);
+        assert_eq!(lines.len(), 2);
+        let text = lyrics_text(Lyrics::Synced { lines, plain: None });
+        assert_eq!(text.as_deref(), Some(lrc));
+        assert_eq!(lyrics_text(Lyrics::Instrumental), None);
     }
 
     #[test]

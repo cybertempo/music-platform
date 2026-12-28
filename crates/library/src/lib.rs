@@ -161,27 +161,31 @@ pub struct DownloadUpdate {
     pub verified: bool,
 }
 
-/// Extras saved with a song (design decision: all on by default, audio never waits).
+/// Extras saved with a song. The audio never waits for them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ExtraKind {
     Artwork,
     Lyrics,
+    /// Title, artist, album, year.
     Metadata,
     Analysis,
     RadioFeatures,
     ArtistAlbumInfo,
+    Credits,
 }
 
 impl ExtraKind {
-    pub const ALL: [ExtraKind; 6] = [
+    pub const ALL: [ExtraKind; 7] = [
         Self::Artwork,
         Self::Lyrics,
         Self::Metadata,
         Self::Analysis,
         Self::RadioFeatures,
         Self::ArtistAlbumInfo,
+        Self::Credits,
     ];
-    fn as_str(self) -> &'static str {
+    /// Stable name, as stored.
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Artwork => "artwork",
             Self::Lyrics => "lyrics",
@@ -189,6 +193,7 @@ impl ExtraKind {
             Self::Analysis => "analysis",
             Self::RadioFeatures => "radio_features",
             Self::ArtistAlbumInfo => "artist_album_info",
+            Self::Credits => "credits",
         }
     }
     fn parse(s: &str) -> Result<Self> {
@@ -792,6 +797,29 @@ impl Library {
             )
             .map_err(db)?;
         Ok(())
+    }
+
+    /// Notes that a download's file moved or was rewritten. When it was saved stays.
+    pub fn move_download(&self, track: &TrackId, path: &str, bytes: u64) -> Result<()> {
+        self.conn()
+            .execute(
+                "UPDATE downloads SET path = ?2, bytes = ?3 WHERE track_id = ?1",
+                params![track.to_string(), path, bytes as i64],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    /// Every file a download points at.
+    pub fn download_paths(&self) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut st = conn
+            .prepare("SELECT path FROM downloads WHERE path IS NOT NULL")
+            .map_err(db)?;
+        st.query_map([], |r| r.get(0))
+            .map_err(db)?
+            .collect::<std::result::Result<_, _>>()
+            .map_err(db)
     }
 
     /// Forgets a download (after its file was deleted).

@@ -1305,6 +1305,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
+name = "matroska-demuxer"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe5b098392ed5d11731f526fe0c5f4bd807488f964754e3a0a7b84dc735272da"
+
+[[package]]
 name = "md-5"
 version = "0.10.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1397,10 +1403,12 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "lofty",
  "music-cache",
  "music-core",
  "music-library",
  "music-recommend",
+ "music-songfile",
  "reqwest",
  "serde",
  "serde_json",
@@ -1443,6 +1451,18 @@ dependencies = [
  "music-core",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "music-songfile"
+version = "0.1.0"
+dependencies = [
+ "lofty",
+ "matroska-demuxer",
+ "ogg",
+ "sha2",
+ "tempfile",
+ "thiserror",
 ]
 
 [[package]]
@@ -1512,6 +1532,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff76201f031d8863c38aa7f905eca4f53abbfa15f609db4277d44cd8938f33fe"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "ogg"
+version = "0.9.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fdab8dcd8d4052eaacaf8fb07a3ccd9a6e26efadb42878a413c68fc4af1dee2b"
+dependencies = [
+ "byteorder",
 ]
 
 [[package]]
