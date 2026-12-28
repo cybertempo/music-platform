@@ -48,7 +48,7 @@ class EngineCommands extends UnsupportedCommands {
     if (api.crashEntries == null || export == null) return unsupported;
     try {
       final text = crashReport(
-        entries: await api.refreshDiagnostics(),
+        entries: await api.refreshDiagnostics(details: true),
         appVersion: api.appVersion,
         os: api.osLabel,
         now: DateTime.now(),

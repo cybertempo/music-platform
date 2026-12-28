@@ -1090,7 +1090,7 @@ void main() {
         player: backend,
         appVersion: '0.1.0',
         osLabel: 'android 16',
-        crashEntries: () async => const [
+        crashEntries: ({details = false}) async => const [
           CrashEntry(
             kind: 'Closed unexpectedly (native crash)',
             timeMs: 1000,
