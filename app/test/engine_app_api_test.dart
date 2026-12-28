@@ -93,7 +93,12 @@ class FakePort implements EnginePort {
   ) async {
     check('tuningSuggest $device ${form.name}');
     return const [
-      HeadphoneSuggestionDto(name: 'Ref', beforeDb: 3, afterDb: 1, bassLimited: true),
+      HeadphoneSuggestionDto(
+        name: 'Ref',
+        beforeDb: 3,
+        afterDb: 1,
+        bassLimited: true,
+      ),
     ];
   }
 
@@ -350,6 +355,9 @@ class FakePort implements EnginePort {
 
   @override
   void unblock(int blockId) => check('unblock $blockId');
+  final blocks = <({String trackId, int blockId, int createdAt})>[];
+  @override
+  List<({String trackId, int blockId, int createdAt})> trackBlocks() => blocks;
   @override
   String uiPrefsJson() => prefs;
   @override
@@ -780,6 +788,22 @@ void main() {
     expect(again.library.current.likedSongs.single.trackId, 'ytmusic:b');
   });
 
+  test('blocked songs are listed again after a restart', () async {
+    // Audit M15: blocks used to live only in memory.
+    port.blocks.add((trackId: 'ytmusic:x', blockId: 3, createdAt: 1700));
+    final again = EngineAppApi(port, player: backend)..start();
+    await settle();
+    final list = (again.blocks.current as Supported).value;
+    expect(list.single.target, 'ytmusic:x');
+    expect(list.single.blockId, '3');
+    expect(list.single.createdAt, 1700);
+    expect(
+      await again.commands.unblock(commandId: '1', blockId: '3'),
+      isA<Ack>(),
+    );
+    expect((again.blocks.current as Supported).value, isEmpty);
+  });
+
   test(
     'local files list fills in when a scan finishes, not per tick',
     () async {
@@ -975,7 +999,18 @@ void main() {
     expect(port.calls.where((c) => c == 'lyrics ytmusic:a'), hasLength(1));
   });
 
-  test('a failed lyrics lookup is tried again on the next read', () async {
+  test('a failing lyrics lookup is not repeated on every read', () async {
+    // Audit M17: screens rebuild often, and each rebuild reads the lyrics.
+    port.fail = blocked;
+    for (var i = 0; i < 100; i++) {
+      api.lyrics('ytmusic:c');
+      await settle();
+    }
+    expect(port.calls.where((c) => c == 'lyrics ytmusic:c'), hasLength(1));
+  });
+
+  test('a failed lyrics lookup is tried again after the wait', () async {
+    api.lyricsRetryBase = Duration.zero;
     port.fail = blocked;
     final read = api.lyrics('ytmusic:b');
     await settle();
@@ -1237,7 +1272,6 @@ void main() {
     expect((r as Rejected).reason, ErrorCode.network);
     expect(api.tuningChoices.current.loading, isFalse);
   });
-
 
   test('a refused music permission asks for it; settings can open', () async {
     final denied = EngineAppApi(

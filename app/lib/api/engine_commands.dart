@@ -663,6 +663,10 @@ class EngineCommands extends UnsupportedCommands {
     required String trackId,
   }) => _run(() {
     api.blocked[trackId] = _e.blockTrack(trackId);
+    api.blockedAt.putIfAbsent(
+      trackId,
+      () => DateTime.now().millisecondsSinceEpoch,
+    );
     api.publishBlocks();
   });
   @override
@@ -671,6 +675,7 @@ class EngineCommands extends UnsupportedCommands {
         final id = int.parse(blockId);
         _e.unblock(id);
         api.blocked.removeWhere((_, v) => v == id);
+        api.blockedAt.removeWhere((t, _) => !api.blocked.containsKey(t));
         api.publishBlocks();
       });
 

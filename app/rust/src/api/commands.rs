@@ -10,7 +10,7 @@ use music_core::{
 use music_engine::{EndBehaviour, Engine, RepeatMode, ShuffleMode, runtime};
 use music_library::{BlockId, BlockTarget};
 
-use super::dto::{BridgeError, TrackDto};
+use super::dto::{BridgeError, TrackBlockDto, TrackDto};
 use super::engine::engine;
 
 pub(crate) fn invalid(message: impl Into<String>) -> BridgeError {
@@ -386,6 +386,25 @@ pub fn liked_track_ids() -> Result<Vec<String>, BridgeError> {
 pub fn block_track(track_id: String) -> Result<i64, BridgeError> {
     let id = self::track_id(&track_id)?;
     Ok(engine()?.library().block(BlockTarget::Track(id))?.0)
+}
+
+/// The blocked songs, oldest first, so the library can list them after a restart.
+/// Artist blocks are left out; nothing creates them yet.
+#[flutter_rust_bridge::frb(sync)]
+pub fn track_blocks() -> Result<Vec<TrackBlockDto>, BridgeError> {
+    Ok(engine()?
+        .library()
+        .blocks()?
+        .into_iter()
+        .filter_map(|b| match b.target {
+            BlockTarget::Track(t) => Some(TrackBlockDto {
+                block_id: b.id.0,
+                track_id: t.to_string(),
+                created_at: b.created_at,
+            }),
+            BlockTarget::Artist(_) => None,
+        })
+        .collect())
 }
 
 #[flutter_rust_bridge::frb(sync)]

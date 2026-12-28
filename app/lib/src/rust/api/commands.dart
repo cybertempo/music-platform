@@ -152,6 +152,11 @@ List<String> likedTrackIds() =>
 PlatformInt64 blockTrack({required String trackId}) =>
     RustLib.instance.api.crateApiCommandsBlockTrack(trackId: trackId);
 
+/// The blocked songs, oldest first, so the library can list them after a restart.
+/// Artist blocks are left out; nothing creates them yet.
+List<TrackBlockDto> trackBlocks() =>
+    RustLib.instance.api.crateApiCommandsTrackBlocks();
+
 void unblock({required PlatformInt64 blockId}) =>
     RustLib.instance.api.crateApiCommandsUnblock(blockId: blockId);
 

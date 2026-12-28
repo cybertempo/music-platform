@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'dto.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 class ArtistRefDto {
   final String? id;
@@ -300,6 +300,33 @@ class QueueEntryDto {
           track == other.track &&
           origin == other.origin &&
           pinned == other.pinned;
+}
+
+/// A blocked song, as kept in the library.
+class TrackBlockDto {
+  final PlatformInt64 blockId;
+  final String trackId;
+
+  /// Milliseconds since 1970.
+  final PlatformInt64 createdAt;
+
+  const TrackBlockDto({
+    required this.blockId,
+    required this.trackId,
+    required this.createdAt,
+  });
+
+  @override
+  int get hashCode => blockId.hashCode ^ trackId.hashCode ^ createdAt.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TrackBlockDto &&
+          runtimeType == other.runtimeType &&
+          blockId == other.blockId &&
+          trackId == other.trackId &&
+          createdAt == other.createdAt;
 }
 
 class TrackDto {

@@ -77,6 +77,7 @@ struct PlayState {
 /// Library setting holding the stream cache limit in bytes.
 const CACHE_LIMIT_KEY: &str = "cache.limit_bytes";
 
+#[derive(Clone)]
 enum Prepared {
     /// A saved copy on this device: plays with no network at all.
     Saved(std::path::PathBuf),
@@ -105,6 +106,9 @@ struct Preload {
     entry: Option<QueueEntryId>,
     /// Bumped on every change, so a slow resolve for an old choice is dropped.
     generation: u64,
+    /// The stream already looked up for `entry`. Playing that entry reuses it, so a
+    /// player that can't hand over gaplessly still skips a second lookup (audit M6).
+    ready: Option<Prepared>,
 }
 
 struct Inner {
@@ -359,7 +363,18 @@ impl Engine {
         self.emit(EngineEvent::PlaybackStateChanged {
             state: PlaybackState::Loading,
         });
-        let mut prepared = self.prepare(&track.id).await;
+        let ready = {
+            let mut p = lock(&self.inner.preload);
+            if p.entry == Some(entry) {
+                p.ready.take()
+            } else {
+                None
+            }
+        };
+        let mut prepared = match ready {
+            Some(p) => Ok(p),
+            None => self.prepare(&track.id).await,
+        };
         if let Err(e) = &prepared
             && worth_retrying(e)
             && self.is_current(generation)
@@ -877,6 +892,7 @@ impl Engine {
                 self.send(PlayerCommand::ClearPreload);
                 self.inner.media.release(HandleRole::Next);
             }
+            p.ready = None;
             p.generation += 1;
             p.entry = want.as_ref().map(|w| w.0);
             p.generation
@@ -890,7 +906,10 @@ impl Engine {
                 return;
             }
             let served = match me.prepare(&track).await {
-                Ok(p) if current() => me.serve(HandleRole::Next, p).await.map(Some),
+                Ok(p) if current() => {
+                    lock(&me.inner.preload).ready = Some(p.clone());
+                    me.serve(HandleRole::Next, p).await.map(Some)
+                }
                 Ok(_) => Ok(None),
                 Err(e) => Err(e),
             };
@@ -903,6 +922,7 @@ impl Engine {
                     let mut p = lock(&me.inner.preload);
                     if p.generation == generation {
                         p.entry = None;
+                        p.ready = None;
                     }
                 }
             }
@@ -914,6 +934,7 @@ impl Engine {
     fn forget_preload(&self) {
         let mut p = lock(&self.inner.preload);
         p.generation += 1;
+        p.ready = None;
         if p.entry.take().is_some() {
             self.inner.media.release(HandleRole::Next);
         }
@@ -962,6 +983,7 @@ impl Engine {
                     if p.entry == Some(entry) {
                         // The preloaded handle is the one playing now.
                         p.entry = None;
+                        p.ready = None;
                         p.generation += 1;
                         self.inner
                             .media

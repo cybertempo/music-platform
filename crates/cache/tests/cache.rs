@@ -264,6 +264,29 @@ async fn changed_source_restarts_the_partial_file() {
 }
 
 #[tokio::test]
+async fn changed_source_recovers_without_reopening() {
+    // Audit M8: the engine keeps handing back the same asset, so the asset itself
+    // must adopt the new file, not keep failing against the old identity.
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    let asset = open(dir.path(), &origin).await;
+    asset.read(0, CHUNK).await.unwrap();
+
+    *origin.key.lock().unwrap() = "test:track:140".into();
+    origin.expire_next.store(1, Ordering::SeqCst);
+    let err = asset.read(CHUNK, 10).await.unwrap_err();
+    assert!(matches!(err, CacheError::IdentityChanged), "got {err:?}");
+
+    // The old link has expired by now, so the next read refreshes again.
+    origin.expire_next.store(1, Ordering::SeqCst);
+    let got = asset.read(0, CHUNK).await.unwrap();
+    assert_eq!(&got[..], &data[..CHUNK as usize]);
+    asset.save().await.unwrap();
+    assert_eq!(std::fs::read(dir.path().join("track-1.wav")).unwrap(), data);
+}
+
+#[tokio::test]
 async fn different_length_on_reopen_restarts() {
     let dir = tempfile::tempdir().unwrap();
     let data = wav();

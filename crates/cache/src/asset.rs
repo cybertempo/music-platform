@@ -436,8 +436,22 @@ impl Asset {
         {
             let mut s = self.state.lock().await;
             if identity != s.meta.identity {
-                s.meta = Meta::fresh(s.meta.identity.clone(), s.meta.chunk_bytes);
+                // The source now serves a different file. Adopt it, so the next attempt
+                // fetches the new file instead of failing against the old identity
+                // forever; this attempt still fails, because a player may hold bytes
+                // of the old file.
+                let part = tokio::fs::OpenOptions::new()
+                    .write(true)
+                    .open(part_path(&self.cfg))
+                    .await?;
+                part.set_len(identity.content_length).await?;
+                s.meta = Meta::fresh(identity, s.meta.chunk_bytes);
+                s.fetcher = fetcher;
                 write_meta(&self.cfg, &s.meta).await?;
+                drop(s);
+                *self.head.lock().await = None;
+                self.head_epoch
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 return Err(CacheError::IdentityChanged);
             }
             s.fetcher = fetcher.clone();
