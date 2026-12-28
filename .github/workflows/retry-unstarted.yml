@@ -1,0 +1,40 @@
+name: retry-unstarted
+# GitHub sometimes never assigns a machine to a macOS job, and cancels it without it
+# running a single step. That says nothing about the code, so this re-runs such a ci run
+# once. It never re-runs a run whose jobs actually ran and failed, a run that a newer
+# push replaced, or a run that has already been retried.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'cancelled' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN/jobs?per_page=100")
+          # Jobs that ended without success: all must be cancelled before starting a step.
+          bad=$(jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]' <<<"$jobs")
+          unstarted=$(jq '[.[] | select(.conclusion == "cancelled" and ((.steps // []) | length) == 0)] | length' <<<"$bad")
+          total=$(jq 'length' <<<"$bad")
+          if [ "$total" -eq 0 ] || [ "$unstarted" -ne "$total" ]; then
+            echo "Not only unstarted jobs ($unstarted of $total); leaving it."; exit 0
+          fi
+          # A newer run on the same branch means a newer push replaced this one.
+          latest=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?branch=$BRANCH&per_page=1" --jq '.workflow_runs[0].head_sha')
+          if [ "$latest" != "$SHA" ]; then
+            echo "A newer push replaced this run; leaving it."; exit 0
+          fi
+          echo "Re-running $unstarted job(s) that never got a machine."
+          gh api -X POST "repos/$REPO/actions/runs/$RUN/rerun-failed-jobs"
