@@ -223,7 +223,7 @@ impl Engine {
 }
 
 impl Engine {
-    fn source_for(&self, id: &SourceId) -> Result<Arc<dyn MusicSource>> {
+    pub(crate) fn source_for(&self, id: &SourceId) -> Result<Arc<dyn MusicSource>> {
         self.inner
             .registry
             .source(id)
@@ -357,24 +357,37 @@ async fn timed<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
 }
 
 impl Engine {
-    /// The home page. Personal shelves come from the library and work offline;
-    /// each source's shelves load in parallel, and one failing (offline,
-    /// bot-checked) leaves the rest.
+    /// The home page: songs picked for the listener, their own songs (these work
+    /// offline), more picks, then each source's shelves. Everything loads in parallel,
+    /// and one source failing (offline, bot-checked) leaves the rest.
     pub async fn home(&self) -> HomeView {
-        let mut view = HomeView::default();
+        let online = async {
+            if self.has(Feature::HomeSuggestions) {
+                self.source_shelves().await
+            } else {
+                Default::default()
+            }
+        };
+        let (picks, (sources, failures)) = tokio::join!(self.recommended(), online);
+
+        let mut shelves = Vec::new();
+        shelves.extend(picks.mix);
         let recent = self.recently_played();
         if !recent.is_empty() {
-            view.shelves
-                .push(personal("recent", "Recently played", recent));
+            shelves.push(personal("recent", "Recently played", recent));
         }
         let liked = self.liked_tracks();
         if !liked.is_empty() {
-            view.shelves.push(personal("liked", "Liked songs", liked));
+            shelves.push(personal("liked", "Liked songs", liked));
         }
+        shelves.extend(picks.more);
+        shelves.extend(sources);
+        HomeView { shelves, failures }
+    }
 
-        if !self.has(Feature::HomeSuggestions) {
-            return view;
-        }
+    /// Each source's own rows (charts, new releases), and the sources that failed.
+    pub(crate) async fn source_shelves(&self) -> (Vec<Shelf>, Vec<(SourceId, Error)>) {
+        let (mut rows, mut failures) = (Vec::new(), Vec::new());
         let sources: Vec<_> = self.inner.registry.sources().cloned().collect();
         let mut set = tokio::task::JoinSet::new();
         for (i, s) in sources.into_iter().enumerate() {
@@ -400,13 +413,13 @@ impl Engine {
                         })
                         .collect();
                     self.remember(&tracks);
-                    view.shelves.extend(shelves);
+                    rows.extend(shelves);
                 }
                 Err(Error::Unsupported { .. }) => {}
-                Err(e) => view.failures.push((source, e)),
+                Err(e) => failures.push((source, e)),
             }
         }
-        view
+        (rows, failures)
     }
 
     /// Most recent first, each song once.
@@ -439,7 +452,7 @@ impl Engine {
     }
 }
 
-fn personal(id: &str, title: &str, tracks: Vec<Track>) -> Shelf {
+pub(crate) fn personal(id: &str, title: &str, tracks: Vec<Track>) -> Shelf {
     Shelf {
         id: format!("me:{id}"),
         title: title.into(),

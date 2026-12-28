@@ -342,4 +342,26 @@ void main() {
     );
     expect(f.loudness.current.limitDb, 100);
   });
+  test('the taste setup saves picks and can be skipped or finished', () async {
+    expect(f.taste.current.status, TasteStatus.done);
+    f.startTasteSetup();
+    await f.commands.skipTasteSetup(commandId: '1');
+    expect(f.taste.current.status, TasteStatus.skipped);
+    await f.commands.setTasteLanguages(commandId: '2', codes: ['ml']);
+    expect(f.taste.current.languages.where((l) => l.picked).single.code, 'ml');
+    await f.commands.loadTasteArtists(commandId: '3');
+    final a = f.taste.current.artists.first;
+    await f.commands.setTasteArtist(
+      commandId: '4',
+      artistId: a.artistId,
+      on: true,
+    );
+    expect(f.taste.current.artists.first.picked, isTrue);
+    expect(f.taste.current.pickedArtists.single.artistId, a.artistId);
+    await f.commands.finishTasteSetup(commandId: '5');
+    expect(f.taste.current.status, TasteStatus.done);
+    f.tasteError = ErrorCode.offline;
+    expect(await f.commands.loadTasteArtists(commandId: '6'), isA<Rejected>());
+    expect(f.taste.current.error, ErrorCode.offline);
+  });
 }

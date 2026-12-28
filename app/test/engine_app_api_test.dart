@@ -6,6 +6,7 @@ import 'package:app_api/app_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_app/api/engine_app_api.dart';
 import 'package:music_app/api/engine_port.dart';
+import 'package:music_app/api/value.dart';
 import 'package:music_app/platform/beep_player.dart';
 import 'package:music_app/platform/crash_log.dart';
 import 'package:music_app/player/player_backend.dart';
@@ -288,6 +289,79 @@ class FakePort implements EnginePort {
       ],
       failures: const [SourceFailureDto(source: 'navidrome', error: blocked)],
     );
+  }
+
+  var savedTaste = const TasteDto(
+    status: TasteStatusDto.needed,
+    languages: [],
+    artists: [],
+    familiarPercent: 69,
+  );
+  void _taste({
+    TasteStatusDto? status,
+    List<String>? languages,
+    List<TasteArtistDto>? artists,
+    int? percent,
+  }) => savedTaste = TasteDto(
+    status: status ?? savedTaste.status,
+    languages: languages ?? savedTaste.languages,
+    artists: artists ?? savedTaste.artists,
+    familiarPercent: percent ?? savedTaste.familiarPercent,
+  );
+  @override
+  List<TasteLanguageDto> tasteLanguages() => const [
+    TasteLanguageDto(code: 'ml', name: 'Malayalam', nativeName: 'മലയാളം'),
+    TasteLanguageDto(code: 'ta', name: 'Tamil', nativeName: 'தமிழ்'),
+  ];
+  @override
+  TasteDto taste() => savedTaste;
+  @override
+  void setTasteLanguages(List<String> codes) {
+    check('tasteLanguages $codes');
+    _taste(languages: codes);
+  }
+
+  @override
+  void setTasteArtist(TasteArtistDto artist, bool on) {
+    check('tasteArtist ${artist.id} $on');
+    _taste(
+      artists: [
+        ...savedTaste.artists.where((a) => a.id != artist.id),
+        if (on) artist,
+      ],
+    );
+  }
+
+  @override
+  void endTasteSetup({required bool skipped}) {
+    check('endTaste $skipped');
+    _taste(status: skipped ? TasteStatusDto.skipped : TasteStatusDto.done);
+  }
+
+  @override
+  void setFamiliarPercent(int percent) {
+    check('familiar $percent');
+    _taste(percent: percent);
+  }
+
+  static TasteArtistDto person(String id, [String kind = 'cover']) =>
+      TasteArtistDto(id: id, name: id, artworkUrl: 'https://$kind.invalid/$id');
+  @override
+  Future<List<TasteArtistDto>> suggestedArtists() async {
+    check('suggestedArtists');
+    return [person('a'), person('b')];
+  }
+
+  @override
+  Future<List<TasteArtistDto>> similarArtists(String id) async {
+    check('similar $id');
+    return [person('b'), person('$id-like')];
+  }
+
+  @override
+  Future<TasteArtistDto> artistPhoto(String id) async {
+    check('photo $id');
+    return person(id, 'photo');
   }
 
   @override
@@ -1082,6 +1156,109 @@ void main() {
     api.lyrics('ytmusic:b');
     await settle();
     expect(read.current.plain, 'words');
+  });
+
+  group('taste setup', () {
+    late Commands c;
+    List<String> grid() => [
+      for (final a in api.taste.current.artists)
+        '${a.artistId}${a.picked ? '*' : ''}',
+    ];
+    setUp(() {
+      port.features = {'taste_setup', 'recommendations'};
+      api.start();
+      c = api.commands;
+    });
+
+    test('languages, then artists with photos, then similar ones', () async {
+      expect(api.taste.current.status, TasteStatus.needed);
+      await c.setTasteLanguages(commandId: '1', codes: ['ml']);
+      expect(api.taste.current.languages.map((l) => l.picked), [true, false]);
+      expect(await c.loadTasteArtists(commandId: '2'), isA<Ack>());
+      await settle();
+      expect(grid(), ['a', 'b']);
+      expect(
+        api.taste.current.artists.first.artwork,
+        const UrlArt('https://photo.invalid/a'),
+      );
+      await c.setTasteArtist(commandId: '3', artistId: 'a', on: true);
+      await settle();
+      expect(grid(), ['a*', 'a-like', 'b']);
+      await c.setTasteArtist(commandId: '4', artistId: 'a', on: false);
+      expect(api.taste.current.pickedArtists, isEmpty);
+      expect(
+        await c.setTasteArtist(commandId: '5', artistId: 'zz', on: true),
+        isA<Rejected>(),
+      );
+    });
+
+    test('a searched artist stays in the grid afterwards', () async {
+      await c.loadTasteArtists(commandId: '1');
+      port.results = {
+        SearchKindDto.artists: [
+          page('ytmusic', [const SearchItemDto.artist(id: 'x', name: 'X')]),
+        ],
+      };
+      await c.searchTasteArtists(commandId: '2', query: 'x');
+      expect(grid(), ['x']);
+      await c.setTasteArtist(commandId: '3', artistId: 'x', on: true);
+      await c.searchTasteArtists(commandId: '4', query: '');
+      await settle();
+      expect(grid(), ['a', 'b', 'x*', 'x-like']);
+    });
+
+    test('says why artists are missing, and can still finish', () async {
+      port.fail = blocked;
+      expect(await c.loadTasteArtists(commandId: '1'), isA<Rejected>());
+      expect(api.taste.current.error, ErrorCode.blocked_by_provider);
+      expect(api.taste.current.loading, isFalse);
+      port.fail = null;
+      expect(await c.finishTasteSetup(commandId: '2'), isA<Ack>());
+      expect(api.taste.current.status, TasteStatus.done);
+      expect(api.home.current, isNotEmpty);
+    });
+
+    test('photos stop after repeated failures', () async {
+      await c.loadTasteArtists(commandId: '1');
+      port.fail = blocked;
+      await settle();
+      expect(grid(), ['a', 'b']);
+    });
+
+    test('the mix ratio is saved and home follows', () async {
+      await c.setMixRatio(commandId: '1', familiarPercent: 40);
+      expect(api.session.current.familiarPercent, 40);
+      expect(port.savedTaste.familiarPercent, 40);
+      expect(
+        await c.setMixRatio(commandId: '2', familiarPercent: 101),
+        isA<Rejected>(),
+      );
+    });
+
+    test('a home row plays from the tapped song', () async {
+      await c.loadHome(commandId: '1');
+      await c.playCollection(
+        commandId: '2',
+        kind: 'homeShelf',
+        id: 'me:recent',
+        startIndex: 0,
+        shuffle: false,
+      );
+      expect(port.calls.last, 'playTracks ytmusic:r1 0');
+    });
+  });
+
+  test('without the setup in the build, nothing is offered', () {
+    port.features = {};
+    port.savedTaste = const TasteDto(
+      status: TasteStatusDto.needed,
+      languages: [],
+      artists: [],
+      familiarPercent: 30,
+    );
+    api.start();
+    expect(api.taste.current.status, TasteStatus.unavailable);
+    expect(api.session.current.familiarPercent, 30);
   });
 
   test('home shows personal and source rows, and says which failed', () async {

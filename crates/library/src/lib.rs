@@ -1118,6 +1118,10 @@ impl BlockFilter {
                 .filter_map(|a| a.id.as_ref())
                 .any(|a| self.artists.contains(a))
     }
+
+    pub fn blocks_artist(&self, id: &ArtistId) -> bool {
+        self.artists.contains(id)
+    }
 }
 
 // ---- helpers ----------------------------------------------------------------------
