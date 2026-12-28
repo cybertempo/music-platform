@@ -286,6 +286,7 @@ impl Engine {
     /// new current entry loads, or playback stops when there is none. Edits that leave
     /// the current entry alone never restart playback.
     pub fn edit_queue<T>(&self, edit: impl FnOnce(&mut Queue) -> Result<T>) -> Result<T> {
+        self.mark_new_entries();
         let (out, rev, before, after) = {
             let mut q = lock(&self.inner.queue);
             let before = q.current().map(|e| e.id);
@@ -621,6 +622,7 @@ impl Engine {
     /// Plays again. With nothing loaded (just after start, or after a stop) it
     /// loads the current entry, at the restored position if there is one.
     pub fn resume(&self) {
+        self.end_old_moment();
         let empty = !lock(&self.inner.play).loaded;
         let current = lock(&self.inner.queue).current().map(|e| e.id);
         match (empty, current) {
@@ -741,6 +743,7 @@ impl Engine {
             return Ok(0);
         }
         let mut cursor = self.inner.radio.lock().await;
+        self.mark_new_entries();
         let (seed, last) = {
             let q = lock(&self.inner.queue);
             if !q.wants_radio(low_water) {

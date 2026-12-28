@@ -462,3 +462,104 @@ async fn off_in_the_build_means_off() {
     a.hear().await;
     assert_eq!(a.heard(), 1);
 }
+
+#[tokio::test]
+async fn a_pick_started_in_a_moment_stays_out_of_taste() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["mine"]).await;
+    a.e.start_moment_from_songs(&[track("pick").id])
+        .await
+        .unwrap();
+    assert_eq!(a.playing(), "pick");
+    a.e.stop_moment().unwrap();
+    assert_eq!(a.playing(), "pick");
+    a.hear().await;
+    assert_eq!(
+        a.heard(),
+        0,
+        "a song started inside the moment was written to history"
+    );
+}
+
+#[tokio::test]
+async fn songs_added_in_a_moment_stay_out_of_taste() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["mine"]).await;
+    a.e.start_moment_from_songs(&[track("p1").id, track("p2").id])
+        .await
+        .unwrap();
+    a.hear().await;
+    a.e.stop_moment().unwrap();
+    a.e.next().await.unwrap();
+    assert_eq!(a.playing(), "p2");
+    a.hear().await;
+    assert_eq!(
+        a.heard(),
+        0,
+        "a moment pick still queued after it ended was written to history"
+    );
+}
+
+#[tokio::test]
+async fn a_new_moment_after_a_long_break_keeps_the_first_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["mine1", "mine2"]).await;
+    a.e.start_moment_from_words("malayalam party")
+        .await
+        .unwrap();
+    let mut stored: serde_json::Value = a.e.library().setting("moment").unwrap().unwrap();
+    let at = stored["last_heard"].as_u64().unwrap();
+    stored["last_heard"] = (at - MOMENT_IDLE_MS).into();
+    a.e.library().set_setting("moment", &stored).unwrap();
+    // The app stayed open; five hours later another moment.
+    a.e.start_moment_from_words("chill rap").await.unwrap();
+    a.e.stop_moment().unwrap();
+    let q = a.queue();
+    assert!(
+        q.contains(&"mine1".to_string()) && q.contains(&"mine2".to_string()),
+        "own queue lost: {} songs, first {:?}",
+        q.len(),
+        &q[..q.len().min(4)]
+    );
+}
+
+#[tokio::test]
+async fn what_is_played_after_a_moment_counts_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["mine1"]).await;
+    a.e.start_moment_from_songs(&[track("mine1").id])
+        .await
+        .unwrap();
+    a.e.stop_moment().unwrap();
+    a.hear().await;
+    assert_eq!(a.heard(), 0, "the playing song was a pick");
+    a.play(&["mine1"]).await;
+    a.hear().await;
+    assert_eq!(a.heard(), 1, "played again on its own, it counts");
+}
+
+#[tokio::test]
+async fn a_moment_left_on_overnight_ends_when_music_starts_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["mine1"]).await;
+    a.e.start_moment_from_songs(&[track("p1").id, track("p2").id])
+        .await
+        .unwrap();
+    let mut stored: serde_json::Value = a.e.library().setting("moment").unwrap().unwrap();
+    let at = stored["last_heard"].as_u64().unwrap();
+    stored["last_heard"] = (at - MOMENT_IDLE_MS).into();
+    a.e.library().set_setting("moment", &stored).unwrap();
+    a.e.resume();
+    assert!(
+        a.queue().contains(&"mine1".to_string()),
+        "the queue is back"
+    );
+    a.play(&["morning"]).await;
+    a.hear().await;
+    assert_eq!(a.heard(), 1, "and listening counts again");
+}

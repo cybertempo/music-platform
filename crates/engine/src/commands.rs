@@ -146,6 +146,7 @@ impl Engine {
             return Err(Error::invalid("nothing to play"));
         }
         let start_id = ids.get(start).unwrap_or(&ids[0]).clone();
+        self.end_old_moment();
         // A moment that follows the listener's picks wants the song they tapped, not the
         // list around it.
         let picking = self.moment_follows_picks();
@@ -169,6 +170,7 @@ impl Engine {
         if picking {
             self.moment_picked(&tracks)?;
         }
+        self.mark_new_entries();
         // One queue edit that never restarts playback by itself: a separate
         // "current changed, play it" here raced the explicit play below, and the
         // first song could win over the one that was tapped.
