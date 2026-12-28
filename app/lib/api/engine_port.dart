@@ -21,6 +21,8 @@ import '../src/rust/api/moment.dart' as rust_moment;
 import '../src/rust/api/moment.dart' show MomentDto;
 import '../src/rust/api/taste.dart' as rust_taste;
 import '../src/rust/api/taste.dart';
+import '../src/rust/api/sleep.dart' as rust_sleep;
+import '../src/rust/api/sleep.dart' show SleepTimerDto, SleepViewDto;
 import '../src/rust/api/tuning.dart' as rust_tuning;
 import '../src/rust/api/tuning.dart';
 
@@ -65,6 +67,14 @@ export '../src/rust/api/data_saver.dart' show DataSaverDto, DataSaverModeDto;
 export '../src/rust/api/moment.dart' show MomentDto;
 export '../src/rust/api/taste.dart'
     show TasteArtistDto, TasteDto, TasteLanguageDto, TasteStatusDto;
+export '../src/rust/api/sleep.dart'
+    show
+        SleepAfterDto,
+        SleepAfterDto_EndOfSong,
+        SleepAfterDto_Minutes,
+        SleepAfterDto_Songs,
+        SleepTimerDto,
+        SleepViewDto;
 export '../src/rust/api/tuning.dart'
     show
         HeadphoneDto,
@@ -186,6 +196,10 @@ abstract interface class EnginePort {
 
   /// Who sang, wrote and produced a song: stored, or looked up and then stored.
   Future<CreditsDto> songCredits(String trackId);
+
+  /// The sleep timer now and after every change; null turns it off.
+  Stream<SleepViewDto> sleepTimerEvents();
+  void setSleepTimer(SleepTimerDto? timer);
 
   /// The current output's tuning now and after every change.
   Stream<TuningDto> tuningEvents();
@@ -454,6 +468,12 @@ class FrbEnginePort implements EnginePort {
   @override
   Future<CreditsDto> songCredits(String trackId) =>
       rust_info.songCredits(trackId: trackId);
+
+  @override
+  Stream<SleepViewDto> sleepTimerEvents() => rust_sleep.sleepTimerEvents();
+  @override
+  void setSleepTimer(SleepTimerDto? timer) =>
+      rust_sleep.setSleepTimer(timer: timer);
 
   @override
   Stream<TuningDto> tuningEvents() => rust_tuning.tuningEvents();

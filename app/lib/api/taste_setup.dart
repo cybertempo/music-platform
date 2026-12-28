@@ -47,7 +47,7 @@ class TasteSetup {
   void start({required bool on}) {
     try {
       final saved = _e.taste();
-      api.sessionValue.set(EngineAppApi.sessionView(saved.familiarPercent));
+      api.sessionValue.set(api.sessionView(saved.familiarPercent));
       if (!on) return;
       _languages = _e.tasteLanguages();
       _saved = saved;

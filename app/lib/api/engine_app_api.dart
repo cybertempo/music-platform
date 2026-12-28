@@ -13,6 +13,7 @@ import 'data_saver.dart';
 import 'moment_mode.dart';
 import 'saved_songs.dart';
 import 'taste_setup.dart';
+import 'sleep_timer.dart';
 import 'value.dart';
 
 /// The production [AppApi]: the Luma screens talking to the Rust engine.
@@ -126,6 +127,7 @@ class EngineAppApi implements AppApi {
         refreshLocalFiles(list);
       }, onError: (Object e) => noticeWarning('Music folders unavailable: $e')),
     );
+    _subs.add(port.sleepTimerEvents().listen(sleep.show));
     _subs.add(
       port.tuningEvents().listen(
         onTuning,
@@ -217,6 +219,7 @@ class EngineAppApi implements AppApi {
 
   Future<void> dispose() async {
     dataSaverControl.dispose();
+    sleep.dispose();
     for (final s in _subs) {
       // FRB stream cancels complete only when Rust drops the sink; don't await.
       unawaited(s.cancel());
@@ -240,7 +243,7 @@ class EngineAppApi implements AppApi {
         sampledAt = now;
         status = statusOf(state);
         if (status != Status.error) errorCode = null;
-        if (status == Status.loading) {
+        if (status == Status.loading || status == Status.idle) {
           positionMs = 0;
           sampledAt = _now();
           playerDurationMs = null;
@@ -1575,12 +1578,19 @@ class EngineAppApi implements AppApi {
   @override
   Read<Session> get session => sessionValue;
   late final sessionValue = Value<Session>(sessionView(69));
-  static Session sessionView(int familiarPercent) => (
+
+  late final sleep = SleepTimers(
+    port,
+    _now,
+    () => sessionValue.set(sessionView(sessionValue.current.familiarPercent)),
+  );
+
+  Session sessionView(int familiarPercent) => (
     privateMode: false,
     outsideRequests: const [],
     familiarPercent: familiarPercent,
-    sleepTimerRemaining: null,
-    sleepTimer: (mode: TimerMode.off, value: null, fadeOut: false),
+    sleepTimerRemaining: sleep.remaining,
+    sleepTimer: sleep.timer,
   );
   @override
   late final Read<Connectivity> connectivity = fixed((

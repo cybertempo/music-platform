@@ -13,6 +13,7 @@ import 'api/host.dart';
 import 'api/info.dart';
 import 'api/local.dart';
 import 'api/moment.dart';
+import 'api/sleep.dart';
 import 'api/taste.dart';
 import 'api/tuning.dart';
 
@@ -55,6 +56,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<PlayerCommandDto> dco_decode_StreamSink_player_command_dto_Sse(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<SleepViewDto> dco_decode_StreamSink_sleep_view_dto_Sse(
     dynamic raw,
   );
 
@@ -126,6 +132,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SavedTuningDto dco_decode_box_autoadd_saved_tuning_dto(dynamic raw);
+
+  @protected
+  SleepTimerDto dco_decode_box_autoadd_sleep_timer_dto(dynamic raw);
 
   @protected
   TasteArtistDto dco_decode_box_autoadd_taste_artist_dto(dynamic raw);
@@ -356,6 +365,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SavedTuningDto? dco_decode_opt_box_autoadd_saved_tuning_dto(dynamic raw);
 
   @protected
+  SleepTimerDto? dco_decode_opt_box_autoadd_sleep_timer_dto(dynamic raw);
+
+  @protected
   TuningTestDto? dco_decode_opt_box_autoadd_tuning_test_dto(dynamic raw);
 
   @protected
@@ -423,6 +435,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ShelfDto dco_decode_shelf_dto(dynamic raw);
+
+  @protected
+  SleepAfterDto dco_decode_sleep_after_dto(dynamic raw);
+
+  @protected
+  SleepTimerDto dco_decode_sleep_timer_dto(dynamic raw);
+
+  @protected
+  SleepViewDto dco_decode_sleep_view_dto(dynamic raw);
 
   @protected
   SourceFailureDto dco_decode_source_failure_dto(dynamic raw);
@@ -498,6 +519,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<PlayerCommandDto> sse_decode_StreamSink_player_command_dto_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<SleepViewDto> sse_decode_StreamSink_sleep_view_dto_Sse(
     SseDeserializer deserializer,
   );
 
@@ -589,6 +615,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SavedTuningDto sse_decode_box_autoadd_saved_tuning_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  SleepTimerDto sse_decode_box_autoadd_sleep_timer_dto(
     SseDeserializer deserializer,
   );
 
@@ -879,6 +910,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  SleepTimerDto? sse_decode_opt_box_autoadd_sleep_timer_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   TuningTestDto? sse_decode_opt_box_autoadd_tuning_test_dto(
     SseDeserializer deserializer,
   );
@@ -954,6 +990,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ShelfDto sse_decode_shelf_dto(SseDeserializer deserializer);
+
+  @protected
+  SleepAfterDto sse_decode_sleep_after_dto(SseDeserializer deserializer);
+
+  @protected
+  SleepTimerDto sse_decode_sleep_timer_dto(SseDeserializer deserializer);
+
+  @protected
+  SleepViewDto sse_decode_sleep_view_dto(SseDeserializer deserializer);
 
   @protected
   SourceFailureDto sse_decode_source_failure_dto(SseDeserializer deserializer);
@@ -1043,6 +1088,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_player_command_dto_Sse(
     RustStreamSink<PlayerCommandDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_sleep_view_dto_Sse(
+    RustStreamSink<SleepViewDto> self,
     SseSerializer serializer,
   );
 
@@ -1160,6 +1211,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_saved_tuning_dto(
     SavedTuningDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_sleep_timer_dto(
+    SleepTimerDto self,
     SseSerializer serializer,
   );
 
@@ -1524,6 +1581,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_sleep_timer_dto(
+    SleepTimerDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_tuning_test_dto(
     TuningTestDto? self,
     SseSerializer serializer,
@@ -1618,6 +1681,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_shelf_dto(ShelfDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sleep_after_dto(SleepAfterDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sleep_timer_dto(SleepTimerDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sleep_view_dto(SleepViewDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_source_failure_dto(

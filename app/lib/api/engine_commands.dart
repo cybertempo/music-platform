@@ -117,6 +117,14 @@ class EngineCommands extends UnsupportedCommands {
     required String folderId,
   }) => _run(() => _e.rescanLocalFolder(folderId));
 
+  // ---- sleep timer ----------------------------------------------------------------
+
+  @override
+  Future<Reply> setSleepTimer({
+    required String commandId,
+    required SleepTimer timer,
+  }) => _run(() => api.sleep.set(timer));
+
   // ---- headphone tuning -----------------------------------------------------------
 
   int _headphoneSeq = 0;
@@ -474,7 +482,7 @@ class EngineCommands extends UnsupportedCommands {
     }
     final r = await _run(() {
       _e.setFamiliarPercent(familiarPercent);
-      api.sessionValue.set(EngineAppApi.sessionView(familiarPercent));
+      api.sessionValue.set(api.sessionView(familiarPercent));
     });
     if (r is Ack && api.home.current.isNotEmpty) {
       unawaited(loadHome(commandId: commandId));

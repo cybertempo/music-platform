@@ -241,7 +241,13 @@ Fixture: 45 minutes of pre-1990 Malayalam or Tamil, medium energy, at most two s
 
 **Interval schedule.** `{ id, name, steps: [{ kind: work | rest, durationS, targetSpm?, energy?: low | medium | high }], repeat: N }`.
 
-**Sleep timer.** `{ mode: off | minutes | endOfTrack | afterTracks, value?, fadeOut: bool }`. A timer stops autoplay.
+**Sleep timer.** `{ mode: off | minutes | endOfTrack | afterTracks, value?, fadeOut: bool }`. `value` is 1 to 1440 minutes, or
+1 to 999 songs played to their end, counting the current one (skipped songs don't count).
+`session.sleepTimerRemaining` is milliseconds for `minutes` (sent every second), songs for `afterTracks`, and
+null otherwise. Setting a timer replaces the one before. While it runs, radio carries on as usual. When it
+ends the music pauses, the mode goes back to `off`, and nothing (radio, fallback, a retry, the end of a
+phone call) starts it again until the listener presses Play. The timer lives as long as the app: closing
+the app ends it.
 
 ## Error codes
 

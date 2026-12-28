@@ -95,6 +95,19 @@ class FakePort implements EnginePort {
     return 'f1';
   }
 
+  final sleep$ = StreamController<SleepViewDto>.broadcast();
+  @override
+  Stream<SleepViewDto> sleepTimerEvents() => sleep$.stream;
+  @override
+  void setSleepTimer(SleepTimerDto? timer) => check(
+    'sleep ${switch (timer?.after) {
+      null => 'off',
+      SleepAfterDto_Minutes(:final field0) => 'minutes $field0',
+      SleepAfterDto_EndOfSong() => 'end of song',
+      SleepAfterDto_Songs(:final field0) => 'songs $field0',
+    }}${timer?.fadeOut ?? false ? ' fading' : ''}',
+  );
+
   final tuning$ = StreamController<TuningDto>.broadcast();
   Completer<void>? tuningGate;
   @override
@@ -573,6 +586,8 @@ class FakeBackend implements PlayerBackend {
   @override
   Future<void> setVolume(double v) async => volume = v;
   @override
+  Future<void> setFade(double level) async {}
+  @override
   Future<void> open(
     String url, {
     Map<String, String> headers = const {},
@@ -669,6 +684,57 @@ void main() {
       expect(port.calls.last, 'playTracks ytmusic:a,ytmusic:b 1');
     },
   );
+
+  test('the sleep timer goes to the engine and shows what is left', () async {
+    Future<Reply> set(TimerMode mode, {int? value, bool fadeOut = false}) =>
+        api.commands.setSleepTimer(
+          commandId: 's',
+          timer: (mode: mode, value: value, fadeOut: fadeOut),
+        );
+    expect(await set(TimerMode.minutes, value: 30, fadeOut: true), isA<Ack>());
+    expect(port.calls.last, 'sleep minutes 30 fading');
+    await set(TimerMode.endOfTrack);
+    expect(port.calls.last, 'sleep end of song');
+    await set(TimerMode.afterTracks, value: 3);
+    expect(port.calls.last, 'sleep songs 3');
+    await set(TimerMode.off);
+    expect(port.calls.last, 'sleep off');
+    for (final bad in [null, 0, 1441]) {
+      final reply = await set(TimerMode.minutes, value: bad);
+      expect((reply as Rejected).reason, ErrorCode.invalid);
+    }
+
+    port.sleep$.add(
+      SleepViewDto(
+        timer: const SleepTimerDto(
+          after: SleepAfterDto.minutes(30),
+          fadeOut: true,
+        ),
+        endsAtUnixMs: BigInt.from(61000),
+        ended: 0,
+      ),
+    );
+    await settle();
+    final s = api.session.current;
+    expect(s.sleepTimer, (mode: TimerMode.minutes, value: 30, fadeOut: true));
+    expect(s.sleepTimerRemaining, 60000);
+
+    port.sleep$.add(
+      const SleepViewDto(
+        timer: SleepTimerDto(after: SleepAfterDto.songs(3), fadeOut: false),
+        songsLeft: 2,
+        ended: 0,
+      ),
+    );
+    await settle();
+    expect(api.session.current.sleepTimerRemaining, 2);
+
+    port.sleep$.add(const SleepViewDto(ended: 1));
+    await settle();
+    expect(api.session.current.sleepTimer.mode, TimerMode.off);
+    expect(api.session.current.sleepTimerRemaining, isNull);
+    expect(api.sleep.ended, 1);
+  });
 
   test('load more appends the next page without duplicates', () async {
     port.results = {

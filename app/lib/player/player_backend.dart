@@ -48,6 +48,9 @@ abstract interface class PlayerBackend {
   /// 0.0–1.0
   Future<void> setVolume(double volume);
 
+  /// 0.0–1.0, on top of the listener's volume: the sleep timer's fade.
+  Future<void> setFade(double level);
+
   /// Full libmpv `af` chain.
   Future<void> setFilters(String af);
 

@@ -58,6 +58,8 @@ features! {
     Downloads = "downloads": on,
     /// Reopening the app restores the queue and position.
     ResumeQueue = "resume_queue": on,
+    /// Stops the music after a time or a number of songs.
+    SleepTimer = "sleep_timer": on,
     /// Lyrics. The listener also has a setting for them.
     Lyrics = "lyrics": on,
     /// Singers, composers and other credits from MusicBrainz.

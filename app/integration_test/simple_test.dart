@@ -103,6 +103,8 @@ class _SilentBackend implements PlayerBackend {
   @override
   Future<void> setVolume(double volume) async {}
   @override
+  Future<void> setFade(double level) async {}
+  @override
   Future<void> setFilters(String af) async {}
   @override
   Future<void> filterCommand(String label, String param, String value) async {}

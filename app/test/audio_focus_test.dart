@@ -65,6 +65,34 @@ void main() {
     expect(api.playback.current.status, Status.playing);
   });
 
+  test(
+    'does not resume after a call if a sleep timer ended during it',
+    () async {
+      var ended = 0;
+      final calls = FakeEvents();
+      final phone = FakeAppApi();
+      AudioFocus(
+        calls,
+        phone.playback,
+        phone.commands,
+        sleepTimersEnded: () => ended,
+      );
+      await phone.commands.play(commandId: 'p', trackId: samples.first.trackId);
+      await phone.commands.resume(commandId: 'r');
+      await settle();
+      calls.inter.add(
+        AudioInterruptionEvent(true, AudioInterruptionType.pause),
+      );
+      await settle();
+      ended = 1;
+      calls.inter.add(
+        AudioInterruptionEvent(false, AudioInterruptionType.pause),
+      );
+      await settle();
+      expect(phone.playback.current.status, Status.paused);
+    },
+  );
+
   test('does not resume after a call if it was paused before', () async {
     await startPlaying();
     await api.commands.pause(commandId: 'x');

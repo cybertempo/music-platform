@@ -4124,7 +4124,21 @@ class _Commands implements Commands {
     required String commandId,
     required SleepTimer timer,
   }) async {
-    return unsupported;
+    final s = f.session.current;
+    final value = timer.value;
+    // Shows the timer as set; it never counts down or ends here.
+    f._session.emit((
+      privateMode: s.privateMode,
+      outsideRequests: s.outsideRequests,
+      familiarPercent: s.familiarPercent,
+      sleepTimer: timer,
+      sleepTimerRemaining: switch (timer.mode) {
+        TimerMode.minutes => (value ?? 0) * 60000,
+        TimerMode.afterTracks => value,
+        TimerMode.off || TimerMode.endOfTrack => null,
+      },
+    ));
+    return ack;
   }
 
   @override

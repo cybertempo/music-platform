@@ -276,7 +276,7 @@ impl Engine {
         self.emit(EngineEvent::QueueUpdated { revision: rev });
         if let Some(first) = first {
             // The mode is on either way: a song that won't play is announced by itself.
-            if let Err(e) = self.play_continuing(first).await {
+            if let Err(e) = self.play_continuing(first, true).await {
                 tracing::warn!(error = %e, "the moment's first song didn't play");
             }
         }
@@ -330,7 +330,7 @@ impl Engine {
         };
         self.emit(EngineEvent::QueueUpdated { revision: rev });
         if let Some(first) = first
-            && let Err(e) = self.play_continuing(first).await
+            && let Err(e) = self.play_continuing(first, true).await
         {
             tracing::warn!(error = %e, "the moment's first song didn't play");
         }

@@ -19,6 +19,7 @@ pub mod moment;
 pub mod queue;
 pub mod registry;
 pub mod runtime;
+mod sleep;
 mod taste;
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -46,6 +47,7 @@ pub use queue::{
     RepeatMode, ShuffleMode, Trigger,
 };
 pub use registry::Registry;
+pub use sleep::{MAX_SLEEP, MAX_SLEEP_SONGS, SleepAfter, SleepTimer, SleepView};
 pub use taste::{MAX_SUGGESTED_ARTISTS, MIX_LEN};
 
 /// Wall clock in unix ms. One place so tests can reason about it.
@@ -146,6 +148,7 @@ struct Inner {
     moment: moment::Runtime,
     data_saver: data_saver::Runtime,
     downloads: downloads::Runtime,
+    sleep: sleep::Runtime,
 }
 
 /// Cheap to clone; all clones share state.
@@ -234,6 +237,7 @@ impl Engine {
                 moment: Default::default(),
                 data_saver: Default::default(),
                 downloads: Default::default(),
+                sleep: Default::default(),
             }),
         };
         engine.load_data_saver();
@@ -355,6 +359,15 @@ impl Engine {
     /// still belongs to the latest selection leaves playback in `Error` (never stuck in
     /// `Loading`) and is announced with [`EngineEvent::PlaybackFailed`].
     pub async fn play_entry(&self, entry: QueueEntryId, start_ms: u64) -> Result<()> {
+        self.load_entry(entry, start_ms, true).await
+    }
+
+    /// `asked`: the listener chose this. Otherwise the queue moved on by itself, and the
+    /// song waits paused if they paused, or the sleep timer ended, in the meantime.
+    async fn load_entry(&self, entry: QueueEntryId, start_ms: u64, asked: bool) -> Result<()> {
+        if asked {
+            self.wake_up();
+        }
         let track = {
             let mut q = lock(&self.inner.queue);
             q.set_current(entry)?;
@@ -368,7 +381,7 @@ impl Engine {
             p.state = PlaybackState::Loading;
             p.position_ms = start_ms;
             p.resume_at = None;
-            p.wants_playing = true;
+            p.wants_playing |= asked;
             p.retries = 0;
             p.listened = false;
             (p.generation, p.loaded)
@@ -545,6 +558,7 @@ impl Engine {
     /// loads the current entry, at the restored position if there is one.
     pub fn resume(&self) {
         self.end_old_moment();
+        self.wake_up();
         let empty = !lock(&self.inner.play).loaded;
         let current = lock(&self.inner.queue).current().map(|e| e.id);
         match (empty, current) {
@@ -569,17 +583,17 @@ impl Engine {
 
     pub async fn next(&self) -> Result<()> {
         let step = lock(&self.inner.queue).advance(Trigger::Skip);
-        self.follow(step).await
+        self.follow(step, true).await
     }
 
     /// Acts on the queue planner's decision.
     /// Plays `entry` as the queue moves on by itself. A song that can't be played
     /// at all (removed, region-locked, file gone) is skipped with a notice instead
     /// of stopping the queue, up to [`MAX_AUTO_SKIPS`] in a row.
-    async fn play_continuing(&self, mut entry: QueueEntryId) -> Result<()> {
+    async fn play_continuing(&self, mut entry: QueueEntryId, asked: bool) -> Result<()> {
         for _ in 0..MAX_AUTO_SKIPS {
             let generation = lock(&self.inner.play).generation + 1;
-            match self.play_entry(entry, 0).await {
+            match self.load_entry(entry, 0, asked).await {
                 Err(e @ (Error::Unavailable { .. } | Error::NotFound { .. }))
                     if self.is_current(generation) =>
                 {
@@ -596,18 +610,18 @@ impl Engine {
                 other => return other,
             }
         }
-        self.play_entry(entry, 0).await
+        self.load_entry(entry, 0, asked).await
     }
 
-    async fn follow(&self, step: Advance) -> Result<()> {
+    async fn follow(&self, step: Advance, asked: bool) -> Result<()> {
         let rev = lock(&self.inner.queue).revision();
         self.emit(EngineEvent::QueueUpdated { revision: rev });
         let refill = match step {
-            Advance::Play(e) => return self.play_continuing(e).await,
+            Advance::Play(e) => return self.play_continuing(e, asked).await,
             Advance::RestorePrevious {
                 entry: Some(e),
                 position_ms,
-            } => return self.play_entry(e, position_ms).await,
+            } => return self.load_entry(e, position_ms, asked).await,
             Advance::NeedRadio => self.fetch_radio(1).await.map_err(|e| ("Radio", e)),
             Advance::NeedFallback(p) => self
                 .fetch_fallback(&p)
@@ -626,7 +640,7 @@ impl Engine {
                 if let Advance::Play(e) = again {
                     let rev = lock(&self.inner.queue).revision();
                     self.emit(EngineEvent::QueueUpdated { revision: rev });
-                    return self.play_continuing(e).await;
+                    return self.play_continuing(e, asked).await;
                 }
             }
             Err((what, e)) => {
@@ -824,7 +838,8 @@ impl Engine {
         }
         let want = {
             let q = lock(&self.inner.queue);
-            q.planned_next().and_then(|id| {
+            let next = q.planned_next().filter(|_| !self.sleeps_after_this_song());
+            next.and_then(|id| {
                 q.snapshot()
                     .entries
                     .iter()
@@ -913,6 +928,7 @@ impl Engine {
     /// Feed every event from the Dart player in here.
     pub async fn on_player_event(&self, ev: PlayerEvent) -> Result<()> {
         let current = lock(&self.inner.queue).current().map(|e| e.id);
+        self.sleep_hears(&ev, current);
         match ev {
             PlayerEvent::State { entry, state } => {
                 if entry.is_some() && entry != current {
@@ -970,14 +986,18 @@ impl Engine {
                     p.listened = false;
                 }
                 self.emit(EngineEvent::TrackChanged { track });
+                self.sleep_after_advance();
                 self.after_queue_change();
                 self.save_session();
             }
             PlayerEvent::Ended { entry } if Some(entry) == current => {
                 // The song has finished: nothing is audible, so moving on needs no Pause.
                 lock(&self.inner.play).loaded = false;
+                if self.sleep_after_ended() {
+                    return Ok(());
+                }
                 let step = lock(&self.inner.queue).advance(Trigger::Ended);
-                self.follow(step).await?
+                self.follow(step, false).await?
             }
             PlayerEvent::Error {
                 entry: Some(entry),

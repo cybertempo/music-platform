@@ -41,7 +41,12 @@ class SystemFocusEvents implements FocusEvents {
 /// - a navigation prompt lowers the volume briefly instead of pausing;
 /// - audio focus is requested whenever playback starts, so other players pause.
 class AudioFocus {
-  AudioFocus(this._events, this._playback, this._commands) {
+  AudioFocus(
+    this._events,
+    this._playback,
+    this._commands, {
+    this.sleepTimersEnded,
+  }) {
     _subs
       ..add(_events.becomingNoisy.listen((_) => _pause()))
       ..add(_events.interruptions.listen(_onInterruption))
@@ -52,6 +57,11 @@ class AudioFocus {
   final FocusEvents _events;
   final Read<Playback> _playback;
   final Commands _commands;
+
+  /// How many sleep timers have run out. One that does during a call must keep the
+  /// music from coming back after it.
+  final int Function()? sleepTimersEnded;
+  int? _endedBefore;
   final _subs = <StreamSubscription<Object?>>[];
   var _n = 0;
 
@@ -99,6 +109,7 @@ class AudioFocus {
           }
         case AudioInterruptionType.pause:
           if (_playing) {
+            _endedBefore = sleepTimersEnded?.call();
             await _commands.pause(commandId: _id);
             _pausedByInterruption = true;
           }
@@ -115,7 +126,9 @@ class AudioFocus {
       }
       if (e.type == AudioInterruptionType.pause && _pausedByInterruption) {
         _pausedByInterruption = false;
-        await _commands.resume(commandId: _id);
+        if (sleepTimersEnded?.call() == _endedBefore) {
+          await _commands.resume(commandId: _id);
+        }
       }
     }
   }

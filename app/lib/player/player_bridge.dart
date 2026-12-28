@@ -48,7 +48,8 @@ class PlayerBridge {
         _entry = null;
         await backend.stop();
       case PlayerCommandDto_SetVolume(:final volume):
-        await backend.setVolume(volume);
+        // The engine only moves this for fades; the listener's volume is set in the app.
+        await backend.setFade(volume);
       case PlayerCommandDto_SetFilters(:final af):
         await backend.setFilters(af);
       case PlayerCommandDto_FilterCommand(:final label, :final param, :final value):

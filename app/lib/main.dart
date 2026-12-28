@@ -73,7 +73,12 @@ Future<void> main() async {
   // Pause on unplugged headphones, calls and other players (Android).
   if (Platform.isAndroid) {
     try {
-      AudioFocus(await SystemFocusEvents.open(), api.playback, api.commands);
+      AudioFocus(
+        await SystemFocusEvents.open(),
+        api.playback,
+        api.commands,
+        sleepTimersEnded: () => api.sleep.ended,
+      );
     } on Object catch (e) {
       debugPrint('audio focus not set up: $e');
     }

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 723819392;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1062166085;
 
 // Section: executor
 
@@ -2342,6 +2342,37 @@ fn wire__crate__api__info__set_online_info_enabled_impl(
         },
     )
 }
+fn wire__crate__api__sleep__set_sleep_timer_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_sleep_timer",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_timer =
+                <Option<crate::api::sleep::SleepTimerDto>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, crate::api::dto::BridgeError>((move || {
+                let output_ok = crate::api::sleep::set_sleep_timer(api_timer)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__taste__set_taste_artist_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -2502,6 +2533,44 @@ fn wire__crate__api__taste__similar_artists_impl(
                     })()
                     .await,
                 )
+            }
+        },
+    )
+}
+fn wire__crate__api__sleep__sleep_timer_events_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "sleep_timer_events",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_sink = <StreamSink<
+                crate::api::sleep::SleepViewDto,
+                flutter_rust_bridge::for_generated::SseCodec,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::sleep::sleep_timer_events(api_sink);
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
             }
         },
     )
@@ -3598,6 +3667,16 @@ impl SseDecode
 
 impl SseDecode
     for StreamSink<crate::api::dto::PlayerCommandDto, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <String>::sse_decode(deserializer);
+        return StreamSink::deserialize(inner);
+    }
+}
+
+impl SseDecode
+    for StreamSink<crate::api::sleep::SleepViewDto, flutter_rust_bridge::for_generated::SseCodec>
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4714,6 +4793,17 @@ impl SseDecode for Option<crate::api::tuning::SavedTuningDto> {
     }
 }
 
+impl SseDecode for Option<crate::api::sleep::SleepTimerDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::sleep::SleepTimerDto>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::tuning::TuningTestDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5195,6 +5285,57 @@ impl SseDecode for crate::api::browse::ShelfDto {
     }
 }
 
+impl SseDecode for crate::api::sleep::SleepAfterDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_field0 = <u32>::sse_decode(deserializer);
+                return crate::api::sleep::SleepAfterDto::Minutes(var_field0);
+            }
+            1 => {
+                return crate::api::sleep::SleepAfterDto::EndOfSong;
+            }
+            2 => {
+                let mut var_field0 = <u32>::sse_decode(deserializer);
+                return crate::api::sleep::SleepAfterDto::Songs(var_field0);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseDecode for crate::api::sleep::SleepTimerDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_after = <crate::api::sleep::SleepAfterDto>::sse_decode(deserializer);
+        let mut var_fadeOut = <bool>::sse_decode(deserializer);
+        return crate::api::sleep::SleepTimerDto {
+            after: var_after,
+            fade_out: var_fadeOut,
+        };
+    }
+}
+
+impl SseDecode for crate::api::sleep::SleepViewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_timer = <Option<crate::api::sleep::SleepTimerDto>>::sse_decode(deserializer);
+        let mut var_endsAtUnixMs = <Option<u64>>::sse_decode(deserializer);
+        let mut var_songsLeft = <Option<u32>>::sse_decode(deserializer);
+        let mut var_ended = <u32>::sse_decode(deserializer);
+        return crate::api::sleep::SleepViewDto {
+            timer: var_timer,
+            ends_at_unix_ms: var_endsAtUnixMs,
+            songs_left: var_songsLeft,
+            ended: var_ended,
+        };
+    }
+}
+
 impl SseDecode for crate::api::browse::SourceFailureDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5494,36 +5635,37 @@ fn pde_ffi_dispatcher_primary_impl(
         69 => {
             wire__crate__api__data_saver__set_on_mobile_data_impl(port, ptr, rust_vec_len, data_len)
         }
-        74 => wire__crate__api__data_saver__set_wifi_only_saves_impl(
+        75 => wire__crate__api__data_saver__set_wifi_only_saves_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        75 => wire__crate__api__taste__similar_artists_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__info__song_credits_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__moment__start_moment_from_songs_impl(
+        76 => wire__crate__api__taste__similar_artists_impl(port, ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__sleep__sleep_timer_events_impl(port, ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__info__song_credits_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__moment__start_moment_from_songs_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        79 => wire__crate__api__moment__start_moment_from_words_impl(
+        81 => wire__crate__api__moment__start_moment_from_words_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        81 => wire__crate__api__taste__suggested_artists_impl(port, ptr, rust_vec_len, data_len),
-        84 => wire__crate__api__commands__track_impl(port, ptr, rust_vec_len, data_len),
-        86 => wire__crate__api__tuning__tuning_apply_impl(port, ptr, rust_vec_len, data_len),
-        88 => wire__crate__api__tuning__tuning_events_impl(port, ptr, rust_vec_len, data_len),
-        89 => wire__crate__api__tuning__tuning_guess_impl(port, ptr, rust_vec_len, data_len),
-        91 => wire__crate__api__tuning__tuning_search_impl(port, ptr, rust_vec_len, data_len),
-        96 => wire__crate__api__tuning__tuning_suggest_impl(port, ptr, rust_vec_len, data_len),
-        97 => wire__crate__api__tuning__tuning_test_answer_impl(port, ptr, rust_vec_len, data_len),
-        100 => wire__crate__api__tuning__tuning_test_start_impl(port, ptr, rust_vec_len, data_len),
-        106 => wire__crate__api__downloads__unsave_track_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__taste__suggested_artists_impl(port, ptr, rust_vec_len, data_len),
+        86 => wire__crate__api__commands__track_impl(port, ptr, rust_vec_len, data_len),
+        88 => wire__crate__api__tuning__tuning_apply_impl(port, ptr, rust_vec_len, data_len),
+        90 => wire__crate__api__tuning__tuning_events_impl(port, ptr, rust_vec_len, data_len),
+        91 => wire__crate__api__tuning__tuning_guess_impl(port, ptr, rust_vec_len, data_len),
+        93 => wire__crate__api__tuning__tuning_search_impl(port, ptr, rust_vec_len, data_len),
+        98 => wire__crate__api__tuning__tuning_suggest_impl(port, ptr, rust_vec_len, data_len),
+        99 => wire__crate__api__tuning__tuning_test_answer_impl(port, ptr, rust_vec_len, data_len),
+        102 => wire__crate__api__tuning__tuning_test_start_impl(port, ptr, rust_vec_len, data_len),
+        108 => wire__crate__api__downloads__unsave_track_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5575,27 +5717,28 @@ fn pde_ffi_dispatcher_sync_impl(
         66 => wire__crate__api__taste__set_familiar_percent_impl(ptr, rust_vec_len, data_len),
         68 => wire__crate__api__info__set_lyrics_enabled_impl(ptr, rust_vec_len, data_len),
         70 => wire__crate__api__info__set_online_info_enabled_impl(ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__taste__set_taste_artist_impl(ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__taste__set_taste_languages_impl(ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__commands__set_ui_pref_impl(ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__engine__start_engine_impl(ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__moment__stop_moment_impl(ptr, rust_vec_len, data_len),
-        82 => wire__crate__api__taste__taste_impl(ptr, rust_vec_len, data_len),
-        83 => wire__crate__api__taste__taste_languages_impl(ptr, rust_vec_len, data_len),
-        85 => wire__crate__api__commands__track_blocks_impl(ptr, rust_vec_len, data_len),
-        87 => wire__crate__api__tuning__tuning_compare_impl(ptr, rust_vec_len, data_len),
-        90 => wire__crate__api__tuning__tuning_remove_impl(ptr, rust_vec_len, data_len),
-        92 => wire__crate__api__tuning__tuning_set_enabled_impl(ptr, rust_vec_len, data_len),
-        93 => wire__crate__api__tuning__tuning_set_mode_impl(ptr, rust_vec_len, data_len),
-        94 => wire__crate__api__tuning__tuning_set_output_impl(ptr, rust_vec_len, data_len),
-        95 => wire__crate__api__tuning__tuning_set_speaker_impl(ptr, rust_vec_len, data_len),
-        98 => wire__crate__api__tuning__tuning_test_cancel_impl(ptr, rust_vec_len, data_len),
-        99 => wire__crate__api__tuning__tuning_test_play_impl(ptr, rust_vec_len, data_len),
-        101 => wire__crate__api__tuning__tuning_test_undo_impl(ptr, rust_vec_len, data_len),
-        102 => wire__crate__api__commands__ui_prefs_json_impl(ptr, rust_vec_len, data_len),
-        103 => wire__crate__api__commands__unblock_impl(ptr, rust_vec_len, data_len),
-        104 => wire__crate__api__moment__understand_moment_impl(ptr, rust_vec_len, data_len),
-        105 => wire__crate__api__commands__unlike_impl(ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__sleep__set_sleep_timer_impl(ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__taste__set_taste_artist_impl(ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__taste__set_taste_languages_impl(ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__commands__set_ui_pref_impl(ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__engine__start_engine_impl(ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__moment__stop_moment_impl(ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__taste__taste_impl(ptr, rust_vec_len, data_len),
+        85 => wire__crate__api__taste__taste_languages_impl(ptr, rust_vec_len, data_len),
+        87 => wire__crate__api__commands__track_blocks_impl(ptr, rust_vec_len, data_len),
+        89 => wire__crate__api__tuning__tuning_compare_impl(ptr, rust_vec_len, data_len),
+        92 => wire__crate__api__tuning__tuning_remove_impl(ptr, rust_vec_len, data_len),
+        94 => wire__crate__api__tuning__tuning_set_enabled_impl(ptr, rust_vec_len, data_len),
+        95 => wire__crate__api__tuning__tuning_set_mode_impl(ptr, rust_vec_len, data_len),
+        96 => wire__crate__api__tuning__tuning_set_output_impl(ptr, rust_vec_len, data_len),
+        97 => wire__crate__api__tuning__tuning_set_speaker_impl(ptr, rust_vec_len, data_len),
+        100 => wire__crate__api__tuning__tuning_test_cancel_impl(ptr, rust_vec_len, data_len),
+        101 => wire__crate__api__tuning__tuning_test_play_impl(ptr, rust_vec_len, data_len),
+        103 => wire__crate__api__tuning__tuning_test_undo_impl(ptr, rust_vec_len, data_len),
+        104 => wire__crate__api__commands__ui_prefs_json_impl(ptr, rust_vec_len, data_len),
+        105 => wire__crate__api__commands__unblock_impl(ptr, rust_vec_len, data_len),
+        106 => wire__crate__api__moment__understand_moment_impl(ptr, rust_vec_len, data_len),
+        107 => wire__crate__api__commands__unlike_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -6901,6 +7044,78 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::browse::ShelfDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::sleep::SleepAfterDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::sleep::SleepAfterDto::Minutes(field0) => {
+                [0.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::sleep::SleepAfterDto::EndOfSong => [1.into_dart()].into_dart(),
+            crate::api::sleep::SleepAfterDto::Songs(field0) => {
+                [2.into_dart(), field0.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::sleep::SleepAfterDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::sleep::SleepAfterDto>
+    for crate::api::sleep::SleepAfterDto
+{
+    fn into_into_dart(self) -> crate::api::sleep::SleepAfterDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::sleep::SleepTimerDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.after.into_into_dart().into_dart(),
+            self.fade_out.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::sleep::SleepTimerDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::sleep::SleepTimerDto>
+    for crate::api::sleep::SleepTimerDto
+{
+    fn into_into_dart(self) -> crate::api::sleep::SleepTimerDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::sleep::SleepViewDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.timer.into_into_dart().into_dart(),
+            self.ends_at_unix_ms.into_into_dart().into_dart(),
+            self.songs_left.into_into_dart().into_dart(),
+            self.ended.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::sleep::SleepViewDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::sleep::SleepViewDto>
+    for crate::api::sleep::SleepViewDto
+{
+    fn into_into_dart(self) -> crate::api::sleep::SleepViewDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::browse::SourceFailureDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -7231,6 +7446,15 @@ impl SseEncode
 
 impl SseEncode
     for StreamSink<crate::api::dto::PlayerCommandDto, flutter_rust_bridge::for_generated::SseCodec>
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        unimplemented!("")
+    }
+}
+
+impl SseEncode
+    for StreamSink<crate::api::sleep::SleepViewDto, flutter_rust_bridge::for_generated::SseCodec>
 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8125,6 +8349,16 @@ impl SseEncode for Option<crate::api::tuning::SavedTuningDto> {
     }
 }
 
+impl SseEncode for Option<crate::api::sleep::SleepTimerDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::sleep::SleepTimerDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::tuning::TuningTestDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8548,6 +8782,46 @@ impl SseEncode for crate::api::browse::ShelfDto {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.title, serializer);
         <Vec<crate::api::commands::SearchItemDto>>::sse_encode(self.items, serializer);
+    }
+}
+
+impl SseEncode for crate::api::sleep::SleepAfterDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::sleep::SleepAfterDto::Minutes(field0) => {
+                <i32>::sse_encode(0, serializer);
+                <u32>::sse_encode(field0, serializer);
+            }
+            crate::api::sleep::SleepAfterDto::EndOfSong => {
+                <i32>::sse_encode(1, serializer);
+            }
+            crate::api::sleep::SleepAfterDto::Songs(field0) => {
+                <i32>::sse_encode(2, serializer);
+                <u32>::sse_encode(field0, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseEncode for crate::api::sleep::SleepTimerDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::sleep::SleepAfterDto>::sse_encode(self.after, serializer);
+        <bool>::sse_encode(self.fade_out, serializer);
+    }
+}
+
+impl SseEncode for crate::api::sleep::SleepViewDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<crate::api::sleep::SleepTimerDto>>::sse_encode(self.timer, serializer);
+        <Option<u64>>::sse_encode(self.ends_at_unix_ms, serializer);
+        <Option<u32>>::sse_encode(self.songs_left, serializer);
+        <u32>::sse_encode(self.ended, serializer);
     }
 }
 

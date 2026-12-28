@@ -19,6 +19,8 @@ class MediaKitBackend implements PlayerBackend {
   }
 
   final _player = Player();
+  double _volume = 1;
+  double _fade = 1;
   final _events = StreamController<BackendEvent>.broadcast();
   final _subs = <StreamSubscription<Object?>>[];
 
@@ -51,7 +53,18 @@ class MediaKitBackend implements PlayerBackend {
   Future<void> stop() => _player.stop();
 
   @override
-  Future<void> setVolume(double volume) => _player.setVolume((volume.clamp(0.0, 1.0)) * 100);
+  Future<void> setVolume(double volume) {
+    _volume = volume.clamp(0.0, 1.0);
+    return _applyVolume();
+  }
+
+  @override
+  Future<void> setFade(double level) {
+    _fade = level.clamp(0.0, 1.0);
+    return _applyVolume();
+  }
+
+  Future<void> _applyVolume() => _player.setVolume(_volume * _fade * 100);
 
   @override
   Future<void> setFilters(String af) => _mpv.setProperty('af', af);
