@@ -1,4 +1,5 @@
 import 'package:app_api/app_api.dart';
+import 'package:app_api/brand.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';

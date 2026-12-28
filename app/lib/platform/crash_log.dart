@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:app_api/brand.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -138,7 +139,7 @@ String crashReport({
   int maxBytes = 48 * 1024,
 }) {
   final b = StringBuffer()
-    ..writeln('Xendale crash report')
+    ..writeln('$appName crash report')
     ..writeln('app $appVersion · $os · made ${now.toUtc().toIso8601String()}')
     ..writeln();
   if (entries.isEmpty) b.writeln('No crashes recorded.');
