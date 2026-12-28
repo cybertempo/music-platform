@@ -16,7 +16,7 @@ mod remux;
 mod tags;
 
 pub use name::file_name;
-pub use remux::{audio_digest, webm_to_opus};
+pub use remux::{audio_digest, fingerprint, webm_to_opus};
 pub use tags::{Cover, CreditTags, InfoTags, Tags, read_tags, write_tags};
 
 #[derive(Debug, thiserror::Error)]

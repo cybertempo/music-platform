@@ -144,6 +144,11 @@ impl App {
         (self.engine, self._cmds) = open(self.dir.path(), &self.origin);
         self.engine.start_downloads(self.info.clone());
     }
+    fn reopen_without_downloads(&mut self) {
+        let features = Features::default().without(Feature::Downloads);
+        (self.engine, self._cmds) = open_with(self.dir.path(), &self.origin, features);
+        self.engine.start_downloads(self.info.clone());
+    }
     fn music(&self) -> PathBuf {
         self.dir.path().join("Music/Xendale")
     }
@@ -189,6 +194,27 @@ impl App {
         })
         .await;
     }
+    /// Waits until every turned-off extra is out of the files.
+    async fn rewritten(&self) {
+        let left = || {
+            self.engine
+                .library()
+                .setting::<Vec<TrackId>>("downloads.rewrites")
+        };
+        until(|| left().unwrap().is_none_or(|l| l.is_empty())).await;
+    }
+    /// Another connection to the library, to make some writes fail.
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.dir.path().join("data/library.db")).unwrap()
+    }
+    fn break_writes(&self, when: &str) {
+        let sql =
+            format!("CREATE TRIGGER broken BEFORE {when} BEGIN SELECT RAISE(ABORT, 'x'); END");
+        self.db().execute_batch(&sql).unwrap();
+    }
+    fn mend_writes(&self) {
+        self.db().execute_batch("DROP TRIGGER broken").unwrap();
+    }
     fn state(&self, id: &TrackId, kind: ExtraKind) -> ExtraState {
         let all = self.engine.saved_extras(id);
         all.into_iter().find(|(k, _)| *k == kind).unwrap().1
@@ -196,6 +222,10 @@ impl App {
 }
 
 fn open(dir: &Path, origin: &str) -> (Engine, PlayerCommands) {
+    open_with(dir, origin, Features::default())
+}
+
+fn open_with(dir: &Path, origin: &str, features: Features) -> (Engine, PlayerCommands) {
     let env = HostEnv {
         os: Os::Linux,
         device_id: DeviceId("test".into()),
@@ -208,12 +238,16 @@ fn open(dir: &Path, origin: &str) -> (Engine, PlayerCommands) {
     let resolver = Resolver {
         url: format!("{origin}/audio"),
     };
-    let reg = Registry::new().with_resolver(Arc::new(resolver)).unwrap();
+    let reg = Registry::new()
+        .with_features(features)
+        .with_resolver(Arc::new(resolver))
+        .unwrap();
     Engine::new(env, reg)
 }
 
 async fn until(mut done: impl FnMut() -> bool) {
-    for _ in 0..500 {
+    // Long, because other tests and slow disks share the machine.
+    for _ in 0..2000 {
         if done() {
             return;
         }
@@ -313,7 +347,8 @@ async fn choices_apply_to_saved_songs_only_when_asked() {
     e.set_download_extra(ExtraKind::Artwork, false, true)
         .await
         .unwrap();
-    until(|| tag(&path).pictures().is_empty()).await;
+    app.rewritten().await;
+    assert!(tag(&path).pictures().is_empty());
     until(|| e.saved_cover(&t.id).is_none()).await;
     let tags = tag(&path);
     assert!(tags.get_string(ItemKey::Lyrics).is_some(), "the rest stays");
@@ -517,7 +552,9 @@ async fn an_extra_turned_off_while_offline_goes_and_the_rest_stays() {
         .set_download_extra(ExtraKind::Artwork, false, true)
         .await
         .unwrap();
-    until(|| tag(&path).pictures().is_empty()).await;
+    // Not by opening the file: on Windows that gets in the way of replacing it.
+    app.rewritten().await;
+    assert!(tag(&path).pictures().is_empty());
     let rest = |tags: Tag| {
         assert!(tags.get_string(ItemKey::Lyrics).is_some());
         assert_eq!(tags.get_string(ItemKey::Composer), Some("Composer"));
@@ -535,7 +572,8 @@ async fn an_extra_turned_off_while_offline_goes_and_the_rest_stays() {
         .unwrap();
     lib.set_setting("downloads.rewrites", &[&t.id]).unwrap();
     app.reopen();
-    until(|| tag(&path).get_string(ItemKey::Composer).is_none()).await;
+    app.rewritten().await;
+    assert_eq!(tag(&path).get_string(ItemKey::Composer), None);
     assert!(tag(&path).get_string(ItemKey::Lyrics).is_some());
     assert_eq!(digest(&path), original());
 }
@@ -558,4 +596,298 @@ async fn a_running_save_stops_when_wifi_drops_and_goes_on_later() {
     assert_eq!(digest(&path), original());
     let chunks = sample("tone.webm").len().div_ceil(4096);
     assert!(asked < chunks, "stopped early: {asked} of {chunks}");
+}
+
+// ---- files that aren't the app's -------------------------------------------------
+
+#[tokio::test]
+async fn files_with_the_names_temporary_files_once_had_stay() {
+    let app = App::started().await;
+    std::fs::create_dir_all(app.music()).unwrap();
+    let names = [
+        "Singer - Song.part.opus",
+        "xendale-check-2.opus",
+        "xendale-check.opus",
+    ];
+    for n in names {
+        std::fs::write(app.music().join(n), n).unwrap();
+    }
+    app.engine.set_download_folder(None).await.unwrap();
+    let t = app.track("a", "Song");
+    app.save(&t).await;
+    for n in names {
+        assert_eq!(std::fs::read(app.music().join(n)).unwrap(), n.as_bytes());
+    }
+    assert_eq!(files(&app.music()).len(), 4, "and nothing is left behind");
+}
+
+#[tokio::test]
+async fn a_file_put_in_a_songs_place_is_never_deleted_moved_or_listed() {
+    // Another length, and the same length.
+    for same_length in [false, true] {
+        let app = App::started().await;
+        let t = app.track("a", "Song");
+        let path = app.save(&t).await;
+        let n = std::fs::metadata(&path).unwrap().len() as usize;
+        let mine = vec![7u8; if same_length { n } else { 20 }];
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, &mine).unwrap();
+        assert!(app.engine.saved_tracks().is_empty());
+
+        let other = app.dir.path().join("Other/Xendale");
+        app.engine
+            .set_download_folder(Some(other.clone()))
+            .await
+            .unwrap();
+        app.engine
+            .set_download_extra(ExtraKind::Lyrics, false, true)
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(std::fs::read(&path).unwrap(), mine);
+        assert!(files(&other).is_empty());
+
+        // Saving again makes a new file; removing it leaves the other one.
+        app.engine.set_download_folder(None).await.unwrap();
+        let again = app.save(&t).await;
+        assert_eq!(again, app.music().join("Singer - Song (2).opus"));
+        app.engine.unsave(&t.id).await.unwrap();
+        assert_eq!(files(&app.music()), ["Singer - Song.opus"]);
+        assert_eq!(std::fs::read(&path).unwrap(), mine);
+    }
+}
+
+#[tokio::test]
+async fn removing_a_song_leaves_a_file_that_replaced_it() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    std::fs::write(&path, b"my own recording").unwrap();
+    app.engine.unsave(&t.id).await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"my own recording");
+    assert!(app.engine.saved_extras(&t.id).is_empty(), "the record goes");
+}
+
+#[tokio::test]
+async fn a_file_waiting_to_be_deleted_is_checked_first() {
+    let mut app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    let (ours, reused) = (app.music().join("Ours.opus"), app.music().join("Old.opus"));
+    std::fs::copy(&path, &ours).unwrap();
+    std::fs::write(&reused, b"my own recording").unwrap();
+    let left = |p: &Path| serde_json::json!({ "path": p, "audio": original() });
+    let all = [left(&ours), left(&reused)];
+    let lib = app.engine.library();
+    lib.set_setting("downloads.leftovers", &all).unwrap();
+    app.reopen();
+    until(|| !ours.exists()).await;
+    assert!(path.exists());
+    assert_eq!(std::fs::read(&reused).unwrap(), b"my own recording");
+}
+
+#[tokio::test]
+async fn a_song_with_edited_tags_is_still_the_apps_to_move_and_remove() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    let edit = |p: &Path| {
+        let mut tags = tag(p);
+        tags.insert_text(ItemKey::Comment, "x".repeat(5000));
+        lofty::tag::TagExt::save_to_path(&tags, p, lofty::config::WriteOptions::default()).unwrap();
+    };
+    edit(&path);
+    let other = app.dir.path().join("Other/Xendale");
+    app.engine
+        .set_download_folder(Some(other.clone()))
+        .await
+        .unwrap();
+    until(|| !path.exists()).await;
+    let moved = other.join("Singer - Song.opus");
+    edit(&moved);
+    app.engine.unsave(&t.id).await.unwrap();
+    assert!(files(&other).is_empty());
+}
+
+// ---- interruptions ---------------------------------------------------------------
+
+/// Where writing a save down can stop, after its file is in the folder.
+const SAVE_STOPS: [&str; 4] = [
+    "INSERT ON pins",
+    "INSERT ON downloads",
+    "INSERT ON settings WHEN NEW.key LIKE 'downloads.audio.%'",
+    "INSERT ON settings WHEN NEW.key = 'downloads.intent' AND NEW.value = 'null'",
+];
+
+#[tokio::test]
+async fn a_save_that_couldnt_be_written_down_leaves_one_known_file() {
+    for stop in SAVE_STOPS {
+        for restart in [false, true] {
+            let mut app = App::started().await;
+            let t = app.track("a", "Song");
+            app.break_writes(stop);
+            assert!(app.engine.save(&t.id).await.is_err(), "{stop}");
+            assert_eq!(files(&app.music()), ["Singer - Song.opus"], "{stop}");
+            app.mend_writes();
+            if restart {
+                app.reopen();
+                until(|| app.engine.saved_tracks() == std::slice::from_ref(&t.id)).await;
+            }
+            let path = app.save(&t).await;
+            assert_eq!(files(&app.music()), ["Singer - Song.opus"], "{stop}");
+            assert_eq!(digest(&path), original());
+            until(|| tag(&path).get_string(ItemKey::Lyrics).is_some()).await;
+            app.engine.unsave(&t.id).await.unwrap();
+            assert!(files(&app.music()).is_empty(), "{stop}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_move_that_couldnt_be_written_down_is_done_at_the_next_start() {
+    for stop in [
+        "INSERT ON settings WHEN NEW.key = 'downloads.leftovers'",
+        "UPDATE ON downloads",
+        "INSERT ON settings WHEN NEW.key LIKE 'downloads.audio.%'",
+        "INSERT ON settings WHEN NEW.key = 'downloads.intent' AND NEW.value = 'null'
+         AND (SELECT value FROM settings WHERE key = NEW.key) LIKE '%Singer - Song%'",
+    ] {
+        let mut app = App::started().await;
+        let t = app.track("a", "Song");
+        let old = app.save(&t).await;
+        let other = app.dir.path().join("Other/Xendale");
+        app.break_writes(stop);
+        app.engine
+            .set_download_folder(Some(other.clone()))
+            .await
+            .unwrap();
+        let moved = other.join("Singer - Song.opus");
+        until(|| moved.exists()).await;
+        until(|| app.engine.downloads_status().moving.is_none()).await;
+        assert_eq!(app.engine.saved_tracks(), std::slice::from_ref(&t.id));
+        app.mend_writes();
+        app.reopen();
+        until(|| !old.exists()).await;
+        assert_eq!(files(&other), ["Singer - Song.opus"], "{stop}");
+        assert_eq!(app.engine.saved_tracks(), [t.id], "{stop}");
+        assert_eq!(digest(&moved), original());
+    }
+}
+
+#[tokio::test]
+async fn a_start_clears_what_a_killed_app_left_and_nothing_else() {
+    let mut app = App::started().await;
+    let t = app.track("a", "Song");
+    app.save(&t).await;
+    let m = app.music();
+    let b = app.track("b", "Other");
+    let intent = |to: &str| {
+        serde_json::json!({
+            "temps": [m.join("xendale-1.opus")],
+            "to": m.join(to),
+            "song": { "track": b, "audio": original(), "save": "opus" },
+        })
+    };
+    let saving = app.dir.path().join("data/saving");
+    let songs = ["Singer - Song.opus"];
+    // The name was taken; the file isn't there yet.
+    std::fs::write(m.join("xendale-1.opus"), b"half").unwrap();
+    std::fs::write(m.join("Singer - Other.opus"), b"").unwrap();
+    std::fs::write(saving.join("half.opus"), b"half").unwrap();
+    let lib = app.engine.library();
+    lib.set_setting("downloads.intent", &intent("Singer - Other.opus"))
+        .unwrap();
+    app.reopen();
+    until(|| files(&m) == songs && files(&saving).is_empty()).await;
+
+    // Someone else has the name by now.
+    std::fs::write(m.join("Singer - Other.opus"), b"mine").unwrap();
+    let lib = app.engine.library();
+    lib.set_setting("downloads.intent", &intent("Singer - Other.opus"))
+        .unwrap();
+    app.save(&b).await;
+    assert_eq!(
+        std::fs::read(m.join("Singer - Other.opus")).unwrap(),
+        b"mine"
+    );
+    assert!(m.join("Singer - Other (2).opus").exists());
+}
+
+#[tokio::test]
+async fn a_file_that_cant_be_rewritten_now_is_tried_again_without_a_restart() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    app.break_writes("INSERT ON settings WHEN NEW.key = 'downloads.intent'");
+    app.engine
+        .set_download_extra(ExtraKind::Artwork, false, true)
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(tag(&path).pictures().len(), 1);
+    app.mend_writes();
+    app.rewritten().await;
+    assert!(tag(&path).pictures().is_empty());
+}
+
+// ---- switches --------------------------------------------------------------------
+
+#[tokio::test]
+async fn extras_wait_for_wifi_and_then_come_by_themselves() {
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    let e = &app.engine;
+    e.set_wifi_only_saves(true).unwrap();
+    e.set_on_mobile_data(true);
+    e.set_download_extra(ExtraKind::Credits, true, true)
+        .await
+        .unwrap();
+    app.settle(&t.id).await;
+    let held = ExtraState::Missing {
+        reason: missing::NEEDS_WIFI.into(),
+    };
+    assert_eq!(app.state(&t.id, ExtraKind::Credits), held);
+    assert_eq!(tag(&path).get_string(ItemKey::Composer), None);
+    // Taking one out needs no network, and the rest stays.
+    e.set_download_extra(ExtraKind::Artwork, false, true)
+        .await
+        .unwrap();
+    app.rewritten().await;
+    assert!(tag(&path).pictures().is_empty());
+    assert!(tag(&path).get_string(ItemKey::Lyrics).is_some());
+
+    e.set_on_mobile_data(false);
+    until(|| READY(&app.state(&t.id, ExtraKind::Credits))).await;
+    assert_eq!(tag(&path).get_string(ItemKey::Composer), Some("Composer"));
+
+    // The cover waits too, until the listener lifts the rule.
+    e.set_on_mobile_data(true);
+    e.set_download_extra(ExtraKind::Artwork, true, true)
+        .await
+        .unwrap();
+    app.settle(&t.id).await;
+    assert_eq!(app.state(&t.id, ExtraKind::Artwork), held);
+    e.set_wifi_only_saves(false).unwrap();
+    until(|| READY(&app.state(&t.id, ExtraKind::Artwork))).await;
+    assert_eq!(tag(&path).pictures().len(), 1);
+}
+
+#[tokio::test]
+async fn with_downloads_off_nothing_changes_but_songs_play_and_can_go() {
+    let mut app = App::started().await;
+    let t = app.track("a", "Song");
+    let path = app.save(&t).await;
+    app.reopen_without_downloads();
+    let e = &app.engine;
+    let picked = app.dir.path().join("Picked");
+    let r = e.set_download_folder(Some(picked.clone())).await;
+    assert!(matches!(r, Err(Error::Unsupported { .. })), "{r:?}");
+    assert!(!picked.exists());
+    let r = e.set_download_extra(ExtraKind::Credits, true, true).await;
+    assert!(matches!(r, Err(Error::Unsupported { .. })), "{r:?}");
+    assert!(!e.wants_extra(ExtraKind::Credits));
+    assert_eq!(e.saved_tracks(), std::slice::from_ref(&t.id));
+    e.unsave(&t.id).await.unwrap();
+    assert!(!path.exists());
 }

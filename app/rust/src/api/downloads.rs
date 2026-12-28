@@ -72,7 +72,8 @@ pub struct SavedExtraDto {
     pub kind: SavedExtraKindDto,
     /// The listener doesn't want it with this song.
     pub off: bool,
-    /// Why it isn't there: `waiting`, `not_found`, `try_later`, `turned_off`.
+    /// Why it isn't there: `waiting`, `not_found`, `try_later`, `turned_off`,
+    /// `needs_wifi`.
     pub missing: Option<String>,
     pub bytes: u64,
 }

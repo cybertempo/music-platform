@@ -117,7 +117,8 @@ class SavedExtraDto {
   /// The listener doesn't want it with this song.
   final bool off;
 
-  /// Why it isn't there: `waiting`, `not_found`, `try_later`, `turned_off`.
+  /// Why it isn't there: `waiting`, `not_found`, `try_later`, `turned_off`,
+  /// `needs_wifi`.
   final String? missing;
   final BigInt bytes;
 

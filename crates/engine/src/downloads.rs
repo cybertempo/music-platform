@@ -8,6 +8,12 @@
 //!   [`Engine::set_download_extra`]).
 //! * The compressed audio is never changed: every rewrite is checked against a
 //!   fingerprint of the audio before it replaces anything.
+//! * The folder is shared with other apps and the listener. A file there is rewritten,
+//!   moved or deleted only after its audio was checked to be the saved song's. When in
+//!   doubt the file stays and only the app's record of it goes. New files never replace
+//!   one that is there, and temporary ones have random names.
+//! * Before a file appears in the folder, `downloads.intent` says so. If the app stops
+//!   halfway, the next start (or the next save) finishes the job or takes the file away.
 //! * A file is deleted only through the `downloads.leftovers` list: it is written there
 //!   first, and swept once the player can't need it. A crash in between loses no song and
 //!   leaves no stray file.
@@ -16,12 +22,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 use music_core::{AudioPreference, Error, Feature, Result, Track, TrackId};
-use music_library::{DownloadState, DownloadUpdate, ExtraKind, ExtraState, PinReason};
+use music_library::{
+    DownloadProof, DownloadState, DownloadUpdate, ExtraKind, ExtraState, PinReason,
+};
 use music_songfile::{Cover, CreditTags, InfoTags, Tags};
+use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::{Engine, Prepared, lock, media, runtime};
@@ -31,6 +40,12 @@ const EXTRAS_KEY: &str = "downloads.extras";
 /// Songs whose file still holds an extra that was turned off.
 const REWRITES_KEY: &str = "downloads.rewrites";
 const LEFTOVERS_KEY: &str = "downloads.leftovers";
+const INTENT_KEY: &str = "downloads.intent";
+/// When a song's file couldn't be rewritten (on Windows: while something has it open),
+/// it is tried again after these many seconds, then at the next start.
+const RETRY_AFTER_SECS: [u64; 4] = [2, 10, 60, 600];
+/// How temporary files start; the rest of the name is random.
+const TEMP_PREFIX: &str = "xendale-";
 /// Songs whose missing extras are looked up again per start, so a big library doesn't
 /// flood the lyrics and credits services.
 const RETRIES_PER_START: usize = 50;
@@ -49,6 +64,8 @@ pub mod missing {
     pub const TRY_LATER: &str = "try_later";
     /// Lyrics, credits or online lookups are turned off in the app.
     pub const TURNED_OFF: &str = "turned_off";
+    /// The listener saves only on Wi-Fi; it comes by itself once there is some.
+    pub const NEEDS_WIFI: &str = "needs_wifi";
 }
 
 /// The extras this build can save, in the order to show them.
@@ -132,6 +149,32 @@ pub struct DownloadsStatus {
     pub extras: Vec<(ExtraKind, bool)>,
 }
 
+/// A file about to appear in the download folder. Written down first, so an
+/// interruption never leaves a file nobody knows.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Intent {
+    /// Files with random names made by this job.
+    temps: Vec<PathBuf>,
+    /// The name being taken.
+    to: Option<PathBuf>,
+    song: Option<IntendedSong>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct IntendedSong {
+    track: Track,
+    audio: [u8; 32],
+    /// The audio format, for a new save. `None`: a saved song is moving.
+    save: Option<String>,
+}
+
+/// A file to delete. `audio` proves it is still the app's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Leftover {
+    path: PathBuf,
+    audio: Option<[u8; 32]>,
+}
+
 impl Engine {
     /// Call once when the app starts: moves songs saved by older versions into the
     /// folder, clears leftovers and retries extras that couldn't be reached.
@@ -141,6 +184,7 @@ impl Engine {
         }
         let me = self.clone();
         runtime::spawn(async move {
+            me.clean_up().await;
             me.sweep_leftovers().await;
             me.gather_songs().await;
             me.finish_rewrites().await;
@@ -183,6 +227,9 @@ impl Engine {
     /// ones already saved, in the background. Songs get a folder of their own, so
     /// `picked` itself is used only when it is empty or already the app's folder.
     pub async fn set_download_folder(&self, picked: Option<PathBuf>) -> Result<()> {
+        if !self.has(Feature::Downloads) {
+            return Err(Error::unsupported("saving songs"));
+        }
         let usual = self.inner.env.music_root.clone();
         let now = self.download_folder();
         let folder = match picked {
@@ -196,12 +243,15 @@ impl Engine {
                 }
             }
         };
-        let probe = folder.clone();
-        blocking(move || try_folder(&probe)).await.map_err(|e| {
+        let files = self.inner.downloads.files.lock().await;
+        self.settle().await?;
+        let (me, probe) = (self.clone(), folder.clone());
+        blocking(move || me.try_folder(&probe)).await.map_err(|e| {
             tracing::warn!(error = %e, "the picked download folder can't be written");
             Error::invalid("Songs can't be saved in that folder. Pick one inside Music.")
         })?;
         self.inner.library.set_setting(FOLDER_KEY, &folder)?;
+        drop(files);
         self.inner.downloads.folder_refused.store(false, SeqCst);
         self.inner.downloads.bump();
         let me = self.clone();
@@ -236,14 +286,17 @@ impl Engine {
 
     fn is_elsewhere(&self, id: &TrackId) -> bool {
         let folder = self.download_folder();
-        self.saved_file(id)
-            .is_some_and(|p| p.parent() != Some(folder.as_path()))
+        self.saved_file(id).is_some_and(|p| {
+            p.parent() != Some(folder.as_path())
+                && (self.is_private(&p) || self.audio_of(id).is_some())
+        })
     }
 
     /// Returns whether the song's file moved.
     async fn move_song(&self, id: &TrackId) -> Result<bool> {
         let track = self.track(id).await?;
         let _files = self.inner.downloads.files.lock().await;
+        self.settle().await?;
         // The folder or the song may have changed while this waited.
         if !self.is_elsewhere(id) {
             return Ok(false);
@@ -251,17 +304,17 @@ impl Engine {
         let Some(old) = self.saved_file(id) else {
             return Ok(false);
         };
-        let (new, bytes, audio) = self.publish(&old, &track).await?;
-        if new.parent() == old.parent() {
-            // Refused by the folder and kept privately, where it already was.
-            blocking(move || Ok(std::fs::remove_file(new)?)).await?;
+        let Some(new) = self.publish(&old, &track, None).await? else {
+            // Refused by the folder: it stays where it is.
             return Ok(false);
-        }
-        self.add_leftover(&old)?;
+        };
+        self.add_leftover(&old, self.audio_of(id))?;
+        let (bytes, proof) = new.proof()?;
         self.inner
             .library
-            .move_download(id, &new.to_string_lossy(), bytes)?;
-        self.remember_audio(id, audio);
+            .move_download(id, &new.path.to_string_lossy(), bytes)?;
+        self.inner.library.set_download_proof(id, &proof)?;
+        self.forget_intent()?;
         Ok(true)
     }
 
@@ -273,6 +326,11 @@ impl Engine {
     ///
     /// It always asks for the best audio, whatever playback is set to.
     pub async fn save(&self, id: &TrackId) -> Result<PathBuf> {
+        if self.intent()?.is_some() {
+            // An earlier save may have stopped halfway: its song may be here already.
+            let _files = self.inner.downloads.files.lock().await;
+            self.settle().await?;
+        }
         if let Some(path) = self.saved_file(id) {
             self.inner
                 .library
@@ -311,34 +369,157 @@ impl Engine {
         let d = &self.inner.downloads;
         let path = {
             let _files = d.files.lock().await;
+            self.settle().await?;
             // Asked for twice at once: the first one saved it.
             if let Some(path) = self.saved_file(id) {
                 return Ok(path);
             }
-            let (path, bytes, audio) = self.publish(&cached, &track).await?;
-            let library = &self.inner.library;
-            library.pin(&track, &PinReason::Manual)?;
-            library.update_download(
-                id,
-                &DownloadUpdate {
-                    state: DownloadState::Ready,
-                    path: Some(path.to_string_lossy().into_owned()),
-                    bytes,
-                    format: Some(format),
-                    failure: None,
-                    // The cache checked length and checksum before publishing, and
-                    // `publish` checked the audio again.
-                    verified: true,
-                },
-            )?;
-            self.remember_audio(id, audio);
-            self.plan_extras(id)?;
-            path
+            let Some(new) = self.publish(&cached, &track, Some(format.clone())).await? else {
+                return Err(Error::internal("the song wasn't put anywhere"));
+            };
+            self.finish_save(&track, &new, format)?;
+            self.forget_intent()?;
+            new.path
         };
         d.bump();
-        let (me, id) = (self.clone(), id.clone());
-        runtime::spawn(async move { me.add_extras(&id, false).await });
+        self.spawn_extras(id.clone());
         Ok(path)
+    }
+
+    /// Writes down that `track` is saved in `new`. Safe to repeat.
+    fn finish_save(&self, track: &Track, new: &Placed, format: String) -> Result<()> {
+        let library = &self.inner.library;
+        let (bytes, proof) = new.proof()?;
+        library.pin(track, &PinReason::Manual)?;
+        library.update_download(
+            &track.id,
+            &DownloadUpdate {
+                state: DownloadState::Ready,
+                path: Some(new.path.to_string_lossy().into_owned()),
+                bytes,
+                format: Some(format),
+                failure: None,
+                // The cache checked length and checksum before publishing, and
+                // `publish` checked the audio again.
+                verified: true,
+            },
+        )?;
+        library.set_download_proof(&track.id, &proof)?;
+        self.plan_extras(&track.id)
+    }
+
+    // ---- interrupted jobs ---------------------------------------------------------
+
+    fn intent(&self) -> Result<Option<Intent>> {
+        Ok(self
+            .inner
+            .library
+            .setting::<Option<Intent>>(INTENT_KEY)?
+            .flatten())
+    }
+
+    fn note_intent(&self, intent: &Intent) -> Result<()> {
+        self.inner.library.set_setting(INTENT_KEY, intent)
+    }
+
+    fn forget_intent(&self) -> Result<()> {
+        self.inner.library.set_setting(INTENT_KEY, &None::<Intent>)
+    }
+
+    /// Finishes or undoes a job that was interrupted between making a file and writing
+    /// it down. Every job that makes files calls this first, with the `files` lock held.
+    async fn settle(&self) -> Result<()> {
+        let Some(intent) = self.intent()? else {
+            return Ok(());
+        };
+        let me = self.clone();
+        let saved = blocking(move || {
+            for temp in &intent.temps {
+                let _ = std::fs::remove_file(temp);
+            }
+            let (Some(to), Some(song)) = (intent.to, intent.song) else {
+                return Ok(None);
+            };
+            let Ok(now) = std::fs::metadata(&to) else {
+                return Ok(None);
+            };
+            if now.len() == 0 {
+                // The name was taken, but nothing was put there yet.
+                let _ = std::fs::remove_file(&to);
+                return Ok(None);
+            }
+            if !music_songfile::fingerprint(&to).is_ok_and(|f| f == song.audio) {
+                return Ok(None);
+            }
+            let id = &song.track.id;
+            let new = Placed {
+                path: to,
+                audio: song.audio,
+            };
+            let known = me.saved_file(id);
+            if known.as_ref().is_some_and(|k| *k != new.path) {
+                // The song is still where it was: the copy isn't needed.
+                let _ = std::fs::remove_file(&new.path);
+            } else if let Some(format) = song.save {
+                me.finish_save(&song.track, &new, format)?;
+                return Ok(Some(id.clone()));
+            } else {
+                let (bytes, proof) = new.proof()?;
+                let path = new.path.to_string_lossy();
+                me.inner.library.move_download(id, &path, bytes)?;
+                me.inner.library.set_download_proof(id, &proof)?;
+            }
+            Ok(None)
+        })
+        .await?;
+        self.forget_intent()?;
+        if let Some(id) = saved {
+            self.inner.downloads.bump();
+            self.spawn_extras(id);
+        }
+        Ok(())
+    }
+
+    fn spawn_extras(&self, id: TrackId) {
+        let me = self.clone();
+        runtime::spawn(async move { me.add_extras(&id, false).await });
+    }
+
+    /// At the start: settles what was interrupted and empties the app's work folders.
+    async fn clean_up(&self) {
+        let _files = self.inner.downloads.files.lock().await;
+        if let Err(e) = self.settle().await {
+            tracing::warn!(error = %e, "an interrupted save is settled later");
+        }
+        let data = self.inner.env.data_dir.clone();
+        let _ = blocking(move || {
+            let temps = |dir: &str| {
+                let all = std::fs::read_dir(data.join(dir)).into_iter().flatten();
+                all.flatten().map(|f| f.path()).collect::<Vec<_>>()
+            };
+            // Nothing else is ever kept in `saving`.
+            let mut old = temps("saving");
+            old.extend(temps("covers").into_iter().filter(|p| {
+                p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(TEMP_PREFIX))
+            }));
+            for p in old {
+                let _ = std::fs::remove_file(p);
+            }
+            Ok(())
+        })
+        .await;
+    }
+
+    /// Whether only the app can put files where `path` is.
+    fn is_private(&self, path: &Path) -> bool {
+        let data = &self.inner.env.data_dir;
+        path.starts_with(data.join("offline")) || path.starts_with(data.join("covers"))
+    }
+
+    fn audio_of(&self, id: &TrackId) -> Option<[u8; 32]> {
+        let proof = self.inner.library.download_proof(id).ok().flatten();
+        proof.map(|p| p.audio)
     }
 
     /// Stops keeping `id` for its own sake. Its file goes too, unless a saved playlist
@@ -346,14 +527,15 @@ impl Engine {
     pub async fn unsave(&self, id: &TrackId) -> Result<()> {
         let library = &self.inner.library;
         let _files = self.inner.downloads.files.lock().await;
+        self.settle().await?;
         if !library.unpin(id, &PinReason::Manual)? {
             return Ok(());
         }
         if let Some(path) = library.download(id)?.and_then(|d| d.path) {
-            self.add_leftover(Path::new(&path))?;
+            self.add_leftover(Path::new(&path), self.audio_of(id))?;
         }
         if let Some(cover) = self.saved_cover(id) {
-            self.add_leftover(&cover)?;
+            self.add_leftover(&cover, None)?;
         }
         library.remove_download(id)?;
         drop(_files);
@@ -374,8 +556,12 @@ impl Engine {
     }
 
     /// The saved copy of `id`, if it is ready and still whole on disk. The folder is
-    /// shared, so another app may have edited the file's tags: a file of another size
-    /// still counts while its audio is the same.
+    /// shared, so another app may have edited the file's tags or put another file there:
+    /// a file that changed counts only while its audio is the same.
+    ///
+    /// Songs saved by 0.1.0 have no fingerprint. They are in the app's private folder,
+    /// where their size is enough; they get a fingerprint when they move out of it. A file
+    /// in a shared folder with no fingerprint plays, but is never changed or deleted.
     pub(crate) fn saved_file(&self, id: &TrackId) -> Option<PathBuf> {
         let d = self.inner.library.download(id).ok()??;
         if d.state != DownloadState::Ready {
@@ -383,38 +569,44 @@ impl Engine {
         }
         let path = PathBuf::from(d.path?);
         let now = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
-        if now.len() == d.bytes || self.accept_edited(id, &path, &now) {
-            Some(path)
-        } else {
-            None
-        }
+        let whole = match self.inner.library.download_proof(id).ok().flatten() {
+            Some(p) if (p.bytes, p.modified_ns) == stamp(&now) => true,
+            Some(p) => self.accept_edited(id, &path, &now, p.audio),
+            None => now.len() == d.bytes,
+        };
+        whole.then_some(path)
     }
 
-    /// Whether the file at `path`, which changed size, still has the audio of `id`.
-    fn accept_edited(&self, id: &TrackId, path: &Path, now: &std::fs::Metadata) -> bool {
+    /// Whether the file at `path`, which changed, still has the audio of `id`.
+    fn accept_edited(
+        &self,
+        id: &TrackId,
+        path: &Path,
+        now: &std::fs::Metadata,
+        audio: [u8; 32],
+    ) -> bool {
         let library = &self.inner.library;
         let seen = (now.len(), now.modified().ok());
         if lock(&self.inner.downloads.damaged).get(path) == Some(&seen) {
             return false;
         }
-        let Ok(Some(audio)) = library.download_audio(id) else {
-            return false;
-        };
-        if music_songfile::audio_digest(path).is_ok_and(|d| d == audio) {
-            if let Err(e) = library.resize_download(id, &path.to_string_lossy(), now.len()) {
-                tracing::warn!(error = %e, "couldn't note an edited song's size");
+        if music_songfile::fingerprint(path).is_ok_and(|d| d == audio) {
+            let (bytes, modified_ns) = stamp(now);
+            let proof = DownloadProof {
+                audio,
+                bytes,
+                modified_ns,
+            };
+            let noted = library
+                .resize_download(id, &path.to_string_lossy(), bytes)
+                .and_then(|()| library.set_download_proof(id, &proof));
+            if let Err(e) = noted {
+                tracing::warn!(error = %e, "couldn't note an edited song");
             }
             return true;
         }
         lock(&self.inner.downloads.damaged).insert(path.to_owned(), seen);
         false
-    }
-
-    fn remember_audio(&self, id: &TrackId, audio: Option<[u8; 32]>) {
-        let Some(audio) = audio else { return };
-        if let Err(e) = self.inner.library.set_download_audio(id, &audio) {
-            tracing::warn!(error = %e, "couldn't note a saved song's fingerprint");
-        }
     }
 
     /// The cover saved with `id`, for showing it with no network.
@@ -431,19 +623,30 @@ impl Engine {
     }
 
     /// Puts a finished audio file into the folder under a readable name, with the
-    /// song's info inside when it is a kind that takes tags. Never touches `from`.
-    /// Returns the file, its size and its audio's fingerprint.
-    /// Call with the `files` lock held.
+    /// song's info inside when it is a kind that takes tags. Never touches `from`, and
+    /// never replaces a file. `save` is the audio format of a new save.
+    ///
+    /// `None`: the folder refused a song that is in the private folder already.
+    ///
+    /// Call with the `files` lock held and nothing left to settle. The intent stays until
+    /// the caller has written the new place down.
     async fn publish(
         &self,
         from: &Path,
         track: &Track,
-    ) -> Result<(PathBuf, u64, Option<[u8; 32]>)> {
+        save: Option<String>,
+    ) -> Result<Option<Placed>> {
         let folder = self.download_folder();
         let private = self.inner.env.data_dir.join("offline");
         let work_dir = self.inner.env.data_dir.join("saving");
         // Songs from the cache are new; others already hold what they should.
         let fresh = from.starts_with(&self.inner.env.cache_dir);
+        let here_already = from.starts_with(&private);
+        let known = if fresh {
+            None
+        } else {
+            self.audio_of(&track.id)
+        };
         let from = from.to_owned();
         let id = safe_id(&track.id);
         let name = music_songfile::file_name(&track.artist_line(), &track.title);
@@ -453,11 +656,12 @@ impl Engine {
                 .then(|| info_tags(track)),
             ..Tags::default()
         };
-        let (path, bytes, refused, audio) = blocking(move || {
+        let (me, track) = (self.clone(), track.clone());
+        let (placed, refused) = blocking(move || {
             let ext = extension(&from);
             std::fs::create_dir_all(&work_dir)?;
             let made = if ext == "webm" {
-                let work = work_dir.join(format!("{id}.opus"));
+                let work = work_dir.join(temp_name("opus")?);
                 match retag(&from, &work, Some(&tags)) {
                     Ok(()) => Some(work),
                     Err(e) => {
@@ -467,37 +671,171 @@ impl Engine {
                     }
                 }
             } else {
-                let work = work_dir.join(format!("{id}.{ext}"));
+                let mut work = work_dir.join(temp_name(&ext)?);
                 let tags = (fresh && ext == "m4a").then_some(&tags);
-                match retag(&from, &work, tags) {
-                    Ok(()) => {}
-                    Err(_) => copy_whole(&from, &work)?,
+                if retag(&from, &work, tags).is_err() {
+                    let _ = std::fs::remove_file(&work);
+                    work = work_dir.join(temp_name(&ext)?);
+                    copy_new(&from, &work)?;
                 }
                 Some(work)
             };
-            let result = match &made {
+            let put = || -> Result<(Option<PathBuf>, bool, [u8; 32])> {
+                let work = made.as_deref().unwrap_or(&from);
+                let audio = music_songfile::fingerprint(work)
+                    .map_err(|e| Error::internal(e.to_string()))?;
+                if known.is_some_and(|k| k != audio) {
+                    return Err(Error::internal("the file isn't the saved song any more"));
+                }
+                let mut intent = Intent {
+                    song: Some(IntendedSong { track, audio, save }),
+                    ..Intent::default()
+                };
+                let ext = extension(work);
                 // Android refuses `.webm` among music, so a song that couldn't be
                 // repackaged stays private.
-                None => place(&from, &private, &id, &ext).map(|(p, n)| (p, n, false)),
-                Some(work) => match place(work, &folder, &name, &extension(work)) {
-                    Ok((p, n)) => Ok((p, n, false)),
-                    Err(e) if e.kind() == std::io::ErrorKind::StorageFull => Err(e),
-                    Err(e) => {
-                        tracing::warn!(error = %e, "the download folder refused a song");
-                        place(work, &private, &id, &extension(work)).map(|(p, n)| (p, n, true))
+                let refused = if made.is_some() {
+                    match me.place(work, &folder, &name, &ext, &mut intent) {
+                        Ok(p) => return Ok((Some(p), false, audio)),
+                        Err(e) if e.kind() == std::io::ErrorKind::StorageFull => {
+                            return Err(e.into());
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "the download folder refused a song");
+                            true
+                        }
                     }
-                },
+                } else {
+                    false
+                };
+                if here_already {
+                    return Ok((None, refused, audio));
+                }
+                let p = me.place(work, &private, &id, &ext, &mut intent)?;
+                Ok((Some(p), refused, audio))
             };
-            if let Some(work) = made {
+            let result = put();
+            if let Some(work) = &made {
                 let _ = std::fs::remove_file(work);
             }
-            let (path, bytes, refused) = result?;
-            let audio = music_songfile::audio_digest(&path).ok();
-            Ok((path, bytes, refused, audio))
+            let (path, refused, audio) = match result {
+                Ok(done) => done,
+                Err(e) => {
+                    // Nothing was put anywhere. If this fails, `settle` does it later.
+                    let _ = me.forget_intent();
+                    return Err(e);
+                }
+            };
+            if path.is_none() {
+                let _ = me.forget_intent();
+            }
+            Ok((path.map(|path| Placed { path, audio }), refused))
         })
         .await?;
         self.inner.downloads.folder_refused.store(refused, SeqCst);
-        Ok((path, bytes, audio))
+        Ok(placed)
+    }
+
+    /// Copies `from` into `dir` as `name.ext`, or `name (2).ext` when that is taken.
+    /// The name is taken first, with an empty file only this job can have made, and then
+    /// filled in one step, so nothing is replaced and nothing is ever half written.
+    fn place(
+        &self,
+        from: &Path,
+        dir: &Path,
+        name: &str,
+        ext: &str,
+        intent: &mut Intent,
+    ) -> std::io::Result<PathBuf> {
+        let note = |i: &Intent| self.note_intent(i).map_err(std::io::Error::other);
+        std::fs::create_dir_all(dir)?;
+        let temp = dir.join(temp_name(ext)?);
+        (intent.temps, intent.to) = (vec![temp.clone()], None);
+        note(intent)?;
+        let clean = |e| {
+            let _ = std::fs::remove_file(&temp);
+            Err(e)
+        };
+        if let Err(e) = copy_new(from, &temp) {
+            return clean(e);
+        }
+        let mut last = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
+        for n in 1..=MAX_SAME_NAME {
+            let stem = if n == 1 {
+                name.to_owned()
+            } else {
+                format!("{name} ({n})")
+            };
+            let to = dir.join(format!("{stem}.{ext}"));
+            if to.exists() {
+                continue;
+            }
+            intent.to = Some(to.clone());
+            if let Err(e) = note(intent) {
+                return clean(e);
+            }
+            // After a reinstall, Android hides files the old install made but still
+            // refuses their names: try the next one.
+            if let Err(e) = std::fs::File::create_new(&to) {
+                last = e;
+                continue;
+            }
+            match fill(&temp, &to) {
+                Ok(()) => return Ok(to),
+                Err(e) => {
+                    if is_empty(&to) {
+                        let _ = std::fs::remove_file(&to);
+                    }
+                    if e.kind() == std::io::ErrorKind::StorageFull {
+                        return clean(e);
+                    }
+                    last = e;
+                }
+            }
+        }
+        clean(last)
+    }
+
+    /// Puts `from` in the place of `to` in one step, if `to` still has the size and time
+    /// it had when it was checked.
+    fn replace(&self, from: &Path, to: &Path, checked: (u64, Option<u64>)) -> Result<()> {
+        let temp = to.with_file_name(temp_name(&extension(to))?);
+        self.note_intent(&Intent {
+            temps: vec![temp.clone()],
+            ..Intent::default()
+        })?;
+        let done = copy_new(from, &temp).map_err(Error::from).and_then(|()| {
+            if stamp(&std::fs::metadata(to)?) != checked {
+                return Err(Error::internal("the file changed meanwhile"));
+            }
+            Ok(rename(&temp, to)?)
+        });
+        if done.is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+        self.forget_intent()?;
+        done
+    }
+
+    /// Whether songs can be saved in `folder`, by saving one byte there.
+    fn try_folder(&self, folder: &Path) -> Result<()> {
+        std::fs::create_dir_all(folder)?;
+        let probe = folder.join(temp_name("opus")?);
+        let renamed = folder.join(temp_name("opus")?);
+        self.note_intent(&Intent {
+            temps: vec![probe.clone(), renamed.clone()],
+            ..Intent::default()
+        })?;
+        let done = std::fs::File::create_new(&probe)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, b"x"))
+            .and_then(|()| rename(&probe, &renamed))
+            .and_then(|()| std::fs::remove_file(&renamed));
+        if done.is_err() {
+            let _ = std::fs::remove_file(&probe);
+            let _ = std::fs::remove_file(&renamed);
+        }
+        self.forget_intent()?;
+        Ok(done?)
     }
 
     // ---- extras -------------------------------------------------------------------
@@ -529,7 +867,7 @@ impl Engine {
         on: bool,
         apply_to_existing: bool,
     ) -> Result<()> {
-        if !EXTRAS.contains(&kind) {
+        if !self.has(Feature::Downloads) || !EXTRAS.contains(&kind) {
             return Err(Error::unsupported("saving this extra"));
         }
         let mut choices = self.extra_choices();
@@ -639,7 +977,12 @@ impl Engine {
     }
 
     async fn retry_extras(&self) {
-        let again = [missing::WAITING, missing::TRY_LATER, missing::TURNED_OFF];
+        let again = [
+            missing::WAITING,
+            missing::TRY_LATER,
+            missing::TURNED_OFF,
+            missing::NEEDS_WIFI,
+        ];
         let ids: Vec<_> = self
             .saved_tracks()
             .into_iter()
@@ -658,11 +1001,71 @@ impl Engine {
     /// Fetches the extras `id` should have and writes them into its file. `force`
     /// rewrites the file even when nothing new came, to take an extra out.
     async fn add_extras(&self, id: &TrackId, force: bool) {
-        let _one = self.inner.downloads.extras.lock().await;
-        if let Err(e) = self.try_add_extras(id, force).await {
-            tracing::warn!(error = %e, "couldn't add a saved song's extras");
+        if self.add_extras_once(id, force).await {
+            return;
         }
-        self.inner.downloads.bump();
+        let (me, id) = (self.clone(), id.clone());
+        runtime::spawn(async move {
+            for secs in RETRY_AFTER_SECS {
+                tokio::time::sleep(Duration::from_secs(secs)).await;
+                let force = me.rewrites().contains(&id);
+                if me.add_extras_once(&id, force).await {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// False when the file couldn't be worked on. What couldn't be looked up is not a
+    /// failure: it is noted with the song.
+    async fn add_extras_once(&self, id: &TrackId, force: bool) -> bool {
+        let _one = self.inner.downloads.extras.lock().await;
+        loop {
+            if let Err(e) = self.try_add_extras(id, force).await {
+                tracing::warn!(error = %e, "couldn't add a saved song's extras");
+                self.inner.downloads.bump();
+                return false;
+            }
+            self.inner.downloads.bump();
+            // Wi-Fi may have come back before the note that this waits for it.
+            if !(self.waits_for_wifi(id) && self.may_save_now().is_ok()) {
+                return true;
+            }
+        }
+    }
+
+    fn waits_for_wifi(&self, id: &TrackId) -> bool {
+        self.saved_extras(id).iter().any(
+            |(_, s)| matches!(s, ExtraState::Missing { reason } if reason == missing::NEEDS_WIFI),
+        )
+    }
+
+    /// Wi-Fi is back, or it isn't needed any more: gets the extras that waited for it.
+    pub(crate) fn fetch_held_extras(&self) {
+        if self.inner.downloads.info.get().is_none() || !self.has(Feature::Downloads) {
+            return;
+        }
+        let me = self.clone();
+        runtime::spawn(async move {
+            for id in me.saved_tracks() {
+                if me.may_save_now().is_err() {
+                    return;
+                }
+                if me.waits_for_wifi(&id) {
+                    me.add_extras(&id, false).await;
+                }
+            }
+        });
+    }
+
+    /// Runs a lookup for a saved song, unless it has to wait for Wi-Fi.
+    async fn for_download<T>(&self, lookup: impl Future<Output = Result<T>>) -> Result<T> {
+        self.may_save_now()?;
+        lookup.await.map_err(|e| match e {
+            Error::Unsupported { .. } => e,
+            // Wi-Fi dropped halfway.
+            e => self.may_save_now().err().unwrap_or(e),
+        })
     }
 
     async fn try_add_extras(&self, id: &TrackId, force: bool) -> Result<()> {
@@ -674,16 +1077,21 @@ impl Engine {
         let want = |k| self.song_wants(id, k);
         let (mut cover, mut lyrics, mut credits) = tokio::join!(
             maybe(want(ExtraKind::Artwork), self.fetch_cover(&track)),
-            maybe(want(ExtraKind::Lyrics), async {
-                self.song_info()?.lyrics(self, &track).await
-            }),
-            maybe(want(ExtraKind::Credits), async {
-                let found = self.song_info()?.credits(self, &track).await?;
-                Ok(found.filter(|c| !c.is_empty()))
-            }),
+            maybe(
+                want(ExtraKind::Lyrics),
+                self.for_download(async { self.song_info()?.lyrics(self, &track).await })
+            ),
+            maybe(
+                want(ExtraKind::Credits),
+                self.for_download(async {
+                    let found = self.song_info()?.credits(self, &track).await?;
+                    Ok(found.filter(|c| !c.is_empty()))
+                })
+            ),
         );
 
         let _files = self.inner.downloads.files.lock().await;
+        self.settle().await?;
         // Removed or moved while this was looking things up.
         let Some(path) = self.saved_file(id) else {
             return Ok(());
@@ -745,7 +1153,9 @@ impl Engine {
         let changed = states.iter().any(|(k, s)| {
             matches!(s, ExtraState::Ready { .. }) && !before.contains(&(*k, s.clone()))
         });
-        let taggable = matches!(extension(&path).as_str(), "opus" | "m4a");
+        let audio = self.audio_of(id);
+        let ours = audio.is_some() || self.is_private(&path);
+        let taggable = ours && matches!(extension(&path).as_str(), "opus" | "m4a");
 
         match cover
             .as_ref()
@@ -772,11 +1182,24 @@ impl Engine {
                 credits: found(credits),
             };
             let work_dir = self.inner.env.data_dir.join("saving");
-            let work = work_dir.join(format!("{}-tags.{}", safe_id(id), extension(&path)));
-            let to = path.clone();
-            let bytes = blocking(move || {
+            let work = work_dir.join(temp_name(&extension(&path))?);
+            let (me, to) = (self.clone(), path.clone());
+            let (bytes, proof) = blocking(move || {
                 std::fs::create_dir_all(&work_dir)?;
-                let done = retag(&to, &work, Some(&tags)).and_then(|()| Ok(replace(&work, &to)?));
+                let checked = stamp(&std::fs::metadata(&to)?);
+                let done = retag(&to, &work, Some(&tags)).and_then(|()| {
+                    let now = music_songfile::fingerprint(&work)
+                        .map_err(|e| Error::internal(e.to_string()))?;
+                    if audio.is_some_and(|a| a != now) {
+                        return Err(Error::internal("the file isn't the saved song any more"));
+                    }
+                    me.replace(&work, &to, checked)?;
+                    Placed {
+                        path: to,
+                        audio: now,
+                    }
+                    .proof()
+                });
                 let _ = std::fs::remove_file(&work);
                 done
             })
@@ -784,6 +1207,7 @@ impl Engine {
             self.inner
                 .library
                 .move_download(id, &path.to_string_lossy(), bytes)?;
+            self.inner.library.set_download_proof(id, &proof)?;
         }
         for (kind, state) in states {
             // Turned on during the lookups: it is on its way in a job of its own.
@@ -808,11 +1232,15 @@ impl Engine {
         let Some(url) = music_core::artwork::cover_url(&track.artwork) else {
             return Ok(None);
         };
+        self.for_download(self.download_cover(&url)).await
+    }
+
+    async fn download_cover(&self, url: &str) -> Result<Option<Cover>> {
         let network = |e: reqwest::Error| Error::Network {
             message: e.without_url().to_string(),
         };
         let mut reply = music_cache::http_client()
-            .get(&url)
+            .get(url)
             .send()
             .await
             .map_err(network)?;
@@ -826,6 +1254,7 @@ impl Engine {
         }
         let mut data = Vec::new();
         while let Some(chunk) = reply.chunk().await.map_err(network)? {
+            self.may_save_now()?;
             data.extend_from_slice(&chunk);
             if data.len() as u64 > MAX_COVER_BYTES {
                 return Ok(None);
@@ -836,7 +1265,7 @@ impl Engine {
 
     // ---- deleting -----------------------------------------------------------------
 
-    fn leftovers(&self) -> BTreeSet<PathBuf> {
+    fn leftovers(&self) -> Vec<Leftover> {
         self.inner
             .library
             .setting(LEFTOVERS_KEY)
@@ -845,14 +1274,18 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    fn add_leftover(&self, path: &Path) -> Result<()> {
+    fn add_leftover(&self, path: &Path, audio: Option<[u8; 32]>) -> Result<()> {
         let mut all = self.leftovers();
-        all.insert(path.to_owned());
+        all.retain(|l| l.path != path);
+        all.push(Leftover {
+            path: path.to_owned(),
+            audio,
+        });
         self.inner.library.set_setting(LEFTOVERS_KEY, &all)
     }
 
-    /// Deletes the files nothing needs any more. One that is up next waits for the
-    /// next sweep.
+    /// Deletes the files nothing needs any more. One that is up next, or can't be
+    /// deleted now, waits for the next sweep.
     async fn sweep_leftovers(&self) {
         let _files = self.inner.downloads.files.lock().await;
         let all = self.leftovers();
@@ -863,24 +1296,44 @@ impl Engine {
             Ok(p) => p.into_iter().map(PathBuf::from).collect::<BTreeSet<_>>(),
             Err(e) => return tracing::warn!(error = %e, "leftover files stay for now"),
         };
-        let up_next = self.file_up_next();
-        let kept: BTreeSet<PathBuf> = all
-            .iter()
-            .filter(|p| !needed.contains(*p))
-            .filter(|p| {
-                up_next.as_ref() == Some(*p)
-                    || match std::fs::remove_file(p) {
-                        Ok(()) => false,
-                        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
-                    }
-            })
-            .cloned()
-            .collect();
-        if kept != all
-            && let Err(e) = self.inner.library.set_setting(LEFTOVERS_KEY, &kept)
-        {
-            tracing::warn!(error = %e, "couldn't update the leftover files");
+        let (me, count) = (self.clone(), all.len());
+        let kept = blocking(move || {
+            let mut kept = all;
+            kept.retain(|l| !needed.contains(&l.path) && me.must_keep_trying(l));
+            Ok(kept)
+        })
+        .await;
+        match kept {
+            Ok(kept) if kept.len() != count => {
+                if let Err(e) = self.inner.library.set_setting(LEFTOVERS_KEY, &kept) {
+                    tracing::warn!(error = %e, "couldn't update the leftover files");
+                }
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "leftover files stay for now"),
         }
+    }
+
+    /// Deletes a leftover if it is still the app's. False when nothing is left to do.
+    fn must_keep_trying(&self, l: &Leftover) -> bool {
+        if !l.path.exists() {
+            return false;
+        }
+        if self.file_up_next().as_ref() == Some(&l.path) {
+            return true;
+        }
+        if !self.is_private(&l.path) {
+            // Someone else may have put a file there since.
+            match (l.audio, music_songfile::fingerprint(&l.path)) {
+                (Some(ours), Ok(now)) if ours == now => {}
+                (Some(_), Err(_)) => return true,
+                _ => {
+                    tracing::info!("left a file that isn't the app's");
+                    return false;
+                }
+            }
+        }
+        std::fs::remove_file(&l.path).is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound)
     }
 
     /// The saved file the player may open by itself for the next song. The one playing
@@ -891,6 +1344,35 @@ impl Engine {
             _ => None,
         }
     }
+}
+
+/// A song's file, just put in its place.
+struct Placed {
+    path: PathBuf,
+    audio: [u8; 32],
+}
+
+impl Placed {
+    /// Its size, and how to recognise it later.
+    fn proof(&self) -> Result<(u64, DownloadProof)> {
+        let (bytes, modified_ns) = stamp(&std::fs::metadata(&self.path)?);
+        let audio = self.audio;
+        Ok((
+            bytes,
+            DownloadProof {
+                audio,
+                bytes,
+                modified_ns,
+            },
+        ))
+    }
+}
+
+/// Size and last change (Unix ns). When neither changed, the file wasn't touched.
+fn stamp(m: &std::fs::Metadata) -> (u64, Option<u64>) {
+    let since = m.modified().ok();
+    let since = since.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok());
+    (m.len(), since.map(|d| d.as_nanos() as u64))
 }
 
 fn waiting() -> ExtraState {
@@ -920,6 +1402,7 @@ fn state_of<T>(looked: &Option<Result<Option<T>>>, bytes: impl Fn(&T) -> u64) ->
         Some(Ok(Some(v))) => ExtraState::Ready { bytes: bytes(v) },
         Some(Ok(None)) => missing(missing::NOT_FOUND),
         Some(Err(Error::Unsupported { .. })) => missing(missing::TURNED_OFF),
+        Some(Err(Error::NeedsWifi)) => missing(missing::NEEDS_WIFI),
         Some(Err(_)) => missing(missing::TRY_LATER),
     }
 }
@@ -979,7 +1462,7 @@ fn retag(from: &Path, to: &Path, tags: Option<&Tags>) -> Result<()> {
     if extension(from) == "webm" {
         music_songfile::webm_to_opus(from, to).map_err(bad)?;
     } else {
-        copy_whole(from, to)?;
+        copy_new(from, to)?;
     }
     if let Some(tags) = tags {
         music_songfile::write_tags(to, tags).map_err(bad)?;
@@ -994,72 +1477,66 @@ fn retag(from: &Path, to: &Path, tags: Option<&Tags>) -> Result<()> {
     Ok(())
 }
 
-/// Copies `from` into `dir` as `name.ext`, or `name (2).ext` when that is taken.
-fn place(from: &Path, dir: &Path, name: &str, ext: &str) -> std::io::Result<(PathBuf, u64)> {
-    std::fs::create_dir_all(dir)?;
-    let mut last = std::io::Error::from(std::io::ErrorKind::AlreadyExists);
-    for n in 1..=MAX_SAME_NAME {
-        let stem = if n == 1 {
-            name.to_owned()
-        } else {
-            format!("{name} ({n})")
-        };
-        let to = dir.join(format!("{stem}.{ext}"));
-        if to.exists() {
-            continue;
-        }
-        match replace(from, &to) {
-            Ok(bytes) => return Ok((to, bytes)),
-            Err(e) if e.kind() == std::io::ErrorKind::StorageFull => return Err(e),
-            // After a reinstall, Android hides files the old install made but still
-            // refuses their names: try the next one.
-            Err(e) => last = e,
-        }
-    }
-    Err(last)
+/// A file name nobody else has.
+fn temp_name(ext: &str) -> std::io::Result<String> {
+    let mut raw = [0u8; 16];
+    getrandom::fill(&mut raw).map_err(|e| std::io::Error::other(e.to_string()))?;
+    let random = u128::from_le_bytes(raw);
+    // Android checks the extension, so temporary files need an audio one too.
+    Ok(format!("{TEMP_PREFIX}{random:032x}.{ext}"))
 }
 
-/// Copies `from` over `to` in one step: `to` is never half written.
-fn replace(from: &Path, to: &Path) -> std::io::Result<u64> {
-    // Android checks the extension, so the temporary file needs an audio one too.
-    let part = to.with_extension(format!("part.{}", extension(to)));
-    let done = copy_whole(from, &part).and_then(|()| {
-        let bytes = std::fs::metadata(&part)?.len();
-        std::fs::rename(&part, to)?;
-        Ok(bytes)
-    });
-    if done.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    done
+fn is_empty(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() == 0)
 }
 
-fn copy_whole(from: &Path, to: &Path) -> std::io::Result<()> {
-    let copied = std::fs::copy(from, to)?;
-    if copied != std::fs::metadata(from)?.len() {
+/// Moves `temp` over the empty file `to` that took the name.
+fn fill(temp: &Path, to: &Path) -> std::io::Result<()> {
+    if !is_empty(to) {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    rename(temp, to)
+}
+
+/// Renames, waiting a moment on Windows, where that fails while something (a player, a
+/// virus scanner) has the file open.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut tries = if cfg!(windows) { 20 } else { 1 };
+    loop {
+        tries -= 1;
+        match std::fs::rename(from, to) {
+            Err(e) if tries > 0 && e.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
+}
+
+/// Copies `from` to `to`, which must not exist yet.
+fn copy_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    let mut source = std::fs::File::open(from)?;
+    let mut out = std::fs::File::create_new(to)?;
+    let copied = std::io::copy(&mut source, &mut out)?;
+    if copied != source.metadata()?.len() {
         return Err(std::io::Error::other("the copy came out short"));
     }
-    std::fs::File::options().write(true).open(to)?.sync_all()
+    out.sync_all()
 }
 
+/// Writes a file in the app's private folder in one step.
 fn write_whole(to: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let part = to.with_extension("part");
-    std::fs::write(&part, data)?;
-    std::fs::rename(&part, to)
-}
-
-/// Whether songs can be saved in `folder`, by saving one byte there.
-fn try_folder(folder: &Path) -> Result<()> {
-    std::fs::create_dir_all(folder)?;
-    let probe = folder.join("xendale-check.opus");
-    let renamed = folder.join("xendale-check-2.opus");
-    std::fs::write(&probe, b"x")?;
-    std::fs::rename(&probe, &renamed)?;
-    std::fs::remove_file(&renamed)?;
-    Ok(())
+    let part = to.with_file_name(temp_name("part")?);
+    let done = std::fs::File::create_new(&part)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, data))
+        .and_then(|()| rename(&part, to));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
 }
 
 #[cfg(test)]

@@ -43,7 +43,8 @@ struct Stored {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DataSaver {
     pub mode: DataSaverMode,
-    /// Songs are saved for offline use only on Wi-Fi. Separate from `mode`.
+    /// Songs, and what is saved with them, are fetched only on Wi-Fi. Separate from
+    /// `mode`.
     pub wifi_only_saves: bool,
     /// Data is being saved right now.
     pub active: bool,
@@ -88,18 +89,27 @@ impl Engine {
     }
 
     pub fn set_wifi_only_saves(&self, on: bool) -> Result<()> {
-        self.change_data_saver(|s| s.wifi_only_saves = on)
+        let held = self.may_save_now().is_err();
+        self.change_data_saver(|s| s.wifi_only_saves = on)?;
+        if held && self.may_save_now().is_ok() {
+            self.fetch_held_extras();
+        }
+        Ok(())
     }
 
     /// Tells the engine whether the device is on mobile data (or another limited
     /// connection). Devices that can't tell never call this and count as not.
     pub fn set_on_mobile_data(&self, on: bool) {
+        let held = self.may_save_now().is_err();
         self.with_quality_change(|| {
             self.inner
                 .data_saver
                 .on_mobile_data
                 .store(on, Ordering::Relaxed);
         });
+        if held && self.may_save_now().is_ok() {
+            self.fetch_held_extras();
+        }
     }
 
     /// Fails with [`Error::NeedsWifi`] when the listener saves songs only on Wi-Fi and

@@ -27,6 +27,17 @@ pub use schema::LATEST as SCHEMA_VERSION;
 /// Source ID of playlists made in this app.
 pub const LIBRARY_SOURCE: &str = "library";
 
+/// How to recognise a download's file as the app's own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct DownloadProof {
+    /// Fingerprint of the audio alone, so edited tags don't matter.
+    pub audio: [u8; 32],
+    /// Size and last change (Unix ns) when the audio was last checked. While both are
+    /// the same, the file needn't be read again to play or list it.
+    pub bytes: u64,
+    pub modified_ns: Option<u64>,
+}
+
 fn download_audio_key(track: &TrackId) -> String {
     format!("downloads.audio.{track}")
 }
@@ -841,12 +852,12 @@ impl Library {
         Ok(())
     }
 
-    /// Remembers the fingerprint of a download's audio. Goes with the download.
-    pub fn set_download_audio(&self, track: &TrackId, digest: &[u8; 32]) -> Result<()> {
-        self.set_setting(&download_audio_key(track), digest)
+    /// Remembers how to recognise a download's file. Goes with the download.
+    pub fn set_download_proof(&self, track: &TrackId, proof: &DownloadProof) -> Result<()> {
+        self.set_setting(&download_audio_key(track), proof)
     }
 
-    pub fn download_audio(&self, track: &TrackId) -> Result<Option<[u8; 32]>> {
+    pub fn download_proof(&self, track: &TrackId) -> Result<Option<DownloadProof>> {
         self.setting(&download_audio_key(track))
     }
 

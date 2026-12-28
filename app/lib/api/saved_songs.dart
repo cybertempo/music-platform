@@ -101,6 +101,7 @@ class SavedSongs {
             reason: switch (x.missing) {
               null => null,
               'waiting' => 'On its way',
+              'needs_wifi' => 'Waiting for Wi-Fi',
               'not_found' => 'Not found for this song',
               'turned_off' => 'Turned off in the app',
               _ => 'Couldn\'t be reached, will try again',

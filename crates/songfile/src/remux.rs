@@ -100,6 +100,23 @@ fn packet_samples(packet: &[u8]) -> Result<u32> {
     Ok(frames * tenths_of_ms * SAMPLES_PER_MS / 10)
 }
 
+/// [`audio_digest`], or the whole file's digest when its audio can't be told apart from
+/// the rest. Fails only when the file can't be read.
+pub fn fingerprint(path: &Path) -> Result<[u8; 32]> {
+    if let Ok(audio) = audio_digest(path) {
+        return Ok(audio);
+    }
+    let mut file = File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut part = vec![0; 64 * 1024];
+    loop {
+        match file.read(&mut part)? {
+            0 => return Ok(hash.finalize().into()),
+            n => hash.update(&part[..n]),
+        }
+    }
+}
+
 /// SHA-256 of the audio alone: the same before and after [`webm_to_opus`] and
 /// [`crate::write_tags`]. Knows WebM, Ogg Opus and M4A.
 pub fn audio_digest(path: &Path) -> Result<[u8; 32]> {
