@@ -190,9 +190,7 @@ void main() {
         expect(f.playback.current.entryId, ids[1]);
         f.failPlayback(ErrorCode.network);
         await mount(t, Luma(f, (_) => const SizedBox()).block(slot));
-        final retry = slot == Slot.mini
-            ? find.byTooltip('Retry')
-            : find.text('Retry');
+        final retry = find.byTooltip('Retry');
         await t.ensureVisible(retry);
         await t.pumpAndSettle();
         await t.tap(retry);
@@ -248,9 +246,7 @@ void main() {
         expect(find.text(explain(code)), findsOneWidget);
         if (code == ErrorCode.blocked_by_provider)
           expect(find.textContaining('Try mobile data'), findsOneWidget);
-        final button = slot == Slot.mini
-            ? find.byTooltip('Retry')
-            : find.text('Retry');
+        final button = find.byTooltip('Retry');
         await t.ensureVisible(button);
         await t.pumpAndSettle();
         await t.tap(button);
