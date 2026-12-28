@@ -18,6 +18,7 @@ pub mod registry;
 pub mod runtime;
 mod steps;
 mod taste;
+pub mod trouble;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -54,8 +55,12 @@ pub fn now_unix_ms() -> u64 {
 struct PlayState {
     state: PlaybackState,
     position_ms: u64,
-    /// Re-resolves attempted for the current entry after a Forbidden error.
+    /// Tries at getting over the current trouble, see `trouble.rs`.
     retries: u8,
+    /// Where the music was when the last of those tries began.
+    recovering_from: u64,
+    /// The length the player found, once it knows.
+    duration_ms: Option<u64>,
     /// How much of the current song was heard. See [`Heard`].
     heard: Heard,
     /// Playback intent. Every selection, skip, stop and removal bumps it; slow work
@@ -134,6 +139,7 @@ struct Inner {
     /// Why the library on disk couldn't be opened, if it couldn't (audit M12).
     library_problem: Mutex<Option<String>>,
     media: media::Media,
+    journal: trouble::Journal,
     bus: EventBus,
     queue: Mutex<Queue>,
     play: Mutex<PlayState>,
@@ -211,6 +217,7 @@ impl Engine {
         let (player_tx, rx) = mpsc::unbounded_channel();
         let engine = Self {
             inner: Arc::new(Inner {
+                journal: trouble::Journal::new(&env.data_dir),
                 media: media::Media::new(env.cache_dir.clone()),
                 env,
                 registry: Arc::new(registry),
@@ -222,6 +229,8 @@ impl Engine {
                     state: PlaybackState::Idle,
                     position_ms: 0,
                     retries: 0,
+                    recovering_from: 0,
+                    duration_ms: None,
                     heard: Heard::default(),
                     generation: 0,
                     resume_at: None,
@@ -371,6 +380,12 @@ impl Engine {
     /// `Loading`) and is announced with [`EngineEvent::PlaybackFailed`].
     pub async fn play_entry(&self, entry: QueueEntryId, start_ms: u64) -> Result<()> {
         let decision = self.decide(|q, p| {
+            let failed =
+                p.state == PlaybackState::Error && q.current().is_some_and(|e| e.id == entry);
+            let start_ms = match p.resume_at {
+                Some(at) if failed && start_ms == 0 => at,
+                _ => start_ms,
+            };
             q.set_current(entry).is_ok().then(|| {
                 let r = p.request();
                 p.land(r);
@@ -474,8 +489,14 @@ impl Engine {
         Ok(())
     }
 
-    /// The song can't be played, so playback ends in `Error`.
+    /// The song can't be played, so playback ends in `Error`. Playing it again goes on
+    /// from the same place.
     fn fail(&self, p: &mut PlayState, track: &TrackId, error: Error) {
+        self.note(track, &format!("gave up: {error}"));
+        p.resume_at = Some(p.position_ms);
+        if self.unload(p) {
+            self.send(PlayerCommand::Pause);
+        }
         p.state = PlaybackState::Error;
         self.emit(EngineEvent::PlaybackStateChanged {
             state: PlaybackState::Error,
@@ -672,7 +693,12 @@ impl Engine {
         });
     }
     pub fn seek(&self, position_ms: u64) {
-        lock(&self.inner.play).heard.interrupted();
+        let mut p = lock(&self.inner.play);
+        p.heard.interrupted();
+        if p.loaded && p.loading {
+            // The stream broke and is being loaded again; it starts there.
+            p.position_ms = position_ms;
+        }
         self.send(PlayerCommand::Seek { position_ms });
     }
 
@@ -919,6 +945,9 @@ impl Engine {
                     if p.loading || (entry.is_some() && entry != q.current().map(|e| e.id)) {
                         return Ok(()); // late event from a previous track
                     }
+                    if p.state == PlaybackState::Error && !p.loaded {
+                        return Ok(()); // The failed player winding down isn't a pause.
+                    }
                     p.state = state;
                     if state != PlaybackState::Playing {
                         p.heard.interrupted();
@@ -941,6 +970,11 @@ impl Engine {
                         return Ok(());
                     }
                     p.position_ms = position_ms;
+                    if p.retries > 0
+                        && position_ms >= p.recovering_from + trouble::RECOVERED_AFTER_MS
+                    {
+                        p.retries = 0;
+                    }
                     let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
                     let playing = p.state == PlaybackState::Playing;
                     let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
@@ -964,10 +998,22 @@ impl Engine {
                     None => {}
                 }
             }
+            PlayerEvent::Duration { entry, duration_ms } => {
+                let q = lock(&self.inner.queue);
+                let mut p = lock(&self.inner.play);
+                if !p.loading && q.current().map(|e| e.id) == Some(entry) {
+                    p.duration_ms = Some(duration_ms);
+                }
+            }
+            PlayerEvent::Ended { entry } if self.cut_off(entry) => {
+                self.recover(entry, PlayerErrorKind::Network, "stream cut off".into())
+                    .await?;
+            }
             PlayerEvent::Ended { entry } => {
                 let decision = self.decide(|q, p| {
                     // Only once, and not for a song that isn't the one playing any more.
-                    if !p.loaded || q.current().map(|e| e.id) != Some(entry) {
+                    // While it is being loaded again, that was the broken stream.
+                    if !p.loaded || p.loading || q.current().map(|e| e.id) != Some(entry) {
                         return None;
                     }
                     Some(after_end(q, p))
@@ -980,38 +1026,12 @@ impl Engine {
                 entry: Some(entry),
                 kind,
                 message,
-            } if self.is_playing(entry) => {
-                // Expired URL, dropped connection or an unknown hiccup: look the
-                // stream up again once and resume where we were. A file that
-                // can't be decoded won't get better, so that fails straight away.
-                let (token, track, pos) = {
-                    let q = lock(&self.inner.queue);
-                    let mut p = lock(&self.inner.play);
-                    let Some(track) = q.current().filter(|e| e.id == entry && p.loaded) else {
-                        return Ok(());
-                    };
-                    let track = track.track.id.clone();
-                    p.retries += 1;
-                    if kind == PlayerErrorKind::Decode || p.retries > 1 {
-                        tracing::warn!(%track, ?kind, %message, "player error; giving up");
-                        self.fail(&mut p, &track, player_error(kind, message));
-                        return Ok(());
-                    }
-                    // Same intent, so no new generation: a skip during the re-resolve
-                    // supersedes it.
-                    (self.token(&p), track, p.position_ms)
-                };
-                tracing::info!(%track, ?kind, %message, "player error; retrying once");
-                let prepared = self.prepare(&track).await;
-                self.commit_load(token, entry, &track, prepared, pos)
-                    .await?;
-            }
+            } if self.is_playing(entry) => self.recover(entry, kind, message).await?,
             PlayerEvent::Error { message, .. } => {
                 // About an entry that isn't playing (a preload): not worth a
                 // message, the real load will report its own failure.
                 tracing::debug!(%message, "player error for another entry");
             }
-            _ => {}
         }
         Ok(())
     }
@@ -1034,6 +1054,7 @@ impl Engine {
         p.generation += 1;
         p.position_ms = 0;
         p.retries = 0;
+        p.duration_ms = None;
         p.heard = Heard::default();
         {
             let mut pre = lock(&self.inner.preload);

@@ -151,4 +151,10 @@ void main() {
     await says(over);
     expect(engine.heard.last, PlayerEventDto.ended(entryId: a));
   });
+
+  test('the kind of connection comes from the network card names', () {
+    expect(connectionKind([]), 'no connection');
+    expect(connectionKind(['lo', 'wlan0', 'tun0']), 'Wi-Fi + VPN');
+    expect(connectionKind(['rmnet_data1', 'rmnet_data2']), 'mobile data');
+  });
 }

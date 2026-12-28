@@ -180,6 +180,13 @@ impl Media {
         Ok(asset)
     }
 
+    /// Why the last stream broke, if that was within the last minute.
+    pub(crate) fn recent_problem(&self) -> Option<String> {
+        self.proxy
+            .get()?
+            .recent_problem(std::time::Duration::from_secs(60))
+    }
+
     /// Registers `asset` for `role`, revoking whatever held that role before.
     pub(crate) async fn serve(&self, role: HandleRole, asset: Arc<Asset>) -> Result<String> {
         let proxy = self

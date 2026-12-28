@@ -14,7 +14,7 @@ class MediaKitBackend implements PlayerBackend {
       _player.stream.playing.listen((_) => _emitState()),
       _player.stream.buffering.listen((_) => _emitState()),
       _player.stream.completed.listen((_) => _emitState()),
-      _player.stream.error.listen((e) => _events.add(BackendError(e, forbidden: _looksForbidden(e)))),
+      _player.stream.error.listen((e) => _events.add(BackendError(e, forbidden: _looksForbidden(e), network: _looksNetwork(e)))),
     ]);
   }
 
@@ -23,6 +23,10 @@ class MediaKitBackend implements PlayerBackend {
   final _subs = <StreamSubscription<Object?>>[];
 
   NativePlayer get _mpv => _player.platform as NativePlayer;
+
+  /// A stream that couldn't be opened or read. mpv logs the connection's error and then
+  /// its own.
+  static bool _looksNetwork(String e) => e.startsWith('tcp:') || e.startsWith('Failed to open http');
 
   static bool _looksForbidden(String e) => e.contains('403') || e.contains('410') || e.contains('Forbidden');
 

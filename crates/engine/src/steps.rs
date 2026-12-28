@@ -118,6 +118,7 @@ impl Engine {
         p.position_ms = start_ms;
         p.resume_at = None;
         p.retries = 0;
+        p.duration_ms = None;
         p.heard = Heard::default();
         p.loading = true;
         if self.unload(p) {
@@ -191,7 +192,8 @@ impl Engine {
     /// Claims the next move for when `what` is there. A song still playing plays on.
     fn fetch_first(&self, p: &mut PlayState, what: Refill) -> Decision {
         p.generation += 1;
-        p.loading = !p.loaded;
+        // Also while a broken stream is being loaded again: that is over now.
+        p.loading |= !p.loaded;
         if p.loading {
             p.state = PlaybackState::Loading;
             self.emit(EngineEvent::PlaybackStateChanged {
@@ -215,7 +217,7 @@ impl Engine {
 
     /// Whatever the player still has is not what the listener wants any more. True if it had
     /// something.
-    fn unload(&self, p: &mut PlayState) -> bool {
+    pub(crate) fn unload(&self, p: &mut PlayState) -> bool {
         let loaded = std::mem::take(&mut p.loaded);
         if loaded {
             let mut pre = lock(&self.inner.preload);
