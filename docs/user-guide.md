@@ -3,7 +3,7 @@
 Xendale plays music from YouTube Music and from the files on your phone, with no ads and no
 account. This guide is for the Android app, version 0.1.1.
 
-The [changelog](../CHANGELOG.md) lists what each version adds, and [Feature status](status.md) shows what is still to come.
+Parts marked **(next update)** are merged but not released yet. The [changelog](../CHANGELOG.md) lists what each version adds, and [Feature status](status.md) shows what is still to come.
 
 - [Install](#install)
 - [Update](#update)
@@ -37,9 +37,9 @@ Music without extra tools set up by hand, so treat them as not ready.
 
 ## Update
 
-The app looks for a new version each time it starts. A dot on **Settings** means there is one.
+The app looks for a new version each time it starts. A dot on the **Settings** gear means there is one.
 
-1. Open **Settings**. **App updates** is at the top.
+1. Tap the **Settings** gear at the top right. The update is at the top. Tap it to see the details in a sheet.
 2. Tap **Update**. The app downloads the new version, checks it, and opens Android's installer.
 3. Confirm. The first time, Android asks you to let Xendale install apps.
 
@@ -52,8 +52,8 @@ Your likes, history, saved songs and settings stay.
 
 ## Find and play music
 
-The bar at the bottom has **Home**, **Search**, **Queue**, **Library**, **Downloads** and
-**Settings**. The song that is playing sits just above it.
+The bar at the bottom has five tabs: **Home**, **Search**, **Queue**, **Library** and **Downloads**.
+**Settings** is the gear at the top right of each page, and **Back** is at the top left. The small player sits just above the tabs.
 
 **Home** shows what you played recently, the songs you liked, and charts and new releases from
 YouTube Music. Pull down to refresh.
@@ -67,10 +67,10 @@ at 69% familiar.
 added. The buttons under the box narrow the results to one kind. Tapping a song plays it and
 queues the other results after it.
 
-**The song screen.** Tap the song above the bottom bar to open it. From there you can seek, jump
+**The song screen.** Tap the mini player above the tabs to open it. From there you can seek, jump
 ten seconds back or forward, like the song, save it, and open its lyrics, tuning and queue.
 
-Swipe up on the small player to open the song screen, and drag down to close it.
+Swipe up on the mini player to open the song screen, and drag down to close it.
 Tap the output name at the top for the volume. The three dots lead to the song's details, album
 and artist.
 
@@ -175,7 +175,7 @@ the level is safe.
 
 ## Colours
 
-**Settings**, then **Appearance**, has 20 colours. You can also choose your own. If
+**Settings**, then **Appearance**, has 20 colours. You can also choose your own. Drag the handle at the top of the picker down to close it. If
 it would make text hard to read, the app lightens it slightly.
 
 ## When something goes wrong
@@ -205,5 +205,6 @@ report before posting it there. The app never sends it by itself.
 - Sleep timer, private mode, and viewing or clearing your listening history.
 - Android Auto, casting, and playing across several devices.
 - Back up your library or move it to another phone.
+- Waves, a slow swell in the music's volume for workouts. It is planned. **Settings**, then **Passages & Waves**, shows its status.
 
 [Feature status](status.md) shows which of these are already being worked on.

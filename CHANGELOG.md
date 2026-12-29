@@ -7,6 +7,11 @@ requests.
 
 Merged after 0.1.1 and waiting for the next version.
 
+### Changed
+
+- Five tabs at the bottom of the phone, a mini player above them, and Settings through the gear icon at the top right. Settings is grouped, and update details open in a sheet. (#78)
+- The workout pulse controls are called Waves. (#78)
+
 ### Fixed
 
 - A saved song that is damaged while it plays is no longer played from the damaged part. That part is fetched again. (#76)
@@ -14,6 +19,8 @@ Merged after 0.1.1 and waiting for the next version.
 - A recovery that is dropped half-way no longer leaves the song loading for ever. (#76)
 - Pressing Pause and then Play while more songs are fetched no longer forgets the next song. (#76)
 - Old reports from the player, such as an old "ended", a repeated "next song", an old position or an old error, no longer change the song that is playing now. (#76)
+- Settings no longer goes blank below a section after you come back from an inner page or another tab. (#79)
+- The app no longer closes by itself when Android closes its main window while the music plays on. Play works after reopening the app. Crash reports show the right version number. (#80)
 
 ## 0.1.1 (29 December 2026)
 

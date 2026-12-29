@@ -76,6 +76,7 @@
 | Updates from inside the app | Released |
 | Crash reports you copy yourself | Released |
 | 20 colours | Released |
+| Five tabs and a mini player on the phone, a grouped Settings with the gear icon, Back on the left | Next update |
 | Your own colour | Released |
 | App icon | Released |
 | Crash reports that name the part that failed | Released |
@@ -87,6 +88,7 @@
 
 Merged on main after 0.1.1, for the next version:
 
+- Five tabs at the bottom of the phone, a mini player above them, Settings through the gear icon, and the workout pulse controls renamed to Waves ([PR 78](https://github.com/cybertempo/music-platform/pull/78)). Not released yet.
 - Settings no longer goes blank below a section after you come back from an inner page or another tab
   ([PR 79](https://github.com/cybertempo/music-platform/pull/79)). Not released yet.
 - Fixes for damaged cached songs, ends during a retry, dropped retries and late player reports
