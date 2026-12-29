@@ -83,6 +83,13 @@ If the saved value can't be read, music starts at 30%.
 The hearing check's beeps are separate from the music volume, because the check needs known levels. They
 get a fixed limit of their own, about 85 dB by estimate.
 
+## A decode error during a recovery doesn't end it
+
+*December 2026.* While a broken song is being loaded again, the player can still report that it can't
+decode the old stream. That error is about the stream being replaced, so the recovery goes on. If the
+new stream can't be decoded either, its own error stops playback at once. An audit listed this as a
+fault. It was kept on purpose and has a test in `crates/engine/tests/recovery_races.rs`.
+
 ## A saved song is shared once, when it is finished
 
 *December 2026. Being built.* Saved songs will go to `Music/Xendale`, a folder other apps can write to.
@@ -91,7 +98,8 @@ or delete a file that wasn't the app's. So a song is now finished in private sto
 once. After that the app touches it only when the listener asks.
 
 This has costs. A crash in the middle of the copy may leave an incomplete file behind, because the app
-doesn't delete a file it can't prove it made. A save can take up to 10 seconds longer while it waits for
+doesn't delete a file it can't prove it made. The song is then saved again under the next free name, such
+as "Name (2)". A save can take up to 10 seconds longer while it waits for
 the cover or lyrics. Lyrics found later show in the app, and go into the file only if the listener
 chooses to change songs they already have.
 
