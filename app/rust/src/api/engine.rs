@@ -125,6 +125,9 @@ fn forward_player_commands(mut cmds: PlayerCommands) {
 /// the previous listener.
 pub fn player_commands(sink: StreamSink<PlayerCommandDto>) {
     *PLAYER_SINK.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    if let Ok(engine) = engine() {
+        engine.player_replaced();
+    }
 }
 
 /// Engine events for the UI. If the engine isn't started the stream just closes.
