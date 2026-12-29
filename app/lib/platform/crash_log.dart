@@ -3,13 +3,18 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'tombstone.dart';
+
 /// Keeps what the app needs for a crash report, on the device only:
 /// Dart errors (written here), Rust panics (written by the engine), Java crashes
 /// and Android's own record of why the app last closed (from the host).
 /// Nothing is sent anywhere. The listener copies the report and pastes it
 /// themselves.
 class CrashLog {
-  CrashLog(this.dir);
+  CrashLog(this.dir, {bool? android})
+    : _android = android ?? Platform.isAndroid;
+
+  final bool _android;
 
   /// `<app support>/crash`, shared with the engine and the Android host.
   final Directory dir;
@@ -46,8 +51,9 @@ class CrashLog {
     }
   }
 
-  /// Everything recorded, newest first.
-  Future<List<CrashEntry>> entries() async {
+  /// Everything recorded, newest first. [details] adds what happened inside
+  /// native crashes: megabytes to read, so only for the report, not every start.
+  Future<List<CrashEntry>> entries({bool details = false}) async {
     final out = <CrashEntry>[];
     for (final (name, kind) in const [
       ('dart-last.txt', 'App error'),
@@ -59,7 +65,7 @@ class CrashLog {
       final e = CrashEntry.parse(kind, f.readAsStringSync());
       if (e != null) out.add(e);
     }
-    if (Platform.isAndroid) {
+    if (_android) {
       try {
         final exits =
             await _channel.invokeListMethod<Map<Object?, Object?>>(
@@ -67,17 +73,17 @@ class CrashLog {
             ) ??
             const [];
         for (final x in exits) {
+          final ms = (x['timeMs'] as num?)?.toInt() ?? 0;
           out.add(
             CrashEntry(
-              kind: switch (x['kind']) {
-                'native' => 'Closed unexpectedly (native crash)',
-                'not_responding' => 'Stopped responding',
-                _ => 'Closed unexpectedly',
-              },
-              timeMs: (x['timeMs'] as num?)?.toInt() ?? 0,
+              kind: exitKind(x['kind'] as String?),
+              timeMs: ms,
+              expected: _isExpected(x),
               text: [
-                ?x['description'] as String?,
-                ?x['trace'] as String?,
+                if (x['description'] case final String d) d,
+                _exitFacts(x),
+                if (x['trace'] case final String t) t,
+                if (details && x['kind'] == 'native') await _tombstone(ms),
               ].join('\n'),
             ),
           );
@@ -88,6 +94,43 @@ class CrashLog {
     }
     out.sort((a, b) => b.timeMs.compareTo(a.timeMs));
     return out;
+  }
+
+  /// Ends of the app that aren't a problem: the listener closed or updated it, or
+  /// Android cleared it away while it sat unused in the background.
+  static bool _isExpected(Map<Object?, Object?> x) => switch (x['kind']) {
+    'exit_self' || 'user' || 'user_stopped' || 'app_updated' => true,
+    'java' || 'native' || 'not_responding' || 'start_failed' => false,
+    _ => (x['importance'] as num? ?? 0) >= _importanceCached,
+  };
+
+  /// ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED: not playing, not shown.
+  static const _importanceCached = 400;
+
+  /// What happened inside a native crash. The report must say when that is
+  /// missing, or an incomplete one reads as a complete one.
+  Future<String> _tombstone(int timeMs) async {
+    try {
+      final bytes = await _channel.invokeMethod<Uint8List>('tombstone', {
+        'timeMs': timeMs,
+      });
+      if (bytes == null) return 'Android kept no details of this crash.';
+      final text =
+          tombstoneText(bytes) ?? 'Details unreadable (${bytes.length} bytes).';
+      // The crashed thread comes first, so a cut costs only the idle ones, and
+      // earlier crashes still fit in the report.
+      return text.length > maxEntry ? text.substring(0, maxEntry) : text;
+    } on Object catch (e) {
+      return 'Details unavailable: $e';
+    }
+  }
+
+  /// Numbers that tell a low-memory or battery kill from a crash.
+  static String _exitFacts(Map<Object?, Object?> x) {
+    int n(String k) => (x[k] as num?)?.toInt() ?? 0;
+    return 'reason ${n('reason')}, status ${n('status')}, '
+        'importance ${n('importance')}, '
+        'memory ${n('pssKb') ~/ 1024} MB (resident ${n('rssKb') ~/ 1024} MB)';
   }
 
   /// Forget everything recorded (after the listener has shared it).
@@ -102,16 +145,38 @@ class CrashLog {
   }
 }
 
+/// Why Android says the app's process ended (see CrashChannel.kt).
+String exitKind(String? kind) => switch (kind) {
+  'java' => 'Closed unexpectedly',
+  'native' => 'Closed unexpectedly (native crash)',
+  'not_responding' => 'Stopped responding',
+  'low_memory' => 'Closed by Android: the phone ran low on memory',
+  'resource_use' => 'Closed by Android: too much battery or processor use',
+  'signal' => 'Closed by the phone (killed)',
+  'dependency_died' => 'Closed by Android: something it relied on stopped',
+  'start_failed' => 'Failed to start',
+  'exit_self' => 'Closed itself',
+  'permission_change' => 'Closed by Android: a permission changed',
+  'user' || 'user_stopped' => 'Closed by you',
+  'freezer' => 'Closed by Android while paused in the background',
+  'app_updated' => 'Closed to install an update',
+  _ => 'Closed by the phone',
+};
+
 @immutable
 class CrashEntry {
   const CrashEntry({
     required this.kind,
     required this.timeMs,
     required this.text,
+    this.expected = false,
   });
   final String kind;
   final int timeMs;
   final String text;
+
+  /// Closed on purpose: worth a line in the report, not shown as a crash.
+  final bool expected;
 
   /// Files written as `time=<ms>` on the first line, then the details.
   static CrashEntry? parse(String kind, String raw) {

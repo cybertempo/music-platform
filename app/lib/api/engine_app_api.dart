@@ -56,7 +56,7 @@ class EngineAppApi implements AppApi {
   final Duration searchPause;
 
   /// What the crash recorder kept (see CrashLog). Null: diagnostics unsupported.
-  final Future<List<CrashEntry>> Function()? crashEntries;
+  final Future<List<CrashEntry>> Function({bool details})? crashEntries;
 
   /// Hands the crash report to the listener: copy on the phone, a save dialog on
   /// desktop. Returns false if they cancel. The report never leaves the device
@@ -370,6 +370,10 @@ class EngineAppApi implements AppApi {
   final _albums = <String, Value<Album?>>{};
   final _lyrics = <String, Value<Lyrics>>{};
   final _lyricsAsked = <String>{};
+
+  /// Goes up when lyrics are turned on or off. A lookup from before that has nothing to
+  /// say any more, whether it found something or failed.
+  int _lyricsRound = 0;
   final _lyricsFailed = <String, ({int count, DateTime retryAt})>{};
 
   /// The wait after a track's first failed lyrics lookup; it doubles with each
@@ -1285,6 +1289,7 @@ class EngineAppApi implements AppApi {
   void setLyrics(bool on) {
     port.setLyricsEnabled(on);
     publishFeatures();
+    _lyricsRound++;
     _lyricsAsked.clear();
     _lyricsFailed.clear();
     for (final MapEntry(key: id, value: v) in _lyrics.entries) {
@@ -1525,9 +1530,12 @@ class EngineAppApi implements AppApi {
   get diagnostics => diagnosticsValue;
 
   /// One line per recorded crash, newest first; one passing line when none.
-  Future<List<CrashEntry>> refreshDiagnostics() async {
+  Future<List<CrashEntry>> refreshDiagnostics({bool details = false}) async {
     final read = crashEntries;
-    final entries = read == null ? const <CrashEntry>[] : await read();
+    final entries = read == null
+        ? const <CrashEntry>[]
+        : await read(details: details);
+    final crashes = entries.where((e) => !e.expected);
     if (read == null && libraryProblem == null) return entries;
     diagnosticsValue.set(
       Supported(
@@ -1537,10 +1545,10 @@ class EngineAppApi implements AppApi {
               pass: false,
               detail: 'Library couldn\'t be opened; changes aren\'t kept ($p)',
             ),
-          ...entries.isEmpty
+          ...crashes.isEmpty
               ? [(pass: true, detail: 'No crashes recorded')]
               : [
-                  for (final e in entries)
+                  for (final e in crashes)
                     (
                       pass: false,
                       detail:
@@ -1599,15 +1607,17 @@ class EngineAppApi implements AppApi {
     final failed = _lyricsFailed[trackId];
     if (failed != null && DateTime.now().isBefore(failed.retryAt)) return v;
     if (_lyricsAsked.add(trackId)) {
+      final round = _lyricsRound;
       port
           .lyrics(trackId)
           .then(
             (d) {
+              if (round != _lyricsRound) return;
               _lyricsFailed.remove(trackId);
-              // Lyrics may have been turned off while this was being looked up.
-              if (_lyricsAsked.contains(trackId)) v.set(lyricsView(d));
+              v.set(lyricsView(d));
             },
             onError: (Object _) {
+              if (round != _lyricsRound) return;
               _lyricsAsked.remove(trackId);
               final count = (_lyricsFailed[trackId]?.count ?? 0) + 1;
               var wait = lyricsRetryBase * (1 << (count - 1).clamp(0, 16));

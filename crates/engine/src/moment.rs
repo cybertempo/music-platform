@@ -387,6 +387,7 @@ impl Engine {
     /// Turns the mode on for a short description and plays. If the words mean nothing or
     /// no songs can be found, nothing changes and the current music goes on.
     pub async fn start_moment_from_words(&self, text: &str) -> Result<()> {
+        let request = self.request();
         let turn = self.moment_on()?;
         let m = Moment::understand(text)
             .ok_or_else(|| Error::invalid("name a mood, a style, a language or an artist"))?;
@@ -408,7 +409,9 @@ impl Engine {
             q.append_picks(with_reason(&m.text, songs));
             // The moment goes on until it is turned off.
             q.set_end_behaviour(None, EndBehaviour::Radio)?;
-            (q.current().map(|e| e.id), q.revision())
+            let first = q.current().map(|e| e.id);
+            let first = first.map(|e| self.claim(&mut q, e, request)).transpose()?;
+            (first, q.revision())
         };
         *lock(&self.inner.moment.fetched) = Fetched {
             lists: Some(lists),
@@ -417,7 +420,7 @@ impl Engine {
         self.emit(EngineEvent::QueueUpdated { revision: rev });
         if let Some(first) = first {
             // The mode is on either way: a song that won't play is announced by itself.
-            if let Err(e) = self.play_continuing(first).await {
+            if let Err(e) = self.play(first).await {
                 tracing::warn!(error = %e, "the moment's first song didn't play");
             }
         }
@@ -429,6 +432,7 @@ impl Engine {
     /// and the next song they play is the first pick. Picking the song that is playing
     /// lets it play on.
     pub async fn start_moment_from_songs(&self, ids: &[TrackId]) -> Result<()> {
+        let request = self.request();
         let turn = self.moment_on()?;
         let mut songs = Vec::new();
         for id in ids.iter().take(MAX_PICKS) {
@@ -457,14 +461,16 @@ impl Engine {
             self.replace_queue(&mut q, active, plays_on)?;
             q.append(songs.split_off(usize::from(plays_on)));
             q.set_end_behaviour(None, EndBehaviour::Radio)?;
-            (q.current().map(|e| e.id), plays_on, q.revision())
+            let first = q.current().map(|e| e.id).filter(|_| !plays_on);
+            let first = first.map(|e| self.claim(&mut q, e, request)).transpose()?;
+            (first, plays_on, q.revision())
         };
         self.forget_fetched();
         self.emit(EngineEvent::QueueUpdated { revision: rev });
         if plays_on {
             self.after_queue_change();
         } else if let Some(first) = first
-            && let Err(e) = self.play_continuing(first).await
+            && let Err(e) = self.play(first).await
         {
             tracing::warn!(error = %e, "the moment's first song didn't play");
         }

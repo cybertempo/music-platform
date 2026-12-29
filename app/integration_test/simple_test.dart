@@ -86,6 +86,12 @@ class _SilentBackend implements PlayerBackend {
   @override
   Stream<BackendEvent> get events => const Stream.empty();
   @override
+  BackendStateChanged get state => const BackendStateChanged(
+    playing: false,
+    buffering: false,
+    completed: false,
+  );
+  @override
   Future<void> open(
     String url, {
     Map<String, String> headers = const {},

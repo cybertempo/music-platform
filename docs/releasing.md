@@ -4,7 +4,8 @@ Installed apps check this repository's GitHub Releases once per launch (and on
 "Check for updates"). When a newer version exists they show "Update available":
 
 - **Android**: tapping Update downloads the APK, checks it against the release's
-  published SHA-256 and hands it to Android's installer, which asks the user to
+  published SHA-256, checks that it is a newer version of this app signed by the same
+  owner, and hands it to Android's installer, which asks the user to
   confirm. Android only accepts it if it is signed with the same key as the
   installed app, so likes, history and settings stay.
 - **macOS / Windows**: Update opens the release page to download the new version.
@@ -83,7 +84,11 @@ commit the key or paste it anywhere else.
    provenance attestation (`gh attestation verify <file> -R cybertempo/music-platform`).
 3. Apps pick it up the next time they start.
 
-Versions must always go up. To roll back, publish the old code under a higher
+Versions must always go up, counting beta versions: after `1.3.0-beta.1`, the next one is
+`1.3.0-beta.2` or higher, not `1.2.1`. The workflow refuses anything else, because phones
+that already have a later build couldn't install it. If it says that something was
+released after the run was created, start a new run instead of running the old one again.
+To roll back, publish the old code under a higher
 version number.
 
 The first release has to be installed by hand (uninstall the test build first,

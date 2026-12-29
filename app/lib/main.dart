@@ -21,6 +21,7 @@ import 'platform/beep_player.dart';
 import 'platform/media_session.dart';
 import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
+import 'platform/system_back.dart';
 import 'update/updater.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
@@ -28,7 +29,7 @@ import 'src/rust/api/dto.dart';
 import 'src/rust/api/engine.dart' show engineVersion, startEngine;
 import 'src/rust/frb_generated.dart';
 
-const appName = 'MusicPlatform';
+const appName = 'Xendale';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -74,10 +75,12 @@ Future<void> main() async {
   // Each output has its own headphone tuning. Desktop counts as one output for now.
   if (Platform.isAndroid) {
     final outputs = SystemOutputEvents();
-    unawaited(OutputWatcher(outputs, api.playback, api.setOutput).refresh());
+    // First, so it hears of a change before the engine switches to the new output: what
+    // was played until then belongs to the old one.
     if (api.has('loudness_warning')) {
       LoudnessWatcher(outputs, api.playback, api.onLoudness);
     }
+    unawaited(OutputWatcher(outputs, api.playback, api.setOutput).refresh());
   } else {
     api.setOutput((id: 'device', name: 'This device', kind: 'speaker'));
   }
@@ -183,15 +186,37 @@ Set<UiCapability> capabilities(bool Function(String feature) has) => {
   if (has('recommendations')) UiCapability.mixRatio,
 };
 
-class MusicApp extends StatelessWidget {
+class MusicApp extends StatefulWidget {
   const MusicApp({super.key, required this.api});
   final EngineAppApi api;
+
+  @override
+  State<MusicApp> createState() => _MusicAppState();
+}
+
+class _MusicAppState extends State<MusicApp> {
+  final back = SystemBack();
+
+  @override
+  void initState() {
+    super.initState();
+    back.attach();
+  }
+
+  @override
+  void dispose() {
+    back.detach();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: appName,
     debugShowCheckedModeBanner: false,
     theme: skin(Brightness.dark),
-    home: LumaShell(Luma(api, artwork, capabilities: capabilities(api.has))),
+    onNavigationNotification: back.onNavigation,
+    home: LumaShell(
+      Luma(widget.api, artwork, capabilities: capabilities(widget.api.has)),
+    ),
   );
 }

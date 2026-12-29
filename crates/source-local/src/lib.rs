@@ -51,6 +51,42 @@ struct Index {
     order: Vec<TrackId>,
 }
 
+impl Entry {
+    fn new(path: &Path, track: Track, lyrics: Option<String>) -> Self {
+        let haystack = [
+            track.title.as_str(),
+            &track.artist_line(),
+            track.album.as_ref().map_or("", |a| a.title.as_str()),
+            path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
+        ]
+        .join(" ")
+        .to_lowercase();
+        Self {
+            path: path.to_path_buf(),
+            track,
+            lyrics,
+            haystack,
+        }
+    }
+}
+
+impl Index {
+    /// Puts what is at `path` now in the place of `old`.
+    fn replace(&mut self, old: &TrackId, path: &Path, new: Option<(Track, Option<String>)>) {
+        self.entries.remove(old);
+        let at = self.order.iter().position(|id| id == old);
+        self.order.retain(|id| id != old);
+        if let Some((track, lyrics)) = new
+            && !self.entries.contains_key(&track.id)
+        {
+            let at = at.unwrap_or(self.order.len());
+            self.order.insert(at, track.id.clone());
+            self.entries
+                .insert(track.id.clone(), Entry::new(path, track, lyrics));
+        }
+    }
+}
+
 /// What a scan found.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScanReport {
@@ -212,6 +248,7 @@ impl LocalSource {
         LocalResolver {
             source: self.id.clone(),
             index: Arc::clone(&self.index),
+            art_dir: self.art_dir.clone(),
         }
     }
 }
@@ -220,9 +257,44 @@ impl LocalSource {
 ///
 /// The location is the file's path, which the player opens directly (the same as a
 /// saved download). It runs before every network resolver.
+#[derive(Clone)]
 pub struct LocalResolver {
     source: SourceId,
     index: Arc<RwLock<Index>>,
+    art_dir: PathBuf,
+}
+
+impl LocalResolver {
+    /// The file was put in place of the one that was scanned. Unless it is the same song
+    /// with its tags edited, it is another one: it gets its own entry, and `track` is gone.
+    fn still_the_same(&self, track: &TrackId, path: &Path) -> Result<bool> {
+        if fingerprint(path)? == track.local() {
+            return Ok(true);
+        }
+        let read = read_track(&self.source, path, &self.art_dir);
+        let mut index = self.index.write().map_err(|_| poisoned())?;
+        let Some(old) = index.entries.get(track).filter(|e| e.path == path) else {
+            return Ok(false); // Scanned again meanwhile.
+        };
+        if let Ok((new, _)) = &read
+            && same_song(&old.track, new, path)
+        {
+            return Ok(true);
+        }
+        tracing::info!(%track, "the file is another song now");
+        index.replace(track, path, read.ok());
+        Ok(false)
+    }
+}
+
+/// Whether `new` looks like `old` after its tags were edited: it lasts exactly as long, and
+/// kept its title or its artists. A title that is only the file's name says nothing.
+fn same_song(old: &Track, new: &Track, path: &Path) -> bool {
+    let named = path.file_stem().and_then(|s| s.to_str()) != Some(new.title.as_str());
+    old.duration_ms.is_some()
+        && old.duration_ms == new.duration_ms
+        && ((named && old.title == new.title)
+            || (!new.artists.is_empty() && old.artists == new.artists))
 }
 
 #[async_trait]
@@ -245,15 +317,20 @@ impl StreamResolver for LocalResolver {
             index.entries.get(track).map(|e| e.path.clone())
         }
         .ok_or_else(|| Error::not_found("local track"))?;
+        let gone =
+            || Error::not_found("local file (moved, replaced or deleted since the last scan)");
         // The file may have been moved or deleted since the last scan.
         let len = match tokio::fs::metadata(&path).await {
             Ok(m) if m.is_file() => m.len(),
-            _ => {
-                return Err(Error::not_found(
-                    "local file (moved or deleted since the last scan)",
-                ));
-            }
+            _ => return Err(gone()),
         };
+        let (me, id, file) = (self.clone(), track.clone(), path.clone());
+        let same = tokio::task::spawn_blocking(move || me.still_the_same(&id, &file))
+            .await
+            .map_err(|e| Error::internal(format!("checking the file failed: {e}")))??;
+        if !same {
+            return Err(gone());
+        }
         let (codec, container) = format_of(&path);
         Ok(ResolvedStream {
             url: path.to_string_lossy().into_owned(),
@@ -463,25 +540,9 @@ fn scan(
                     if index.entries.contains_key(&id) {
                         continue; // the same file in two places: keep the first
                     }
-                    let haystack = [
-                        track.title.as_str(),
-                        &track.artist_line(),
-                        track.album.as_ref().map_or("", |a| a.title.as_str()),
-                        path.file_name().and_then(|n| n.to_str()).unwrap_or(""),
-                    ]
-                    .join(" ")
-                    .to_lowercase();
                     index.order.push(id.clone());
                     stats.entry(root.clone()).or_default().tracks += 1;
-                    index.entries.insert(
-                        id,
-                        Entry {
-                            path: path.to_path_buf(),
-                            track,
-                            lyrics,
-                            haystack,
-                        },
-                    );
+                    index.entries.insert(id, Entry::new(path, track, lyrics));
                 }
                 Err(e) => {
                     report.unreadable += 1;
@@ -856,6 +917,51 @@ mod tests {
             res.resolve(&t.id, &AudioPreference::default()).await,
             Err(Error::NotFound { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn a_replaced_file_is_another_song() {
+        let f = fixture();
+        let src = LocalSource::new(vec![f.music.clone()], f.art.clone()).unwrap();
+        src.rescan().await.unwrap();
+        let find = |title: &str| src.tracks().into_iter().find(|t| t.title == title);
+        let res = src.resolver();
+        let pref = AudioPreference::default();
+        let old = find("മഴ").unwrap();
+        let path = src.path_of(&old.id).unwrap();
+
+        // Edited tags change the file, but not the song.
+        let mut tagged = lofty::read_from_path(&path).unwrap();
+        tagged
+            .primary_tag_mut()
+            .unwrap()
+            .set_album("Another album, with a longer name".into());
+        tagged
+            .save_to_path(&path, lofty::config::WriteOptions::default())
+            .unwrap();
+        assert_ne!(fingerprint(&path).unwrap(), old.id.local());
+        assert!(res.resolve(&old.id, &pref).await.is_ok());
+
+        // Another recording at the same place doesn't play as the old one, and is found
+        // under its own name.
+        wav(&path, 888);
+        assert!(matches!(
+            res.resolve(&old.id, &pref).await,
+            Err(Error::NotFound { .. })
+        ));
+        assert!(find("മഴ").is_none());
+        let new = find("mazha").unwrap();
+        assert_eq!(src.track_count(), 3);
+        assert!(res.resolve(&new.id, &pref).await.is_ok());
+        assert!(titles(&src, "ira").await.is_empty());
+
+        // The same for a file without tags, and for one that isn't music any more.
+        wav(&path, 999);
+        assert!(res.resolve(&new.id, &pref).await.is_err());
+        let newer = find("mazha").unwrap();
+        std::fs::write(&path, b"no music").unwrap();
+        assert!(res.resolve(&newer.id, &pref).await.is_err());
+        assert_eq!(src.track_count(), 2);
     }
 
     #[tokio::test]

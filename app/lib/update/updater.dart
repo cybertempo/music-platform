@@ -157,7 +157,9 @@ abstract interface class UpdateHost {
   /// Saves [url] to [to], reporting received and total bytes (total -1 if unknown).
   Future<void> download(Uri url, File to, void Function(int, int) progress);
 
-  /// Android: hands [apk] to the system installer. "started" or "needs_permission".
+  /// Android: checks that [apk] is a newer version of this app from the same maker, and
+  /// hands it to the system installer. "started", "needs_permission" or one of
+  /// [installRefusals].
   Future<String> install(File apk);
 
   /// Desktop: opens [url] in the browser, where the user downloads the new version.
@@ -188,7 +190,14 @@ class Updater {
   String channel;
 
   Release? _available;
-  bool _busy = false;
+
+  /// The download that was checked last, kept so that installing it can be tried again
+  /// without a network: after allowing installs, or after closing Android's dialog.
+  ({Version version, String digest, File apk})? _staged;
+
+  /// What is going on now, if anything. Another channel starts over, and whatever was
+  /// going on is then out of date: it may not show or install anything any more.
+  Object? _running;
   late UpdateView view = _initial();
 
   UpdateView _initial() => Version.tryParse(current) == null
@@ -217,24 +226,28 @@ class Updater {
     }
     channel = value;
     _available = null;
+    _staged = null;
+    _running = null;
     if (!supported) return _set('unsupported', reason: view.reason);
     await check();
   }
 
   /// Looks for a newer release. Failures show as state `failed` with a reason.
   Future<void> check() async {
-    if (!supported || _busy) return;
-    _busy = true;
+    if (!supported || _running != null) return;
+    final me = _running = Object();
     try {
       final json = jsonDecode(await host.getText(releasesUrl));
+      if (me != _running) return;
       final best = pickRelease(json, channel, platform);
       final mine = Version.tryParse(current)!;
       _available = best != null && best.version > mine ? best : null;
       _set(_available == null ? 'up_to_date' : 'available');
     } on Object catch (e) {
+      if (me != _running) return;
       _set('failed', reason: 'Couldn\'t check for updates: ${_short(e)}');
     } finally {
-      _busy = false;
+      if (me == _running) _running = null;
     }
   }
 
@@ -242,47 +255,94 @@ class Updater {
   /// installer; desktop opens the release page.
   Future<void> open() async {
     final r = _available;
-    if (r == null || _busy) return;
+    if (r == null || _running != null) return;
     if (platform != TargetPlatform.android) {
       await host.openInBrowser(r.page);
       return;
     }
-    final url = r.download, sum = r.checksum;
-    if (url == null || sum == null) {
-      return _set('failed', reason: 'This release has no Android app yet.');
-    }
-    _busy = true;
+    final me = _running = Object();
     try {
-      _set('downloading');
-      final expected = (await host.getText(sum)).trim().split(RegExp(r'\s+'));
-      final dir = Directory('${cacheDir.path}/updates');
-      if (dir.existsSync()) dir.deleteSync(recursive: true);
-      dir.createSync(recursive: true);
-      final apk = File('${dir.path}/update-${r.version}.apk');
-      await host.download(url, apk, (_, _) {});
-      final actual = sha256.convert(await apk.readAsBytes()).toString();
-      if (expected.isEmpty || expected.first.toLowerCase() != actual) {
-        apk.deleteSync();
-        return _set(
-          'failed',
-          reason:
-              'The download didn\'t match the release. Nothing was installed.',
-        );
-      }
+      final apk = await _stagedFor(r) ?? await _download(r, me);
+      if (me != _running) return;
       _set('ready');
       final outcome = await host.install(apk);
+      if (me != _running) return;
+      final refused = installRefusals[outcome];
       if (outcome == 'needs_permission') {
         _set(
           'ready',
           reason: 'Allow "Install unknown apps" for this app, then tap Update again.',
         );
+      } else if (refused != null) {
+        _discard();
+        _set('failed', reason: '$refused Nothing was installed.');
       }
+    } on _NotUsable catch (e) {
+      if (me == _running) _set('failed', reason: e.reason);
     } on Object catch (e) {
-      _set('failed', reason: 'Update failed: ${_short(e)}');
+      if (me == _running) _set('failed', reason: 'Update failed: ${_short(e)}');
     } finally {
-      _busy = false;
+      if (me == _running) _running = null;
     }
   }
+
+  /// The checked download of [r], if it is there and still what was checked.
+  Future<File?> _stagedFor(Release r) async {
+    final s = _staged;
+    if (s == null || s.version != r.version) return null;
+    try {
+      if (await _digest(s.apk) == s.digest) return s.apk;
+    } on FileSystemException {
+      // Gone, for example because the system cleared the cache.
+    }
+    return null;
+  }
+
+  Future<File> _download(Release r, Object me) async {
+    final url = r.download, sum = r.checksum;
+    if (url == null || sum == null) {
+      throw const _NotUsable('This release has no Android app yet.');
+    }
+    _set('downloading');
+    void stillWanted() {
+      if (me != _running) throw const _NotUsable('Another channel was chosen.');
+    }
+
+    final text = await host.getText(sum);
+    stillWanted();
+    final expected = text.trim().split(RegExp(r'\s+')).first.toLowerCase();
+    _discard();
+    final apk = File('${_dir.path}/update-${r.version}.apk');
+    _dir.createSync(recursive: true);
+    try {
+      await host.download(url, apk, (_, _) => stillWanted());
+      final actual = await _digest(apk);
+      stillWanted();
+      if (expected != actual) {
+        throw const _NotUsable(
+          'The download didn\'t match the release. Nothing was installed.',
+        );
+      }
+    } on Object {
+      // A newer download may be using the folder by now; that one cleans up.
+      if (me == _running) _discard();
+      rethrow;
+    }
+    _staged = (version: r.version, digest: expected, apk: apk);
+    return apk;
+  }
+
+  Directory get _dir => Directory('${cacheDir.path}/updates');
+
+  /// Deletes what was downloaded.
+  void _discard() {
+    _staged = null;
+    if (_dir.existsSync()) _dir.deleteSync(recursive: true);
+  }
+
+  /// Read in pieces: an app package is too large to hold in memory for this.
+  static Future<String> _digest(File f) async =>
+      (await sha256.bind(f.openRead()).first).toString();
 
   static String _short(Object e) {
     final s = e is HttpException ? e.message : '$e';
@@ -290,30 +350,78 @@ class Updater {
   }
 }
 
+/// Why the Android side (UpdateInstaller.kt) won't hand a file to the installer.
+const installRefusals = {
+  'refused_unreadable': 'The downloaded app can\'t be read.',
+  'refused_package': 'The download is a different app.',
+  'refused_older': 'The download is not newer than the installed version.',
+  'refused_signer': 'The download isn\'t signed by this app\'s maker.',
+};
+
+/// The update can't be used, for a [reason] the listener is shown.
+class _NotUsable implements Exception {
+  const _NotUsable(this.reason);
+  final String reason;
+}
+
 /// The real host: HTTPS via dart:io, the installer through a platform channel.
+///
+/// A server that stalls or never stops sending must not keep the updater busy or fill the
+/// phone, so everything has a time and a size limit.
 class IoUpdateHost implements UpdateHost {
-  IoUpdateHost({HttpClient? client})
-    : _client = client ?? (HttpClient()..userAgent = 'Xendale-updater');
+  IoUpdateHost({
+    HttpClient? client,
+    this.idle = const Duration(seconds: 20),
+    this.textTime = const Duration(seconds: 60),
+    this.downloadTime = const Duration(hours: 1),
+    this.maxText = 4 * 1024 * 1024,
+    this.maxDownload = 512 * 1024 * 1024,
+  }) : _client = client ?? (HttpClient()..userAgent = 'Xendale-updater');
 
   final HttpClient _client;
-  static const _channel = MethodChannel('dev.cybertempo.xendale/update');
-  static const _timeout = Duration(seconds: 20);
 
-  Future<HttpClientResponse> _get(Uri url) async {
+  /// The longest wait for an answer, or for more of it.
+  final Duration idle;
+  final Duration textTime, downloadTime;
+  final int maxText, maxDownload;
+  static const _channel = MethodChannel('dev.cybertempo.xendale/update');
+
+  /// The answer to a GET, in pieces, with its length (-1 if unknown).
+  Future<(Stream<List<int>>, int)> _get(
+    Uri url, {
+    required int max,
+    required Duration time,
+  }) async {
     if (url.scheme != 'https') throw ArgumentError('HTTPS only: $url');
-    final req = await _client.getUrl(url).timeout(_timeout);
+    final clock = Stopwatch()..start();
+    final req = await _client.getUrl(url).timeout(idle);
     req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
-    final res = await req.close().timeout(_timeout);
+    final res = await req.close().timeout(idle);
     if (res.statusCode != 200) {
-      await res.drain<void>();
+      // Closes the connection; the text of an error isn't worth waiting for.
+      unawaited(res.listen((_) {}).cancel());
       throw HttpException('HTTP ${res.statusCode}', uri: url);
     }
-    return res;
+    Stream<List<int>> body() async* {
+      var got = 0;
+      await for (final chunk in res.timeout(idle)) {
+        got += chunk.length;
+        if (got > max) throw HttpException('The answer is too large', uri: url);
+        if (clock.elapsed > time) {
+          throw TimeoutException('The server is too slow', time);
+        }
+        yield chunk;
+      }
+    }
+
+    return (body(), res.contentLength);
   }
 
   @override
-  Future<String> getText(Uri url) async =>
-      (await _get(url)).transform(utf8.decoder).join();
+  Future<String> getText(Uri url) async {
+    final (body, _) = await _get(url, max: maxText, time: textTime);
+    return utf8.decodeStream(body);
+  }
 
   @override
   Future<void> download(
@@ -321,17 +429,25 @@ class IoUpdateHost implements UpdateHost {
     File to,
     void Function(int, int) progress,
   ) async {
-    final res = await _get(url);
-    final sink = to.openWrite();
-    var got = 0;
+    final (body, length) = await _get(
+      url,
+      max: maxDownload,
+      time: downloadTime,
+    );
+    if (length > maxDownload) {
+      throw HttpException('The download is too large', uri: url);
+    }
+    final file = await to.open(mode: FileMode.write);
     try {
-      await for (final chunk in res.timeout(_timeout)) {
-        sink.add(chunk);
+      var got = 0;
+      // One piece at a time: the next is read only once this one is written.
+      await for (final chunk in body) {
+        await file.writeFrom(chunk);
         got += chunk.length;
-        progress(got, res.contentLength);
+        progress(got, length);
       }
     } finally {
-      await sink.close();
+      await file.close();
     }
   }
 
