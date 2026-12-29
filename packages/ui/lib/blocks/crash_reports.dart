@@ -26,6 +26,8 @@ Widget crashReports(BuildContext c, Luma l) => watch(l.api.diagnostics, (
     return Card(
       margin: EdgeInsets.only(top: c.tokens.spaceM),
       child: ExpansionTile(
+        // Its own storage slot: without a key it reads the page's scroll offset.
+        key: const PageStorageKey('crashReports'),
         tilePadding: EdgeInsets.symmetric(horizontal: c.tokens.spaceL),
         leading: const Icon(Icons.bug_report_outlined),
         title: const Text('Crash reports'),
