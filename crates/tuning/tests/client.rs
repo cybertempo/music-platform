@@ -75,3 +75,39 @@ async fn no_copy_and_no_network_is_an_error() {
     assert!(matches!(c.database(false).await, Err(Error::OnlineOff)));
     assert!(matches!(c.database(true).await, Err(Error::Network(_))));
 }
+
+#[tokio::test]
+async fn a_swollen_copy_is_not_read_but_downloaded_again() {
+    let (url, hits) = serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let c = Client::with_base(&url, dir.path().into()).unwrap();
+    c.database(true).await.unwrap();
+    let copies: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
+    assert_eq!(copies.len(), 1);
+    // Still a readable list, just far too long.
+    let long = INDEX.repeat(9 * 1024 * 1024 / INDEX.len());
+    std::fs::write(copies[0].path(), long).unwrap();
+
+    let before = hits.load(Ordering::SeqCst);
+    let c = Client::with_base(&url, dir.path().into()).unwrap();
+    assert!(matches!(c.database(false).await, Err(Error::OnlineOff)));
+    assert_eq!(c.database(true).await.unwrap().len(), 3);
+    assert_eq!(hits.load(Ordering::SeqCst), before + 1);
+}
+
+#[tokio::test]
+async fn fetching_the_same_file_twice_at_once_keeps_one_whole_copy() {
+    let (url, _) = serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let new = || Client::with_base(&url, dir.path().into()).unwrap();
+    let (a, b, c) = (new(), new(), new());
+    let (a, b, c) = tokio::join!(a.database(true), b.database(true), c.database(true));
+    assert!(a.is_ok() && b.is_ok() && c.is_ok());
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert_eq!(new().database(false).await.unwrap().len(), 3);
+}

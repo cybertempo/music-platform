@@ -37,6 +37,9 @@ class FakeHost implements UpdateHost {
   final installed = <String>[];
   Completer<void>? downloadGate;
   int downloads = 0;
+  Completer<void>? beforeWrite;
+  final reached = Completer<void>();
+  int checksumCalls = 0;
   final opened = <Uri>[];
   Object? fail;
 
@@ -44,6 +47,7 @@ class FakeHost implements UpdateHost {
   Future<String> getText(Uri url) async {
     if (fail != null) throw fail!;
     if (url.path.endsWith('.sha256')) {
+      checksumCalls++;
       return checksumOverride ?? '${sha256.convert(apk)}  xendale.apk\n';
     }
     return jsonEncode(releases);
@@ -53,7 +57,10 @@ class FakeHost implements UpdateHost {
   Future<void> download(Uri url, File to, void Function(int, int) p) async {
     if (fail != null) throw fail!;
     downloads++;
-    await to.writeAsBytes(apk);
+    final data = apk;
+    if (!reached.isCompleted) reached.complete();
+    await beforeWrite?.future;
+    await to.writeAsBytes(data);
     await downloadGate?.future;
     p(apk.length, apk.length);
   }
@@ -202,7 +209,7 @@ void main() {
     await u.check();
     await u.open();
     expect(log.map((v) => v.state), ['available', 'downloading', 'ready']);
-    expect(host.installed.single, endsWith('update-1.1.0.apk'));
+    expect(host.installed.single, contains('update-1.1.0-'));
   });
 
   test(
@@ -215,10 +222,7 @@ void main() {
       await u.open();
       expect(u.view.state, 'failed');
       expect(host.installed, isEmpty);
-      expect(
-        File('${tmp.path}/updates/update-1.1.0.apk').existsSync(),
-        isFalse,
-      );
+      expect(Directory('${tmp.path}/updates').existsSync(), isFalse);
     },
   );
 
@@ -241,6 +245,35 @@ void main() {
     await u.open();
     expect(u.view.state, 'ready');
     expect(u.view.reason, contains('Install unknown apps'));
+  });
+
+  test('an update given up before it starts asks for nothing', () async {
+    final host = FakeHost([release('v2.0.0-beta.1')]);
+    final u = make(host);
+    await u.setChannel('beta');
+    final old = u.open();
+    await u.setChannel('stable');
+    await old;
+    expect(host.checksumCalls, 0);
+  });
+
+  test('an old download leaves a newer one alone', () async {
+    final host = FakeHost([release('v2.0.0')])
+      ..installReply = 'needs_permission';
+    final u = make(host);
+    await u.setChannel('stable');
+    final gate = host.beforeWrite = Completer<void>();
+    final old = u.open();
+    await host.reached.future;
+    await u.setChannel('beta');
+    host.beforeWrite = null;
+    host.apk = utf8.encode('second response');
+    await u.open();
+    final file = File(host.installed.single);
+    expect(await file.readAsBytes(), host.apk);
+    gate.complete();
+    await old;
+    expect(await file.readAsBytes(), host.apk);
   });
 
   test('another channel ends what the last one was doing', () async {
@@ -272,7 +305,7 @@ void main() {
     host.releases = [release('v3.0.0')];
     await u.check();
     await u.open();
-    expect(host.installed.single, endsWith('update-3.0.0.apk'));
+    expect(host.installed.single, contains('update-3.0.0-'));
   });
 
   test('a checked download is installed again without a network', () async {
@@ -304,7 +337,7 @@ void main() {
     host.releases = [release('v2.1.0')];
     await u.check();
     await u.open();
-    expect(host.installed.last, endsWith('update-2.1.0.apk'));
+    expect(host.installed.last, contains('update-2.1.0-'));
   });
 
   test('a file that is not this app is deleted, and says why', () async {
@@ -385,9 +418,8 @@ void main() {
       expect(await host(Stream.fromIterable(body)).getText(url), 'one two');
       final file = File('${tmp.path}/f');
       final seen = <int>[];
-      await host(
-        Stream.fromIterable(body),
-      ).download(url, file, (got, _) => seen.add(got));
+      await host(Stream.fromIterable(body))
+          .download(url, file, (got, _) => seen.add(got));
       expect((file.readAsStringSync(), seen.last), ('one two', 7));
     });
   });
