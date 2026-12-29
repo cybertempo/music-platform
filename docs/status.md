@@ -47,7 +47,7 @@
 | Saving single songs for offline | Released, with a known fault when storage is nearly full |
 | Your own music folders | Released |
 | Lyrics and song credits | Released |
-| Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. Written, not in the repository yet. |
+| Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. On hold: a review found a case where it could delete a file that isn't the app's. |
 | Removing saved songs | Being built |
 | Sharper covers and a data saver | Being built |
 | Making and editing playlists | Being built |
@@ -91,6 +91,9 @@ with simulated events only, not on a phone. Recovery when a stream breaks has al
 been tried on a phone either.
 
 The same pull request keeps one damaged crash record from hiding the others.
+
+A third review of the newer code has found more faults. The pull request waits until it's clear whether
+any of them affect 0.1.1.
 
 After 0.1.1:
 
