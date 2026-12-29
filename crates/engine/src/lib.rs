@@ -417,6 +417,7 @@ impl Engine {
             track,
             start_ms,
         } = turn;
+        let _unfinished = self.unfinished(token, false);
         // Saved before the lookup, which can take a while: an app closed meanwhile comes
         // back with this song, not the one before.
         self.save_session();
@@ -987,7 +988,7 @@ impl Engine {
                 position_ms,
                 sampled_at_unix_ms,
             } => {
-                let (heard_ms, save) = {
+                let (heard, save) = {
                     let q = lock(&self.inner.queue);
                     let mut p = lock(&self.inner.play);
                     if q.current().map(|e| e.id) != Some(entry) {
@@ -1006,10 +1007,12 @@ impl Engine {
                     let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
                     let playing = p.state == PlaybackState::Playing;
                     let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
-                    (heard_ms, save)
+                    // Taken here: by the time it is stored, the queue may have moved on.
+                    let heard = heard_ms.and_then(|ms| Some((q.current()?.clone(), ms)));
+                    (heard, save)
                 };
-                if let Some(played_ms) = heard_ms {
-                    self.record_listen(played_ms);
+                if let Some((entry, played_ms)) = heard {
+                    self.record_listen(entry, played_ms);
                 }
                 if save {
                     self.save_session();
@@ -1147,12 +1150,9 @@ impl Heard {
 }
 
 impl Engine {
-    fn record_listen(&self, played_ms: u64) {
-        let Some(entry) = lock(&self.inner.queue).current().cloned() else {
-            return;
-        };
+    fn record_listen(&self, entry: QueueEntry, played_ms: u64) {
         let event = music_library::ListenEvent {
-            track: entry.track.id.clone(),
+            track: entry.track.id,
             played_at: now_unix_ms() as i64,
             played_ms,
             manual: entry.origin == EntryOrigin::Manual,

@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::SystemTime;
 
+use crate::open_files;
+
 /// What [`prune`] did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PruneReport {
@@ -24,8 +26,8 @@ struct Group {
 }
 
 /// Removes whole assets (every file named `<id>.*`) from `dir`, oldest use first,
-/// until the total is at most `limit_bytes`. Assets in `keep` (open right now) are
-/// never removed, even if that leaves the cache over the limit.
+/// until the total is at most `limit_bytes`. Assets in `keep`, and those open when their
+/// turn comes, are never removed, even if that leaves the cache over the limit.
 pub fn prune(dir: &Path, limit_bytes: u64, keep: &HashSet<String>) -> std::io::Result<PruneReport> {
     let entries = match std::fs::read_dir(dir) {
         Ok(e) => e,
@@ -57,17 +59,24 @@ pub fn prune(dir: &Path, limit_bytes: u64, keep: &HashSet<String>) -> std::io::R
             .filter(|(id, _)| !keep.contains(id))
             .collect();
         order.sort_by_key(|(_, g)| g.newest);
-        for (_, g) in order {
+        for (id, g) in order {
             if total <= limit_bytes {
                 break;
             }
-            for f in &g.files {
-                match std::fs::remove_file(f) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e),
+            let removed = open_files::unless_open(dir, &id, || {
+                for f in &g.files {
+                    match std::fs::remove_file(f) {
+                        Ok(()) => {}
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e),
+                    }
                 }
-            }
+                Ok(())
+            });
+            let Some(removed) = removed else {
+                continue;
+            };
+            removed?;
             total -= g.bytes;
             report.removed_bytes += g.bytes;
             report.removed_assets += 1;
