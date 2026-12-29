@@ -218,7 +218,7 @@ pub struct DownloadUpdate {
     pub verified: bool,
 }
 
-/// Extras saved with a song. The audio never waits for them.
+/// Extras saved with a song.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ExtraKind {
     Artwork,

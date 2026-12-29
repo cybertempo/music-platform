@@ -1,23 +1,32 @@
 //! Changes to files in a folder that others can write to.
 //!
 //! The rules:
-//! * Nothing is ever overwritten. A new file is made with `create_new` and written through
-//!   that same handle.
+//! * Songs come here complete, and are put here once. Where the system can rename without
+//!   replacing, a song is written under a random name first and then gets its own, so a
+//!   song's name never has half a file. Elsewhere (older Android versions) it is made with
+//!   `create_new` under its own name and written through that same handle.
+//! * Nothing is ever overwritten.
+//! * What is in a file shows what it is, never who made it. So a song is deleted or replaced
+//!   only because of something the listener did, only where it was recorded, and only if all
+//!   of its audio is the song's.
 //! * A path proves nothing: between any check and any change another file can be there. To
 //!   delete or replace a file it is first moved aside, to a new random name and without
-//!   replacing. Then the moved file is checked. If it is the app's, it goes. If not, it
-//!   is put back without replacing; where that can't be done it stays beside it.
-//! * When unsure, the file stays.
-//! * What is about to happen is written down first ([`Job`]). A job is forgotten only when
-//!   it is settled: a folder that can't be read now is asked again later.
+//!   replacing. Then the moved file is checked. If it is the song, it goes. If not, it is
+//!   put back without replacing; where that can't be done it stays beside it.
+//! * When unsure, the file stays. If the app is killed while it writes a song under its own
+//!   name, the unfinished file stays too, and the song is put under the next free name.
+//! * What is about to happen is written down first ([`Job`]), so after an interruption the
+//!   app knows its random names and finishes what was asked. A job is forgotten only when it
+//!   is settled: a folder that can't be read now is asked again later.
 
 use std::fs::File;
-use std::io::{Error as IoError, ErrorKind, Read, Write};
+use std::io::{Error as IoError, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
 
 use music_core::{Error, Result, Track, TrackId};
+use music_library::{ExtraKind, ExtraState};
 use same_file::Handle;
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +37,9 @@ const JOBS_KEY: &str = "downloads.jobs";
 /// Songs with the same name in one folder: "Name", "Name (2)", ...
 const MAX_SAME_NAME: usize = 50;
 
+/// What a song sounds like: see [`music_songfile::fingerprint`].
+pub(super) type Audio = [u8; 32];
+
 /// A change to a file that others can reach, about to happen. For tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileStep {
@@ -35,11 +47,13 @@ pub enum FileStep {
     Create,
     /// It exists, still empty, and is filled now.
     Write,
+    /// A finished file gets its name: this one.
+    Name,
     /// The file here is moved aside.
     MoveAside,
     /// The file moved aside is looked at.
     Check,
-    /// The file moved aside, proven to be the app's, is deleted.
+    /// The file here, under a random name the app gave it, is deleted.
     Delete,
     /// The file moved aside goes back here.
     PutBack,
@@ -58,68 +72,28 @@ pub(super) enum Look {
     Unsure,
 }
 
-/// What shows that a file is the app's.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(super) enum Proof {
-    /// It has this audio.
-    Audio([u8; 32]),
-    /// It is the beginning of this file in private storage: a copy that was cut off.
-    StartOf(PathBuf),
-}
-
-impl Proof {
-    pub(super) fn look(&self, path: &Path) -> Look {
-        // A link is never something the app made.
-        match std::fs::symlink_metadata(path) {
-            Ok(m) if m.is_file() => {}
-            Ok(_) => return Look::NotOurs,
-            Err(e) if e.kind() == ErrorKind::NotFound => {
-                let folder = path.parent().is_some_and(Path::is_dir);
-                return if folder { Look::Gone } else { Look::Unsure };
-            }
-            Err(_) => return Look::Unsure,
-        }
-        let same = match self {
-            Self::Audio(audio) => music_songfile::fingerprint(path)
-                .map(|f| f == *audio)
-                .map_err(|_| ()),
-            Self::StartOf(whole) => starts(whole, path).map_err(|_| ()),
-        };
-        match same {
-            Ok(true) => Look::Ours,
-            Ok(false) => Look::NotOurs,
-            Err(()) => Look::Unsure,
-        }
+/// Looks whether all of the audio in the file at `path` is `audio`.
+fn look(path: &Path, audio: Audio) -> Look {
+    // A link is never something the app made.
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Look::NotOurs,
+        Err(e) => return gone(path, &e),
     }
-
-    fn needs(&self, work: &Path) -> bool {
-        matches!(self, Self::StartOf(w) if w == work)
+    match music_songfile::fingerprint(path) {
+        Ok(f) if f == audio => Look::Ours,
+        Ok(_) => Look::NotOurs,
+        Err(_) => Look::Unsure,
     }
 }
 
-/// Whether `part` is the beginning of `whole`. An empty file shows nothing, so it isn't.
-fn starts(whole: &Path, part: &Path) -> std::io::Result<bool> {
-    let mut whole = match File::open(whole) {
-        Ok(f) => f,
-        // Private storage is always there: without the original nothing can be shown.
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(e),
-    };
-    let mut part = File::open(part)?;
-    let (mut a, mut b) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
-    let mut any = false;
-    loop {
-        let n = part.read(&mut a)?;
-        if n == 0 {
-            return Ok(any);
-        }
-        any = true;
-        match whole.read_exact(&mut b[..n]) {
-            Ok(()) if a[..n] == b[..n] => {}
-            Ok(()) => return Ok(false),
-            Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(false),
-            Err(e) => return Err(e),
-        }
+/// What `e`, about the file at `path`, says about it.
+fn gone(path: &Path, e: &IoError) -> Look {
+    let folder = || path.parent().is_some_and(Path::is_dir);
+    if e.kind() == ErrorKind::NotFound && folder() {
+        Look::Gone
+    } else {
+        Look::Unsure
     }
 }
 
@@ -133,28 +107,46 @@ pub(super) struct Job {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 enum Does {
-    /// `work` (private) is copied to `to`.
+    /// `work` (private) is copied to `to`, by way of `temp` if there is one.
     Publish {
+        /// A random name only the app knows. Whatever has it is the app's.
+        temp: Option<PathBuf>,
         to: PathBuf,
         work: PathBuf,
         track: Box<Track>,
-        audio: [u8; 32],
-        /// The audio format, for a new save. `None`: a saved song gets a new file.
-        save: Option<String>,
+        audio: Audio,
+        #[serde(flatten)]
+        why: Purpose,
     },
     /// The song at `path` is moved to `aside` while its new version is published.
     Replace {
         id: TrackId,
         path: PathBuf,
         aside: PathBuf,
-        audio: [u8; 32],
+        audio: Audio,
     },
     /// The file at `path` is moved to `aside` and deleted there.
     Delete {
         path: PathBuf,
         aside: PathBuf,
-        proof: Proof,
+        audio: Audio,
     },
+    /// A file is made under this random name, and deleted.
+    Try { temp: PathBuf },
+}
+
+/// Why a file is put somewhere.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Purpose {
+    /// The audio format, for a new save. `None`: a saved song gets a new file.
+    #[serde(default)]
+    pub save: Option<String>,
+    /// The song's old file goes, once it has this one.
+    #[serde(default)]
+    pub moves: bool,
+    /// What to note about its extras.
+    #[serde(default)]
+    pub extras: Vec<(ExtraKind, ExtraState)>,
 }
 
 /// A file in the app's private storage. Deleted when dropped.
@@ -205,8 +197,8 @@ pub(super) struct Place<'a> {
 /// The song a new file is for.
 pub(super) struct Song<'a> {
     pub track: &'a Track,
-    pub audio: [u8; 32],
-    pub save: Option<String>,
+    pub audio: Audio,
+    pub why: Purpose,
 }
 
 impl Engine {
@@ -250,13 +242,19 @@ impl Engine {
 
     fn open_job(&self, does: Does) -> Result<String> {
         let id = random_hex()?;
+        self.note_job(&id, does)?;
+        Ok(id)
+    }
+
+    /// Writes down what job `id` does now.
+    fn note_job(&self, id: &str, does: Does) -> Result<()> {
         let mut jobs = self.jobs();
+        jobs.retain(|j| j.id != id);
         jobs.push(Job {
-            id: id.clone(),
+            id: id.to_owned(),
             does,
         });
-        self.write_jobs(&jobs)?;
-        Ok(id)
+        self.write_jobs(&jobs)
     }
 
     pub(super) fn close_job(&self, id: &str) -> Result<()> {
@@ -265,14 +263,11 @@ impl Engine {
         self.write_jobs(&jobs)
     }
 
-    /// Whether an open job or a file to delete still needs `work` to recognise a copy.
+    /// Whether an open job may still need `work`.
     pub(super) fn needs_work(&self, work: &Path) -> bool {
-        let leftover = |l: &super::Leftover| l.proof.as_ref().is_some_and(|p| p.needs(work));
-        self.jobs().iter().any(|j| match &j.does {
-            Does::Publish { work: w, .. } => w == work,
-            Does::Delete { proof, .. } => proof.needs(work),
-            Does::Replace { .. } => false,
-        }) || self.leftovers().iter().any(leftover)
+        let jobs = self.jobs();
+        let needs = |j: &Job| matches!(&j.does, Does::Publish { work: w, .. } if w == work);
+        jobs.iter().any(needs)
     }
 
     /// For a job that failed: keeps `work` if it is still needed.
@@ -282,64 +277,145 @@ impl Engine {
 
     // ---- new files ----------------------------------------------------------------
 
-    /// Copies `work` into a folder as `name.ext`, or `name (2).ext` when that is taken.
-    /// The job stays open until the caller has written the new place down. The outer error
-    /// is the library's, the inner one the folder's.
-    ///
-    /// If the app is killed meanwhile, a file that is only partly written has the song's
-    /// name until the next start.
+    /// Copies `work`, a finished song, into a folder as `name.ext`, or `name (2).ext` when
+    /// that is taken. The job, `job` or a new one, stays open until the caller has written
+    /// the new place down. The outer error is the library's, the inner one the folder's.
     pub(super) fn place(
         &self,
         work: &Path,
         at: &Place<'_>,
         song: &Song<'_>,
+        job: Option<&str>,
     ) -> Result<std::io::Result<(Placed, String)>> {
         if let Err(e) = std::fs::create_dir_all(at.dir) {
             return Ok(Err(e));
         }
-        let ext = extension(work);
-        let names = (1..=MAX_SAME_NAME).map(|n| match n {
-            1 => at.dir.join(format!("{}.{ext}", at.name)),
-            n => at.dir.join(format!("{} ({n}).{ext}", at.name)),
-        });
+        let job = job.map_or_else(random_hex, |id| Ok(id.to_owned()))?;
+        let direct = &self.inner.downloads.direct;
+        let mut done = Err(ErrorKind::Unsupported.into());
+        for _ in 0..3 {
+            if direct.load(SeqCst) {
+                break;
+            }
+            done = self.place_by_name(work, at, song, &job)?;
+            // Someone took the file from its random name: again with another one.
+            if !matches!(&done, Err(e) if e.kind() == ErrorKind::AlreadyExists) {
+                break;
+            }
+        }
+        if matches!(&done, Err(e) if e.kind() == ErrorKind::Unsupported) {
+            direct.store(true, SeqCst);
+            done = self.place_directly(work, at, song, &job)?;
+        }
+        if done.is_err() {
+            self.close_job(&job)?;
+        }
+        Ok(done.map(|placed| (placed, job)))
+    }
+
+    /// Writes the song under a random name, then gives it its own.
+    fn place_by_name(
+        &self,
+        work: &Path,
+        at: &Place<'_>,
+        song: &Song<'_>,
+        job: &str,
+    ) -> Result<std::io::Result<Placed>> {
         let mut last = IoError::from(ErrorKind::AlreadyExists);
-        for to in names {
+        let mut made: Option<(PathBuf, Handle)> = None;
+        for to in names(work, at) {
             if std::fs::symlink_metadata(&to).is_ok() {
                 continue;
             }
-            let job = self.open_job(Does::Publish {
-                to: to.clone(),
-                work: work.to_owned(),
-                track: Box::new(song.track.clone()),
-                audio: song.audio,
-                save: song.save.clone(),
-            })?;
-            match self.write_new(work, &to) {
-                Ok(stamp) => {
-                    let audio = song.audio;
-                    let path = to;
-                    return Ok(Ok((Placed { path, audio, stamp }, job)));
-                }
-                Err(e) => {
-                    self.close_job(&job)?;
-                    if e.kind() == ErrorKind::StorageFull {
+            let temp = match &made {
+                Some((temp, _)) => temp.clone(),
+                None => at.dir.join(temp_name(&extension(work))?),
+            };
+            self.note_job(job, song.publish(Some(&temp), &to, work))?;
+            if made.is_none() {
+                match self.write_new(work, &temp) {
+                    Ok(handle) => made = Some((temp.clone(), handle)),
+                    Err((e, handle)) => {
+                        if let Some(handle) = handle {
+                            self.drop_temp(&temp, &handle);
+                        }
                         return Ok(Err(e));
                     }
-                    // Someone was faster. Or, after a reinstall, Android hides files the
-                    // old install made but still refuses their names. Try the next one.
-                    last = e;
                 }
             }
+            self.step(FileStep::Name, &to);
+            if !made.as_ref().is_some_and(|(temp, h)| song.is_at(temp, h)) {
+                return Ok(Err(ErrorKind::AlreadyExists.into()));
+            }
+            match patiently(|| self.rename_new(&temp, &to)) {
+                Ok(()) => {
+                    let Some((_, handle)) = made else { continue };
+                    return Ok(song.placed(to, &handle));
+                }
+                Err(e)
+                    if e.kind() == ErrorKind::Unsupported
+                        || (cfg!(windows) && e.kind() != ErrorKind::AlreadyExists) =>
+                {
+                    last = e;
+                    break;
+                }
+                // Someone was faster. Or, after a reinstall, Android hides files the old
+                // install made but still refuses their names. Try the next one.
+                Err(e) => last = e,
+            }
+        }
+        if let Some((temp, handle)) = made {
+            self.drop_temp(&temp, &handle);
         }
         Ok(Err(last))
     }
 
-    /// Makes `to` with what is in `work`. Fails if anything is at `to`.
-    fn write_new(&self, work: &Path, to: &Path) -> std::io::Result<Stamp> {
+    /// Makes the song under its own name. If the app is killed meanwhile, the unfinished
+    /// file stays: nothing would show who made it.
+    fn place_directly(
+        &self,
+        work: &Path,
+        at: &Place<'_>,
+        song: &Song<'_>,
+        job: &str,
+    ) -> Result<std::io::Result<Placed>> {
+        let mut last = IoError::from(ErrorKind::AlreadyExists);
+        for to in names(work, at) {
+            if std::fs::symlink_metadata(&to).is_ok() {
+                continue;
+            }
+            self.note_job(job, song.publish(None, &to, work))?;
+            let e = match self.write_new(work, &to) {
+                Ok(made) => match song.placed(to, &made) {
+                    Ok(placed) => return Ok(Ok(placed)),
+                    Err(e) => e,
+                },
+                Err((e, made)) => {
+                    if let Some(made) = made {
+                        self.take_away_or_later(&to, song.audio, Some(&made))?;
+                    }
+                    e
+                }
+            };
+            if e.kind() == ErrorKind::StorageFull {
+                return Ok(Err(e));
+            }
+            last = e;
+        }
+        Ok(Err(last))
+    }
+
+    /// Makes `to` with what is in `work`, and returns a handle to it. Fails if anything is
+    /// at `to`; an error comes with the handle if the file was made.
+    fn write_new(
+        &self,
+        work: &Path,
+        to: &Path,
+    ) -> std::result::Result<Handle, (IoError, Option<Handle>)> {
         self.step(FileStep::Create, to);
-        // If this fails, whatever is at `to` isn't ours: nothing to clean up.
-        let mut out = File::create_new(to)?;
-        let made = Handle::from_file(out.try_clone()?)?;
+        let mut out = File::create_new(to).map_err(|e| (e, None))?;
+        let made = out.try_clone().and_then(Handle::from_file);
+        let made = made.map_err(|e| (e, None))?;
         self.step(FileStep::Write, to);
         let done = File::open(work).and_then(|mut from| {
             let copied = std::io::copy(&mut from, &mut out)?;
@@ -348,41 +424,57 @@ impl Engine {
             }
             out.sync_all()
         });
-        drop(out);
-        if let Err(e) = done {
-            let proof = Proof::StartOf(work.to_owned());
-            if let Err(e) = self.take_away_or_later(to, &proof, Some(&made)) {
-                tracing::warn!(error = %e, "an unfinished file stays for now");
+        match done {
+            Ok(()) => Ok(made),
+            Err(e) => Err((e, Some(made))),
+        }
+    }
+
+    /// Deletes the file made just now under a random name, if that is still what is there.
+    fn drop_temp(&self, temp: &Path, made: &Handle) {
+        self.step(FileStep::Delete, temp);
+        if is_still(temp, made)
+            && let Err(e) = patiently(|| std::fs::remove_file(temp))
+        {
+            tracing::warn!(error = %e, "an unfinished file stays");
+        }
+    }
+
+    /// After an interruption: deletes what is under a random name only the app knew.
+    /// Returns whether nothing is there any more.
+    fn clear_temp(&self, temp: &Path) -> bool {
+        match std::fs::symlink_metadata(temp) {
+            Ok(m) if m.is_file() => {
+                self.step(FileStep::Delete, temp);
+                patiently(|| std::fs::remove_file(temp)).is_ok()
             }
-            return Err(e);
+            // Not a file the app made.
+            Ok(_) => true,
+            Err(e) => gone(temp, &e) == Look::Gone,
         }
-        if !Handle::from_path(to).is_ok_and(|h| h == made) {
-            // Someone put another file here meanwhile, and ours is gone.
-            return Err(ErrorKind::AlreadyExists.into());
-        }
-        Ok(Stamp::of(&std::fs::metadata(to)?))
     }
 
     // ---- files that go ------------------------------------------------------------
 
-    /// Deletes the file at `path` if it is the app's. `made` is a file this process made
-    /// and still holds open, which proves it whatever is in it.
+    /// Deletes the file at `path` if all of its audio is `audio`. `made` is a file this
+    /// process made and still holds open, which proves it whatever is in it.
+    ///
+    /// Only for what the listener asked to go, and for `made`.
     pub(super) fn take_away(
         &self,
         path: &Path,
-        proof: &Proof,
+        audio: Audio,
         made: Option<&Handle>,
     ) -> Result<Taken> {
-        let look = |p: &Path| {
-            let same = |h: &Handle| Handle::from_path(p).is_ok_and(|x| x == *h);
-            if made.is_some_and(same) {
+        let is = |p: &Path| {
+            if made.is_some_and(|h| is_still(p, h)) {
                 Look::Ours
             } else {
-                proof.look(p)
+                look(p, audio)
             }
         };
         // Leaves other files alone from the start; the check that counts comes later.
-        match look(path) {
+        match is(path) {
             Look::Ours => {}
             Look::NotOurs => return Ok(Taken::NotOurs),
             Look::Gone => return Ok(Taken::Gone),
@@ -392,21 +484,21 @@ impl Engine {
         let job = self.open_job(Does::Delete {
             path: path.to_owned(),
             aside: aside.clone(),
-            proof: proof.clone(),
+            audio,
         })?;
         let taken = match self.move_aside(path, &aside) {
             Err(e) if e.kind() == ErrorKind::NotFound => Taken::Gone,
             Err(_) => Taken::Later(path.to_owned()),
-            Ok(()) => self.finish_aside(path, &aside, look),
+            Ok(()) => self.finish_aside(path, &aside, is),
         };
         self.close_job(&job)?;
         Ok(taken)
     }
 
     /// `aside` was moved away from `path` to be deleted.
-    fn finish_aside(&self, path: &Path, aside: &Path, look: impl Fn(&Path) -> Look) -> Taken {
+    fn finish_aside(&self, path: &Path, aside: &Path, is: impl Fn(&Path) -> Look) -> Taken {
         self.step(FileStep::Check, aside);
-        match self.delete_if(aside, &look) {
+        match self.delete_if(aside, &is) {
             (Look::Ours, true) | (Look::Gone, _) => Taken::Gone,
             (Look::Ours, false) => Taken::Later(aside.to_owned()),
             (Look::NotOurs, _) => {
@@ -423,9 +515,9 @@ impl Engine {
 
     /// Deletes a file that was moved aside, if it is the app's. Returns what it is and
     /// whether it was deleted.
-    fn delete_if(&self, aside: &Path, look: &impl Fn(&Path) -> Look) -> (Look, bool) {
+    fn delete_if(&self, aside: &Path, is: &impl Fn(&Path) -> Look) -> (Look, bool) {
         let checked = Handle::from_path(aside);
-        let is = look(aside);
+        let is = is(aside);
         if is != Look::Ours {
             return (is, false);
         }
@@ -445,12 +537,12 @@ impl Engine {
     pub(super) fn take_away_or_later(
         &self,
         path: &Path,
-        proof: &Proof,
+        audio: Audio,
         made: Option<&Handle>,
     ) -> Result<Taken> {
-        let taken = self.take_away(path, proof, made)?;
+        let taken = self.take_away(path, audio, made)?;
         if let Taken::Later(at) = &taken {
-            self.add_leftover(at, Some(proof.clone()))?;
+            self.add_leftover(at, Some(audio))?;
         }
         Ok(taken)
     }
@@ -459,31 +551,21 @@ impl Engine {
     /// a plain rename does the same.
     fn move_aside(&self, path: &Path, aside: &Path) -> std::io::Result<()> {
         self.step(FileStep::MoveAside, path);
-        // Windows refuses while something (a player, a virus scanner) has the file open.
-        let mut tries = if cfg!(windows) { 20 } else { 1 };
-        loop {
-            tries -= 1;
-            let plain = || {
-                if std::fs::symlink_metadata(aside).is_ok() {
-                    return Err(ErrorKind::AlreadyExists.into());
-                }
-                std::fs::rename(path, aside)
-            };
-            let done = if cfg!(windows) {
-                plain()
-            } else {
-                match self.rename_new(path, aside) {
-                    Err(e) if e.kind() == ErrorKind::Unsupported => plain(),
-                    done => done,
-                }
+        patiently(|| {
+            let done = match cfg!(windows) {
+                true => Err(ErrorKind::Unsupported.into()),
+                false => self.rename_new(path, aside),
             };
             match done {
-                Err(e) if tries > 0 && e.kind() != ErrorKind::NotFound => {
-                    std::thread::sleep(Duration::from_millis(100));
+                Err(e) if e.kind() == ErrorKind::Unsupported => {
+                    if std::fs::symlink_metadata(aside).is_ok() {
+                        return Err(ErrorKind::AlreadyExists.into());
+                    }
+                    std::fs::rename(path, aside)
                 }
-                done => return done,
+                done => done,
             }
-        }
+        })
     }
 
     /// Puts a file back where it was. If something is there by now, or the system can't
@@ -502,9 +584,9 @@ impl Engine {
 
     // ---- new versions -------------------------------------------------------------
 
-    /// Puts `work`, a new version of the saved song at `path`, in its place, and writes
-    /// that down. The song keeps its old file until the new one is complete. If someone
-    /// takes the name meanwhile, the song gets the next free one.
+    /// Puts `work`, a new version the listener asked for of the saved song at `path`, in its
+    /// place, and writes that down. The song keeps its old file until the new one is
+    /// complete. If someone takes the name meanwhile, the song gets the next free one.
     pub(super) fn replace_song(
         &self,
         work: &Path,
@@ -512,9 +594,8 @@ impl Engine {
         track: &Track,
         audio: [u8; 32],
     ) -> Result<()> {
-        let proof = Proof::Audio(audio);
         let not_ours = || Error::internal("the file isn't the saved song any more");
-        if proof.look(path) != Look::Ours {
+        if look(path, audio) != Look::Ours {
             return Err(not_ours());
         }
         let aside = aside_name(path)?;
@@ -531,7 +612,7 @@ impl Engine {
             return Err(e.into());
         }
         self.step(FileStep::Check, &aside);
-        if proof.look(&aside) != Look::Ours {
+        if look(&aside, audio) != Look::Ours {
             self.put_back(&aside, path);
             self.close_job(&job)?;
             return Err(not_ours());
@@ -539,20 +620,18 @@ impl Engine {
         let song = Song {
             track,
             audio,
-            save: None,
+            why: Purpose::default(),
         };
         let name = path.file_stem().unwrap_or_default().to_string_lossy();
         let at = Place {
             dir: path.parent().unwrap_or(path),
             name: &name,
         };
-        let done = match self.place(work, &at, &song)? {
+        let done = match self.place(work, &at, &song, None)? {
             Ok((new, publish)) => {
                 self.record_place(&track.id, &new)?;
                 self.close_job(&publish)?;
-                if !matches!(self.delete_if(&aside, &|p| proof.look(p)), (_, true)) {
-                    self.add_leftover(&aside, Some(proof))?;
-                }
+                self.drop_old(&aside, audio)?;
                 Ok(())
             }
             Err(e) => {
@@ -562,6 +641,14 @@ impl Engine {
         };
         self.close_job(&job)?;
         done
+    }
+
+    /// Deletes a song's old file, moved aside before, now that it has another.
+    fn drop_old(&self, aside: &Path, audio: Audio) -> Result<()> {
+        if self.delete_if(aside, &|p| look(p, audio)).1 {
+            return Ok(());
+        }
+        self.add_leftover(aside, Some(audio))
     }
 
     /// A saved song's file was moved aside and its new version didn't come: puts it back,
@@ -586,17 +673,13 @@ impl Engine {
         let song = Song {
             track,
             audio,
-            save: None,
+            why: Purpose::default(),
         };
-        match self.place(aside, &at, &song)? {
+        match self.place(aside, &at, &song, None)? {
             Ok((new, job)) => {
                 self.record_place(id, &new)?;
                 self.close_job(&job)?;
-                let proof = Proof::Audio(audio);
-                if !matches!(self.delete_if(aside, &|p| proof.look(p)), (_, true)) {
-                    self.add_leftover(aside, Some(proof))?;
-                }
-                Ok(())
+                self.drop_old(aside, audio)
             }
             // No room for a copy: the song lives on under its other name.
             Err(_) => self.record_place(id, &Placed::at(aside, audio)?),
@@ -614,7 +697,7 @@ impl Engine {
         jobs.sort_by_key(|j| !matches!(j.does, Does::Publish { .. }));
         let mut saved = Vec::new();
         for job in jobs {
-            if self.settle_job(job.does, &mut saved)? {
+            if self.settle_job(&job.id, job.does, &mut saved)? {
                 self.close_job(&job.id)?;
             }
         }
@@ -622,56 +705,69 @@ impl Engine {
     }
 
     /// Returns whether the job is settled.
-    fn settle_job(&self, does: Does, saved: &mut Vec<TrackId>) -> Result<bool> {
+    fn settle_job(&self, job: &str, does: Does, saved: &mut Vec<TrackId>) -> Result<bool> {
         match does {
             Does::Publish {
+                temp,
                 to,
                 work,
                 track,
                 audio,
-                save,
+                why,
             } => {
-                let proof = Proof::Audio(audio);
-                match proof.look(&to) {
-                    Look::Unsure => return Ok(false),
-                    Look::Gone => return Ok(true),
-                    Look::NotOurs => {
-                        // Someone else's, or cut off while it was written.
-                        self.take_away_or_later(&to, &Proof::StartOf(work), None)?;
+                if !temp.is_none_or(|t| self.clear_temp(&t)) {
+                    return Ok(false);
+                }
+                let is = look(&to, audio);
+                if is == Look::Unsure {
+                    return Ok(false);
+                }
+                let song = Song {
+                    track: &track,
+                    audio,
+                    why,
+                };
+                let known = self.saved_file(&track.id);
+                if is == Look::Ours {
+                    if song.why.save.is_some()
+                        && let Some(known) = known.filter(|k| *k != to)
+                    {
+                        // Saved again meanwhile. Nobody asked for either file to go.
+                        if !self.is_private(&known) {
+                            return Ok(true);
+                        }
+                        self.add_leftover(&known, None)?;
+                    }
+                    self.finish_publish(&track, &Placed::at(&to, audio)?, &song.why)?;
+                } else {
+                    // Not there, someone else's, or cut off while it was written. A file in
+                    // the shared folder stays, whichever it is.
+                    if is == Look::NotOurs && self.is_private(&to) {
+                        std::fs::remove_file(&to)?;
+                    }
+                    let whole = || look(&work, audio) == Look::Ours;
+                    // A song that has its file already keeps it.
+                    if song.why.save.is_none() || known.is_some() || !whole() {
                         return Ok(true);
                     }
-                    Look::Ours => {}
+                    let Some((new, _)) = self.put(&work, &work, &song, Some(job))? else {
+                        return Ok(true);
+                    };
+                    self.finish_publish(&track, &new, &song.why)?;
                 }
-                let known = self.saved_file(&track.id);
-                if known.is_some_and(|k| k != to) {
-                    // The song is still where it was: the copy isn't needed.
-                    self.take_away_or_later(&to, &proof, None)?;
-                    return Ok(true);
-                }
-                let new = Placed::at(&to, audio)?;
-                if let Some(format) = save {
-                    self.finish_save(&track, &new, format)?;
-                    saved.push(track.id);
-                } else if let Some(before) = self.inner.library.download(&track.id)? {
-                    let old = before.path.map(PathBuf::from).filter(|p| *p != to);
-                    if let Some(old) = old {
-                        self.add_leftover(&old, Some(proof))?;
-                    }
-                    self.record_place(&track.id, &new)?;
-                } else {
-                    // Removed in the meantime.
-                    self.take_away_or_later(&to, &proof, None)?;
+                if song.why.save.is_some() {
+                    saved.push(song.track.id.clone());
                 }
                 Ok(true)
             }
+            Does::Try { temp } => Ok(self.clear_temp(&temp)),
             Does::Replace {
                 id,
                 path,
                 aside,
                 audio,
             } => {
-                let proof = Proof::Audio(audio);
-                match proof.look(&aside) {
+                match look(&aside, audio) {
                     Look::Unsure => return Ok(false),
                     Look::Gone => {}
                     Look::NotOurs => {
@@ -680,7 +776,7 @@ impl Engine {
                     Look::Ours => {
                         let record = self.inner.library.download(&id)?;
                         if record.is_none() || self.saved_file(&id).is_some() {
-                            self.take_away_or_later(&aside, &proof, None)?;
+                            self.take_away_or_later(&aside, audio, None)?;
                         } else if let Some(track) = self.inner.library.track(&id)? {
                             self.restore(&id, &path, &aside, &track, audio)?;
                         } else {
@@ -690,20 +786,22 @@ impl Engine {
                 }
                 Ok(true)
             }
-            Does::Delete { path, aside, proof } => {
-                match proof.look(&aside) {
+            Does::Delete { path, aside, audio } => {
+                match look(&aside, audio) {
                     Look::Unsure => return Ok(false),
                     Look::Gone => {
                         // It wasn't moved yet, or it is done.
                         let needed = self.inner.library.download_paths()?;
                         if !needed.iter().any(|p| Path::new(p) == path) {
-                            self.take_away_or_later(&path, &proof, None)?;
+                            self.take_away_or_later(&path, audio, None)?;
                         }
                     }
                     _ => {
-                        let taken = self.finish_aside(&path, &aside, |p| proof.look(p));
+                        // What is at `path` by now is another file.
+                        self.forget_leftover(&path)?;
+                        let taken = self.finish_aside(&path, &aside, |p| look(p, audio));
                         if let Taken::Later(at) = taken {
-                            self.add_leftover(&at, Some(proof))?;
+                            self.add_leftover(&at, Some(audio))?;
                         }
                     }
                 }
@@ -712,16 +810,17 @@ impl Engine {
         }
     }
 
-    /// `id` isn't wanted any more: a save of it that is still open must not bring it back.
+    /// `id` isn't wanted any more: a save of it that is still open, because its folder can't
+    /// be read now, must not bring it back.
     pub(super) fn give_up_saves(&self, id: &TrackId) -> Result<()> {
         for job in self.jobs() {
-            if let Does::Publish {
-                to, track, audio, ..
-            } = job.does
+            if let Does::Publish { temp, track, .. } = job.does
                 && track.id == *id
             {
-                self.add_leftover(&to, Some(Proof::Audio(audio)))?;
-                self.close_job(&job.id)?;
+                match temp {
+                    Some(temp) => self.note_job(&job.id, Does::Try { temp })?,
+                    None => self.close_job(&job.id)?,
+                }
             }
         }
         Ok(())
@@ -733,26 +832,86 @@ impl Engine {
         std::fs::create_dir_all(folder)?;
         let work = Work::new(&self.work_dir(), "opus")?;
         std::fs::write(work.path(), random_hex()?)?;
-        let audio =
-            music_songfile::fingerprint(work.path()).map_err(|e| Error::internal(e.to_string()))?;
-        let proof = Proof::Audio(audio);
+        let audio = super::fingerprint(work.path())?;
         let probe = folder.join(temp_name("opus")?);
-        let job = self.open_job(Does::Delete {
-            path: probe.clone(),
-            aside: aside_name(&probe)?,
-            proof: proof.clone(),
+        let job = self.open_job(Does::Try {
+            temp: probe.clone(),
         })?;
-        let done = self.write_new(work.path(), &probe);
-        let done = match done {
-            Err(e) => Err(e.into()),
-            Ok(_) => match self.take_away_or_later(&probe, &proof, None)? {
+        let done = match self.write_new(work.path(), &probe) {
+            Err((e, made)) => {
+                if let Some(made) = made {
+                    self.drop_temp(&probe, &made);
+                }
+                Err(e.into())
+            }
+            Ok(made) => match self.take_away_or_later(&probe, audio, Some(&made))? {
                 Taken::Later(_) => Err(Error::internal("the folder doesn't let files go")),
                 _ => Ok(()),
             },
         };
         self.close_job(&job)?;
-        self.drop_work(work);
         done
+    }
+}
+
+impl Song<'_> {
+    fn publish(&self, temp: Option<&Path>, to: &Path, work: &Path) -> Does {
+        Does::Publish {
+            temp: temp.map(Path::to_owned),
+            to: to.to_owned(),
+            work: work.to_owned(),
+            track: Box::new(self.track.clone()),
+            audio: self.audio,
+            why: self.why.clone(),
+        }
+    }
+
+    /// Whether the file `made`, or at least all of the song, is at `path`.
+    fn is_at(&self, path: &Path, made: &Handle) -> bool {
+        is_still(path, made) || look(path, self.audio) == Look::Ours
+    }
+
+    /// The file `made`, which should be at `path` now.
+    fn placed(&self, path: PathBuf, made: &Handle) -> std::io::Result<Placed> {
+        if !self.is_at(&path, made) {
+            // Someone put another file here meanwhile, and ours is gone.
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        let stamp = Stamp::of(&std::fs::metadata(&path)?);
+        Ok(Placed {
+            path,
+            audio: self.audio,
+            stamp,
+        })
+    }
+}
+
+fn is_still(path: &Path, made: &Handle) -> bool {
+    Handle::from_path(path).is_ok_and(|h| h == *made)
+}
+
+/// `name.ext`, `name (2).ext`, ...
+fn names(work: &Path, at: &Place<'_>) -> impl Iterator<Item = PathBuf> {
+    let ext = extension(work);
+    (1..=MAX_SAME_NAME).map(move |n| match n {
+        1 => at.dir.join(format!("{}.{ext}", at.name)),
+        n => at.dir.join(format!("{} ({n}).{ext}", at.name)),
+    })
+}
+
+/// Does `f` again for a while on Windows, which refuses to rename a file while something
+/// (a player, a virus scanner) has it open.
+fn patiently(f: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    use ErrorKind::{AlreadyExists, NotFound, Unsupported};
+    let mut tries = if cfg!(windows) { 20 } else { 1 };
+    loop {
+        tries -= 1;
+        match f() {
+            Err(e) if tries > 0 && !matches!(e.kind(), AlreadyExists | NotFound | Unsupported) => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            done => return done,
+        }
     }
 }
 
@@ -792,14 +951,5 @@ pub(super) fn write_private(to: &Path, data: &[u8]) -> std::io::Result<()> {
 
 /// Renames within the app's private folder, where only the app's own files are.
 pub(super) fn rename_private(from: &Path, to: &Path) -> std::io::Result<()> {
-    let mut tries = if cfg!(windows) { 20 } else { 1 };
-    loop {
-        tries -= 1;
-        match std::fs::rename(from, to) {
-            Err(e) if tries > 0 && e.kind() != ErrorKind::NotFound => {
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            done => return done,
-        }
-    }
+    patiently(|| std::fs::rename(from, to))
 }

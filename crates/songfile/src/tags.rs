@@ -113,7 +113,7 @@ pub fn write_tags(path: &Path, tags: &Tags) -> Result<()> {
         .map_err(|e| Error::Tags(e.to_string()))
 }
 
-/// What [`write_tags`] put in `path`, except the info, which every song's record has.
+/// What [`write_tags`] put in `path`.
 pub fn read_tags(path: &Path) -> Result<Tags> {
     let file = lofty::read_from_path(path).map_err(|e| Error::Tags(e.to_string()))?;
     let Some(tag) = file.primary_tag() else {
@@ -141,7 +141,13 @@ pub fn read_tags(path: &Path) -> Result<Tags> {
     }
     let cover = tag.pictures().first();
     Ok(Tags {
-        info: None,
+        info: text(ItemKey::TrackTitle).map(|title| InfoTags {
+            title,
+            artist: text(ItemKey::TrackArtist).unwrap_or_default(),
+            album: text(ItemKey::AlbumTitle),
+            year: text(ItemKey::RecordingDate).and_then(|d| d.get(..4)?.parse().ok()),
+            track_number: text(ItemKey::TrackNumber).and_then(|n| n.parse().ok()),
+        }),
         cover: cover.and_then(|p| Cover::new(p.data().to_vec())),
         lyrics: text(ItemKey::Lyrics),
         credits: (!credits.is_empty()).then_some(credits),

@@ -3,13 +3,16 @@
 //! * Files go to one folder made for the app (`Music/Xendale` unless the listener picks
 //!   another), as normal tagged audio files any player can open. When that folder can't
 //!   be written, the song is kept in the app's private folder instead of failing.
-//! * The audio is saved first and never waits. The cover, lyrics and credits follow in
-//!   the background and go inside the same file; the listener picks which (see
-//!   [`Engine::set_download_extra`]).
+//! * A song is finished in private storage: the cover, lyrics and credits the listener
+//!   picked (see [`Engine::set_download_extra`]) are looked up while the audio comes, and
+//!   for [`EXTRAS_WAIT`] after it. Then the file is put into the folder once, complete.
+//! * What is found later stays in private storage and is used in the app. The file in the
+//!   folder changes only when the listener asks for it.
 //! * The compressed audio is never changed: every rewrite is checked against a
 //!   fingerprint of the audio before it replaces anything.
 //! * The folder is shared with other apps and the listener. Nothing there is ever
-//!   overwritten, and only files proven to be the app's are deleted (see [`shared`]).
+//!   overwritten, and songs are deleted only because of something the listener did, after
+//!   checking their audio (see [`shared`]).
 //! * If the app stops halfway through a change, the next start (or the next save) finishes
 //!   it or undoes it.
 //! * A file that isn't needed any more goes on the `downloads.leftovers` list first, and is
@@ -33,16 +36,19 @@ use music_library::{
 use music_songfile::{Cover, CreditTags, InfoTags, Tags};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 use crate::{Engine, Prepared, lock, media, runtime};
 pub use shared::FileStep;
-use shared::{Place, Proof, Song, Taken, Work, rename_private, write_private};
+use shared::{Audio, Place, Purpose, Song, Taken, Work, rename_private, write_private};
 
 const FOLDER_KEY: &str = "downloads.folder";
 const EXTRAS_KEY: &str = "downloads.extras";
-/// Songs whose file still holds an extra that was turned off.
+/// Songs whose file the listener asked to change, and that isn't done yet.
 const REWRITES_KEY: &str = "downloads.rewrites";
 const LEFTOVERS_KEY: &str = "downloads.leftovers";
+/// How long a song whose audio is here waits for its cover, lyrics and credits.
+const EXTRAS_WAIT: Duration = Duration::from_secs(10);
 /// When a song's file couldn't be rewritten (on Windows: while something has it open),
 /// it is tried again after these many seconds, then at the next start.
 const RETRY_AFTER_SECS: [u64; 4] = [2, 10, 60, 600];
@@ -59,7 +65,7 @@ const CHECKS_PER_LIST: usize = 4;
 
 /// Why an extra is missing. Stable codes for the UI.
 pub mod missing {
-    /// The song was just saved and the extra is on its way.
+    /// The extra is on its way.
     pub const WAITING: &str = "waiting";
     /// No service has it for this song.
     pub const NOT_FOUND: &str = "not_found";
@@ -116,6 +122,8 @@ pub(crate) struct Runtime {
     checking: AtomicBool,
     watcher: Mutex<Option<shared::Watcher>>,
     no_strict: AtomicBool,
+    /// The system refused to rename without replacing, so new files get their name at once.
+    direct: AtomicBool,
 }
 
 impl Default for Runtime {
@@ -132,6 +140,7 @@ impl Default for Runtime {
             checking: AtomicBool::new(false),
             watcher: Mutex::default(),
             no_strict: AtomicBool::new(false),
+            direct: AtomicBool::new(false),
         }
     }
 }
@@ -166,8 +175,8 @@ pub struct DownloadsStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Leftover {
     path: PathBuf,
-    /// What shows that it is the app's. Needed only outside private storage.
-    proof: Option<Proof>,
+    /// Its audio, which shows that it is the song. Needed only outside private storage.
+    audio: Option<Audio>,
 }
 
 impl Engine {
@@ -267,7 +276,7 @@ impl Engine {
             *lock(&d.moving) = Some(MoveProgress { done, total });
             d.bump();
             match self.move_song(&id).await {
-                Ok(true) => self.add_extras_if_new(&id).await,
+                Ok(true) => {}
                 // The folder can't be written: don't try every other song too.
                 Ok(false) if d.folder_refused.load(SeqCst) => break,
                 Ok(false) => {}
@@ -290,6 +299,17 @@ impl Engine {
     /// Returns whether the song's file moved.
     async fn move_song(&self, id: &TrackId) -> Result<bool> {
         let track = self.track(id).await?;
+        // A song from 0.1.0 has audio only: it gets what a new song gets, before it goes.
+        let plain = |p: PathBuf| {
+            self.is_private(&p) && (self.saved_extras(id).is_empty() || extension(&p) == "webm")
+        };
+        let looked = if self.listed_file(id).is_some_and(plain) {
+            let until = watch::channel(Some(Instant::now() + EXTRAS_WAIT)).1;
+            let want = |k| self.song_wants(id, k);
+            Some(self.look_up(&track, want, Some(until)).await)
+        } else {
+            None
+        };
         let _files = self.inner.downloads.files.lock().await;
         self.settle_jobs().await?;
         // The folder or the song may have changed while this waited.
@@ -299,13 +319,26 @@ impl Engine {
         let Some(old) = self.saved_file(id) else {
             return Ok(false);
         };
-        let Some((new, job)) = self.publish(&old, &track, None).await? else {
+        let mut why = Purpose {
+            moves: true,
+            ..Purpose::default()
+        };
+        let mut tags = None;
+        if let Some(looked) = looked {
+            let all = looked.finish(&track, |k| self.song_wants(id, k));
+            self.keep_cover(id, &all.0).await?;
+            tags = Some(all.0);
+            why.extras = all.1;
+        }
+        let Some((new, job)) = self.publish(&old, &track, tags, &why).await? else {
             // Refused by the folder: it stays where it is.
             return Ok(false);
         };
-        self.add_leftover(&old, self.audio_of(id).map(Proof::Audio))?;
-        self.record_place(id, &new)?;
+        self.finish_publish(&track, &new, &why)?;
         self.close_job(&job)?;
+        if self.is_waiting(id) {
+            self.spawn_extras(id.clone());
+        }
         Ok(true)
     }
 
@@ -345,37 +378,79 @@ impl Engine {
             .asset(Arc::downgrade(&self.inner.registry), id, &pref, stream)
             .await?;
         let me = self.clone();
-        let cached = tokio::spawn(async move {
-            // Wi-Fi may drop halfway: what is here already stays for the next try.
-            let saved = asset.save_while(|| me.may_save_now().is_ok()).await;
-            match saved {
-                Ok(Some(path)) => Ok(path),
-                Ok(None) => Err(Error::NeedsWifi),
-                Err(e) => Err(me.may_save_now().err().unwrap_or(media::cache_error(e))),
-            }
-        })
-        .await
-        .map_err(|e| Error::internal(e.to_string()))??;
+        let (here, until) = watch::channel(None);
+        let transfer = async {
+            let saved = tokio::spawn(async move {
+                // Wi-Fi may drop halfway: what is here already stays for the next try.
+                let saved = asset.save_while(|| me.may_save_now().is_ok()).await;
+                match saved {
+                    Ok(Some(path)) => Ok(path),
+                    Ok(None) => Err(Error::NeedsWifi),
+                    Err(e) => Err(me.may_save_now().err().unwrap_or(media::cache_error(e))),
+                }
+            })
+            .await
+            .map_err(|e| Error::internal(e.to_string()))
+            .flatten();
+            let wait = if saved.is_ok() {
+                EXTRAS_WAIT
+            } else {
+                Duration::ZERO
+            };
+            here.send_replace(Some(Instant::now() + wait));
+            saved
+        };
+        let want = |k| self.wants_extra(k);
+        let (cached, looked) = tokio::join!(transfer, self.look_up(&track, want, Some(until)));
+        let cached = cached?;
 
-        let d = &self.inner.downloads;
         let path = {
-            let _files = d.files.lock().await;
+            let _files = self.inner.downloads.files.lock().await;
             self.settle_jobs().await?;
             // Asked for twice at once: the first one saved it.
             if let Some(path) = self.saved_file(id) {
                 return Ok(path);
             }
-            let Some((new, job)) = self.publish(&cached, &track, Some(format.clone())).await?
-            else {
+            // The choices may have changed during the lookups.
+            let (tags, extras) = looked.finish(&track, want);
+            self.keep_cover(id, &tags).await?;
+            let why = Purpose {
+                save: Some(format),
+                extras,
+                ..Purpose::default()
+            };
+            let Some((new, job)) = self.publish(&cached, &track, Some(tags), &why).await? else {
                 return Err(Error::internal("the song wasn't put anywhere"));
             };
-            self.finish_save(&track, &new, format)?;
+            self.finish_publish(&track, &new, &why)?;
             self.close_job(&job)?;
             new.path
         };
-        d.bump();
-        self.spawn_extras(id.clone());
+        self.inner.downloads.bump();
+        if self.is_waiting(id) {
+            self.spawn_extras(id.clone());
+        }
         Ok(path)
+    }
+
+    /// Writes down where the file of `track` is now. Safe to repeat.
+    fn finish_publish(&self, track: &Track, new: &Placed, why: &Purpose) -> Result<()> {
+        if let Some(format) = &why.save {
+            self.finish_save(track, new, format.clone())?;
+        } else {
+            let Some(before) = self.inner.library.download(&track.id)? else {
+                return Ok(());
+            };
+            let old = before.path.map(PathBuf::from).filter(|p| *p != new.path);
+            if let Some(old) = old.filter(|_| why.moves) {
+                self.add_leftover(&old, Some(new.audio))?;
+            }
+            self.record_place(&track.id, new)?;
+        }
+        for (kind, state) in &why.extras {
+            self.record(&track.id, *kind, state.clone())?;
+        }
+        Ok(())
     }
 
     /// Writes down that `track` is saved in `new`. Safe to repeat.
@@ -424,7 +499,7 @@ impl Engine {
 
     fn spawn_extras(&self, id: TrackId) {
         let me = self.clone();
-        runtime::spawn(async move { me.add_extras(&id, false).await });
+        runtime::spawn(async move { me.add_extras(&id).await });
     }
 
     /// At the start: settles what was interrupted and empties the app's work folders.
@@ -466,7 +541,7 @@ impl Engine {
         path.starts_with(data.join("offline")) || path.starts_with(data.join("covers"))
     }
 
-    fn audio_of(&self, id: &TrackId) -> Option<[u8; 32]> {
+    fn audio_of(&self, id: &TrackId) -> Option<Audio> {
         let proof = self.inner.library.download_proof(id).ok().flatten();
         proof.map(|p| p.audio)
     }
@@ -481,7 +556,7 @@ impl Engine {
             return Ok(());
         }
         if let Some(path) = library.download(id)?.and_then(|d| d.path) {
-            self.add_leftover(Path::new(&path), self.audio_of(id).map(Proof::Audio))?;
+            self.add_leftover(Path::new(&path), self.audio_of(id))?;
         }
         self.give_up_saves(id)?;
         if let Some(cover) = self.saved_cover(id) {
@@ -631,9 +706,9 @@ impl Engine {
         dir.join(format!("{}.{ext}", safe_id(id)))
     }
 
-    /// Puts a finished audio file into the folder under a readable name, with the
-    /// song's info inside when it is a kind that takes tags. Never touches `from`, and
-    /// never replaces a file. `save` is the audio format of a new save.
+    /// Finishes `from` in private storage, with `tags` inside if there are any, and puts it
+    /// into the folder under a readable name. Never touches `from`, and never replaces a
+    /// file.
     ///
     /// `None`: the folder refused a song that is in the private folder already.
     ///
@@ -643,34 +718,23 @@ impl Engine {
         &self,
         from: &Path,
         track: &Track,
-        save: Option<String>,
+        tags: Option<Tags>,
+        why: &Purpose,
     ) -> Result<Option<(Placed, String)>> {
-        let folder = self.download_folder();
-        let private = self.inner.env.data_dir.join("offline");
         let work_dir = self.work_dir();
-        // Songs from the cache are new; others already hold what they should.
-        let fresh = from.starts_with(&self.inner.env.cache_dir);
-        let here_already = from.starts_with(&private);
-        let known = if fresh {
+        // Songs from the cache are new; others already have a known audio.
+        let known = if why.save.is_some() {
             None
         } else {
             self.audio_of(&track.id)
         };
-        let from = from.to_owned();
-        let id = safe_id(&track.id);
-        let name = music_songfile::file_name(&track.artist_line(), &track.title);
-        let tags = Tags {
-            info: self
-                .song_wants(&track.id, ExtraKind::Metadata)
-                .then(|| info_tags(track)),
-            ..Tags::default()
-        };
-        let (me, track) = (self.clone(), track.clone());
-        let (placed, refused) = blocking(move || {
+        let (me, from) = (self.clone(), from.to_owned());
+        let (track, why) = (track.clone(), why.clone());
+        blocking(move || {
             let ext = extension(&from);
             let made = if ext == "webm" {
                 let work = Work::new(&work_dir, "opus")?;
-                match retag(&from, work.path(), Some(&tags)) {
+                match retag(&from, work.path(), tags.as_ref()) {
                     Ok(()) => Some(work),
                     Err(e) => {
                         tracing::warn!(error = %e, "kept a song as it came");
@@ -679,72 +743,79 @@ impl Engine {
                 }
             } else {
                 let work = Work::new(&work_dir, &ext)?;
-                let tags = (fresh && ext == "m4a").then_some(&tags);
-                if retag(&from, work.path(), tags).is_err() {
+                let tags = tags.filter(|_| takes_tags(&from));
+                if retag(&from, work.path(), tags.as_ref()).is_err() {
                     copy_over(&from, work.path())?;
                 }
                 Some(work)
             };
-            let result = me.put(
-                made.as_ref(),
-                &from,
-                known,
-                |audio| Song {
-                    track: &track,
-                    audio,
-                    save: save.clone(),
-                },
-                [(&folder, &name), (&private, &id)],
-                here_already,
-            );
+            let song = Song {
+                track: &track,
+                audio: fingerprint(made.as_ref().map_or(&from, Work::path))?,
+                why,
+            };
+            if known.is_some_and(|k| k != song.audio) {
+                return Err(Error::internal("the file isn't the saved song any more"));
+            }
+            let result = match &made {
+                Some(work) => me.put(work.path(), &from, &song, None),
+                // Android refuses `.webm` among music, so it stays private.
+                None => me.put_privately(&from, &from, &song, None),
+            };
             if let (Some(work), Err(_)) = (made, &result) {
                 me.drop_work(work);
             }
             result
         })
-        .await?;
-        self.inner.downloads.folder_refused.store(refused, SeqCst);
-        Ok(placed)
+        .await
     }
 
-    /// Puts `made`, or `from` when nothing could be made of it, into the folder, or else
-    /// into private storage. Also returns whether the folder refused it.
-    fn put<'a>(
+    /// Puts `work` into the folder, or else into private storage. `from` is where the
+    /// song was before. `job` is the open job this goes on with, if any.
+    fn put(
         &self,
-        made: Option<&Work>,
+        work: &Path,
         from: &Path,
-        known: Option<[u8; 32]>,
-        song: impl Fn([u8; 32]) -> Song<'a>,
-        [folder, private]: [(&PathBuf, &String); 2],
-        here_already: bool,
-    ) -> Result<(Option<(Placed, String)>, bool)> {
-        let work = made.map_or(from, Work::path);
-        let audio =
-            music_songfile::fingerprint(work).map_err(|e| Error::internal(e.to_string()))?;
-        if known.is_some_and(|k| k != audio) {
-            return Err(Error::internal("the file isn't the saved song any more"));
-        }
-        let song = song(audio);
-        let place =
-            |(dir, name): (&PathBuf, &String)| self.place(work, &Place { dir, name }, &song);
-        // Android refuses `.webm` among music, so a song that couldn't be repackaged stays
-        // private.
-        let refused = if made.is_some() {
-            match place(folder)? {
-                Ok(done) => return Ok((Some(done), false)),
-                Err(e) if e.kind() == std::io::ErrorKind::StorageFull => return Err(e.into()),
-                Err(e) => {
-                    tracing::warn!(error = %e, "the download folder refused a song");
-                    true
-                }
-            }
-        } else {
-            false
+        song: &Song<'_>,
+        job: Option<&str>,
+    ) -> Result<Option<(Placed, String)>> {
+        let folder = self.download_folder();
+        let name = music_songfile::file_name(&song.track.artist_line(), &song.track.title);
+        let at = Place {
+            dir: &folder,
+            name: &name,
         };
-        if here_already {
-            return Ok((None, refused));
+        let refused = &self.inner.downloads.folder_refused;
+        match self.place(work, &at, song, job)? {
+            Ok(done) => {
+                refused.store(false, SeqCst);
+                Ok(Some(done))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::StorageFull => Err(e.into()),
+            Err(e) => {
+                tracing::warn!(error = %e, "the download folder refused a song");
+                refused.store(true, SeqCst);
+                self.put_privately(work, from, song, job)
+            }
         }
-        Ok((Some(place(private)??), refused))
+    }
+
+    fn put_privately(
+        &self,
+        work: &Path,
+        from: &Path,
+        song: &Song<'_>,
+        job: Option<&str>,
+    ) -> Result<Option<(Placed, String)>> {
+        let dir = self.inner.env.data_dir.join("offline");
+        if from.starts_with(&dir) {
+            return Ok(None);
+        }
+        let at = Place {
+            dir: &dir,
+            name: &safe_id(&song.track.id),
+        };
+        Ok(Some(self.place(work, &at, song, job)??))
     }
 
     // ---- extras -------------------------------------------------------------------
@@ -786,13 +857,11 @@ impl Engine {
             let ids = self.saved_tracks();
             // Not while a song's file is being written with the old choice.
             let files = self.inner.downloads.files.lock().await;
-            if !on {
-                let mut all = self.rewrites();
-                all.extend(ids.iter().cloned());
-                self.inner.library.set_setting(REWRITES_KEY, &all)?;
-            }
+            let mut all = self.rewrites();
+            all.extend(ids.iter().cloned());
+            self.inner.library.set_setting(REWRITES_KEY, &all)?;
             for id in &ids {
-                // A song that has it already is left alone.
+                // It may be here already, in the file or only in the app.
                 if on && self.has_extra(id, kind) {
                     continue;
                 }
@@ -802,9 +871,7 @@ impl Engine {
             let me = self.clone();
             runtime::spawn(async move {
                 for id in ids {
-                    if !on || !me.has_extra(&id, kind) {
-                        me.add_extras(&id, true).await;
-                    }
+                    me.add_extras(&id).await;
                 }
             });
         }
@@ -839,7 +906,7 @@ impl Engine {
         self.inner.library.set_extra(id, kind, &state)
     }
 
-    /// Notes what a newly saved song is still to get.
+    /// Notes what a newly saved song is to get.
     fn plan_extras(&self, id: &TrackId) -> Result<()> {
         for kind in EXTRAS {
             let state = if self.wants_extra(kind) {
@@ -852,13 +919,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Songs saved by 0.1.0 have audio only: give them what a new song gets.
-    async fn add_extras_if_new(&self, id: &TrackId) {
-        if self.saved_extras(id).is_empty() && self.plan_extras(id).is_ok() {
-            self.add_extras(id, false).await;
-        }
-    }
-
     fn rewrites(&self) -> BTreeSet<TrackId> {
         self.inner
             .library
@@ -868,11 +928,10 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// Takes turned-off extras out of the songs that still have them because the app
-    /// closed or the file couldn't be written.
+    /// Changes the files the listener asked to change before the app closed.
     async fn finish_rewrites(&self) {
         for id in self.rewrites() {
-            self.add_extras(&id, true).await;
+            self.add_extras(&id).await;
         }
     }
 
@@ -903,22 +962,21 @@ impl Engine {
             .take(RETRIES_PER_START)
             .collect();
         for id in ids {
-            self.add_extras(&id, false).await;
+            self.add_extras(&id).await;
         }
     }
 
-    /// Fetches the extras `id` should have and writes them into its file. `force`
-    /// rewrites the file even when nothing new came, to take an extra out.
-    async fn add_extras(&self, id: &TrackId, force: bool) {
-        if self.add_extras_once(id, force).await {
+    /// Gets the extras `id` should have. They are kept for the app; they go into a file in
+    /// the folder only when the listener asked to change it.
+    async fn add_extras(&self, id: &TrackId) {
+        if self.add_extras_once(id).await {
             return;
         }
         let (me, id) = (self.clone(), id.clone());
         runtime::spawn(async move {
             for secs in RETRY_AFTER_SECS {
                 tokio::time::sleep(Duration::from_secs(secs)).await;
-                let force = me.rewrites().contains(&id);
-                if me.add_extras_once(&id, force).await {
+                if me.add_extras_once(&id).await {
                     return;
                 }
             }
@@ -927,10 +985,10 @@ impl Engine {
 
     /// False when the file couldn't be worked on. What couldn't be looked up is not a
     /// failure: it is noted with the song.
-    async fn add_extras_once(&self, id: &TrackId, force: bool) -> bool {
+    async fn add_extras_once(&self, id: &TrackId) -> bool {
         let _one = self.inner.downloads.extras.lock().await;
         loop {
-            if let Err(e) = self.try_add_extras(id, force).await {
+            if let Err(e) = self.try_add_extras(id).await {
                 tracing::warn!(error = %e, "couldn't add a saved song's extras");
                 self.inner.downloads.bump();
                 return false;
@@ -941,6 +999,10 @@ impl Engine {
                 return true;
             }
         }
+    }
+
+    fn is_waiting(&self, id: &TrackId) -> bool {
+        self.saved_extras(id).iter().any(|(_, s)| *s == waiting())
     }
 
     fn waits_for_wifi(&self, id: &TrackId) -> bool {
@@ -961,7 +1023,7 @@ impl Engine {
                     return;
                 }
                 if me.waits_for_wifi(&id) {
-                    me.add_extras(&id, false).await;
+                    me.add_extras(&id).await;
                 }
             }
         });
@@ -977,27 +1039,49 @@ impl Engine {
         })
     }
 
-    async fn try_add_extras(&self, id: &TrackId, force: bool) -> Result<()> {
+    /// Looks up what `want` asks for. What isn't found by the time in `until`, once there is
+    /// one, stays [`missing::WAITING`].
+    async fn look_up(
+        &self,
+        track: &Track,
+        want: impl Fn(ExtraKind) -> bool,
+        until: Option<watch::Receiver<Option<Instant>>>,
+    ) -> LookedUp {
+        let (cover, lyrics, credits) = tokio::join!(
+            look(
+                want(ExtraKind::Artwork),
+                until.clone(),
+                self.fetch_cover(track)
+            ),
+            look(
+                want(ExtraKind::Lyrics),
+                until.clone(),
+                self.for_download(async { self.song_info()?.lyrics(self, track).await })
+            ),
+            look(
+                want(ExtraKind::Credits),
+                until,
+                self.for_download(async {
+                    let found = self.song_info()?.credits(self, track).await?;
+                    Ok(found.filter(|c| !c.is_empty()))
+                })
+            ),
+        );
+        LookedUp {
+            cover,
+            lyrics,
+            credits,
+        }
+    }
+
+    async fn try_add_extras(&self, id: &TrackId) -> Result<()> {
         if self.listed_file(id).is_none() {
             let _files = self.inner.downloads.files.lock().await;
             return self.rewrite_done(id);
         }
         let track = self.track(id).await?;
         let want = |k| self.song_wants(id, k);
-        let (mut cover, mut lyrics, mut credits) = tokio::join!(
-            maybe(want(ExtraKind::Artwork), self.fetch_cover(&track)),
-            maybe(
-                want(ExtraKind::Lyrics),
-                self.for_download(async { self.song_info()?.lyrics(self, &track).await })
-            ),
-            maybe(
-                want(ExtraKind::Credits),
-                self.for_download(async {
-                    let found = self.song_info()?.credits(self, &track).await?;
-                    Ok(found.filter(|c| !c.is_empty()))
-                })
-            ),
-        );
+        let mut looked = self.look_up(&track, want, None).await;
 
         let _files = self.inner.downloads.files.lock().await;
         self.settle_jobs().await?;
@@ -1005,105 +1089,48 @@ impl Engine {
         let Some(path) = self.saved_file(id) else {
             return Ok(());
         };
-        let info = want(ExtraKind::Metadata).then(|| info_tags(&track));
-        let before = self.saved_extras(id);
-        // The choice may have changed during the lookups.
-        cover = cover.filter(|_| want(ExtraKind::Artwork));
-        lyrics = lyrics.filter(|_| want(ExtraKind::Lyrics));
-        credits = credits.filter(|_| want(ExtraKind::Credits));
-        // What the file already holds and can't be looked up right now is kept: writing
-        // the file again would lose it.
-        let had = |k| self.has_extra(id, k);
-        let keep_cover = had(ExtraKind::Artwork) && !matches!(cover, None | Some(Ok(Some(_))));
-        let keep_lyrics = had(ExtraKind::Lyrics) && !matches!(lyrics, None | Some(Ok(Some(_))));
-        let keep_credits = had(ExtraKind::Credits) && !matches!(credits, None | Some(Ok(Some(_))));
-        if keep_cover || keep_lyrics || keep_credits {
-            let from = path.clone();
-            let held = blocking(move || {
-                music_songfile::read_tags(&from).map_err(|e| Error::internal(e.to_string()))
-            })
-            .await?;
-            if keep_cover && held.cover.is_some() {
-                cover = Some(Ok(held.cover));
-            }
-            if keep_lyrics && held.lyrics.is_some() {
-                lyrics = Some(Ok(held.lyrics));
-            }
-            if keep_credits && held.credits.is_some() {
-                credits = Some(Ok(held.credits));
-            }
-        }
-        let states = [
-            (
-                ExtraKind::Metadata,
-                match &info {
-                    Some(i) => ExtraState::Ready {
-                        bytes: (i.title.len() + i.artist.len()) as u64,
-                    },
-                    None => ExtraState::Off,
-                },
-            ),
-            (
-                ExtraKind::Artwork,
-                state_of(&cover, |c| c.data().len() as u64),
-            ),
-            (ExtraKind::Lyrics, state_of(&lyrics, |l| l.len() as u64)),
-            (
-                ExtraKind::Credits,
-                state_of(&credits, |c| {
-                    [&c.singers, &c.composers, &c.lyricists, &c.others]
-                        .into_iter()
-                        .flatten()
-                        .map(|s| s.len() as u64)
-                        .sum()
-                }),
-            ),
-        ];
-        let changed = states.iter().any(|(k, s)| {
-            matches!(s, ExtraState::Ready { .. }) && !before.contains(&(*k, s.clone()))
-        });
+        // Turned on during the lookups: it is on its way in a job of its own.
+        let late: Vec<_> = EXTRAS
+            .into_iter()
+            .filter(|k| want(*k) && looked.wasnt_asked(*k))
+            .collect();
         let audio = self.audio_of(id);
-        let ours = audio.is_some() || self.is_private(&path);
-        let taggable = ours && matches!(extension(&path).as_str(), "opus" | "m4a");
-
-        match cover
-            .as_ref()
-            .map(|c| c.as_ref().ok().and_then(Option::as_ref))
-        {
-            Some(Some(c)) => {
-                let (to, data) = (self.cover_path(id, c.extension()), c.data().to_vec());
-                if !to.is_file() {
-                    blocking(move || Ok(write_private(&to, &data)?)).await?;
-                }
-            }
-            Some(None) => {}
-            None => {
-                if let Some(old) = self.saved_cover(id) {
-                    blocking(move || Ok(std::fs::remove_file(old)?)).await?;
-                }
-            }
+        let private = self.is_private(&path);
+        let may_change = private || (audio.is_some() && self.rewrites().contains(id));
+        let held = if may_change && takes_tags(&path) {
+            let from = path.clone();
+            let read = move || music_songfile::read_tags(&from).map_err(bad_file);
+            Some(blocking(read).await?)
+        } else {
+            None
+        };
+        if let Some(held) = &held {
+            // What the file holds and can't be looked up right now is kept: writing the
+            // file again would lose it.
+            looked.fill_from(held);
         }
-        if taggable && (changed || force) {
-            let tags = Tags {
-                info,
-                cover: found(cover),
-                lyrics: found(lyrics),
-                credits: found(credits),
-            };
-            let (me, to, track) = (self.clone(), path.clone(), track.clone());
+        let before = self.saved_extras(id);
+        let (tags, states) = looked.finish(&track, want);
+        self.keep_cover(id, &tags).await?;
+        if !want(ExtraKind::Artwork)
+            && let Some(old) = self.saved_cover(id)
+        {
+            blocking(move || Ok(std::fs::remove_file(old)?)).await?;
+        }
+        if held.is_some_and(|held| parts(&held) != parts(&tags)) {
+            let me = self.clone();
             blocking(move || {
-                let work = Work::new(&me.work_dir(), &extension(&to))?;
-                retag(&to, work.path(), Some(&tags))?;
-                let now = music_songfile::fingerprint(work.path())
-                    .map_err(|e| Error::internal(e.to_string()))?;
+                let work = Work::new(&me.work_dir(), &extension(&path))?;
+                retag(&path, work.path(), Some(&tags))?;
+                let now = fingerprint(work.path())?;
                 if audio.is_some_and(|a| a != now) {
                     return Err(Error::internal("the file isn't the saved song any more"));
                 }
-                if me.is_private(&to) {
-                    rename_private(work.path(), &to)?;
-                    return me.record_place(&track.id, &Placed::at(&to, now)?);
+                if private {
+                    rename_private(work.path(), &path)?;
+                    return me.record_place(&track.id, &Placed::at(&path, now)?);
                 }
-                let done = me.replace_song(work.path(), &to, &track, now);
+                let done = me.replace_song(work.path(), &path, &track, now);
                 if done.is_err() {
                     me.drop_work(work);
                 }
@@ -1112,13 +1139,30 @@ impl Engine {
             .await?;
         }
         for (kind, state) in states {
-            // Turned on during the lookups: it is on its way in a job of its own.
-            if state == ExtraState::Off && want(kind) {
+            let had = before.iter().find(|(k, _)| *k == kind);
+            let had = had.is_some_and(|(_, s)| matches!(s, ExtraState::Ready { .. }));
+            // It has it already, and asking again didn't work now.
+            if late.contains(&kind) || (had && matches!(state, ExtraState::Missing { .. })) {
                 continue;
             }
             self.record(id, kind, state)?;
         }
-        self.rewrite_done(id)
+        if late.is_empty() {
+            self.rewrite_done(id)?;
+        }
+        Ok(())
+    }
+
+    /// Keeps the cover in private storage too, for showing it with no network.
+    async fn keep_cover(&self, id: &TrackId, tags: &Tags) -> Result<()> {
+        let Some(c) = &tags.cover else {
+            return Ok(());
+        };
+        let (to, data) = (self.cover_path(id, c.extension()), c.data().to_vec());
+        if to.is_file() {
+            return Ok(());
+        }
+        blocking(move || Ok(write_private(&to, &data)?)).await
     }
 
     fn song_info(&self) -> Result<Arc<dyn SongInfo>> {
@@ -1176,13 +1220,19 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    fn add_leftover(&self, path: &Path, proof: Option<Proof>) -> Result<()> {
+    fn add_leftover(&self, path: &Path, audio: Option<Audio>) -> Result<()> {
         let mut all = self.leftovers();
         all.retain(|l| l.path != path);
         all.push(Leftover {
             path: path.to_owned(),
-            proof,
+            audio,
         });
+        self.inner.library.set_setting(LEFTOVERS_KEY, &all)
+    }
+
+    fn forget_leftover(&self, path: &Path) -> Result<()> {
+        let mut all = self.leftovers();
+        all.retain(|l| l.path != path);
         self.inner.library.set_setting(LEFTOVERS_KEY, &all)
     }
 
@@ -1230,10 +1280,10 @@ impl Engine {
                 .is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound);
             return Ok(failed.then_some(l));
         }
-        let Some(proof) = l.proof else {
+        let Some(audio) = l.audio else {
             return Ok(None);
         };
-        Ok(match self.take_away(&l.path, &proof, None)? {
+        Ok(match self.take_away(&l.path, audio, None)? {
             Taken::Gone => None,
             Taken::NotOurs => {
                 tracing::info!("left a file that isn't the app's");
@@ -1241,7 +1291,7 @@ impl Engine {
             }
             Taken::Later(path) => Some(Leftover {
                 path,
-                proof: Some(proof),
+                audio: Some(audio),
             }),
         })
     }
@@ -1259,13 +1309,13 @@ impl Engine {
 /// A song's file, just put in its place.
 struct Placed {
     path: PathBuf,
-    audio: [u8; 32],
+    audio: Audio,
     stamp: Stamp,
 }
 
 impl Placed {
     /// A file that is known to be there with this audio.
-    fn at(path: &Path, audio: [u8; 32]) -> Result<Self> {
+    fn at(path: &Path, audio: Audio) -> Result<Self> {
         Ok(Self {
             path: path.to_owned(),
             audio,
@@ -1288,30 +1338,165 @@ fn waiting() -> ExtraState {
     }
 }
 
-/// Runs the lookup only when it is wanted. `None` means it wasn't.
-async fn maybe<T>(
-    wanted: bool,
-    lookup: impl Future<Output = Result<Option<T>>>,
-) -> Option<Result<Option<T>>> {
-    if wanted { Some(lookup.await) } else { None }
+/// What came of looking for an extra.
+enum Looked<T> {
+    /// It wasn't wanted.
+    Off,
+    Here(T),
+    /// One of [`missing`].
+    Missing(&'static str),
 }
 
-fn found<T>(looked: Option<Result<Option<T>>>) -> Option<T> {
-    looked.and_then(Result::ok).flatten()
-}
-
-fn state_of<T>(looked: &Option<Result<Option<T>>>, bytes: impl Fn(&T) -> u64) -> ExtraState {
-    let missing = |reason: &str| ExtraState::Missing {
-        reason: reason.into(),
-    };
-    match looked {
-        None => ExtraState::Off,
-        Some(Ok(Some(v))) => ExtraState::Ready { bytes: bytes(v) },
-        Some(Ok(None)) => missing(missing::NOT_FOUND),
-        Some(Err(Error::Unsupported { .. })) => missing(missing::TURNED_OFF),
-        Some(Err(Error::NeedsWifi)) => missing(missing::NEEDS_WIFI),
-        Some(Err(_)) => missing(missing::TRY_LATER),
+impl<T> Looked<T> {
+    fn drop_unless(&mut self, wanted: bool) {
+        if !wanted {
+            *self = Self::Off;
+        }
     }
+    fn fill_from(&mut self, held: &Option<T>)
+    where
+        T: Clone,
+    {
+        if let (Self::Missing(_), Some(held)) = (&self, held) {
+            *self = Self::Here(held.clone());
+        }
+    }
+    fn state(&self, bytes: impl Fn(&T) -> usize) -> ExtraState {
+        match self {
+            Self::Off => ExtraState::Off,
+            Self::Here(v) => ExtraState::Ready {
+                bytes: bytes(v) as u64,
+            },
+            Self::Missing(reason) => ExtraState::Missing {
+                reason: (*reason).into(),
+            },
+        }
+    }
+    fn found(self) -> Option<T> {
+        match self {
+            Self::Here(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+struct LookedUp {
+    cover: Looked<Cover>,
+    lyrics: Looked<String>,
+    credits: Looked<CreditTags>,
+}
+
+impl LookedUp {
+    fn wasnt_asked(&self, kind: ExtraKind) -> bool {
+        match kind {
+            ExtraKind::Artwork => matches!(self.cover, Looked::Off),
+            ExtraKind::Lyrics => matches!(self.lyrics, Looked::Off),
+            ExtraKind::Credits => matches!(self.credits, Looked::Off),
+            _ => false,
+        }
+    }
+
+    fn fill_from(&mut self, held: &Tags) {
+        self.cover.fill_from(&held.cover);
+        self.lyrics.fill_from(&held.lyrics);
+        self.credits.fill_from(&held.credits);
+    }
+
+    /// What goes into the song's file, and what to note about each extra. Leaves out what
+    /// `want` doesn't ask for any more.
+    fn finish(
+        mut self,
+        track: &Track,
+        want: impl Fn(ExtraKind) -> bool,
+    ) -> (Tags, Vec<(ExtraKind, ExtraState)>) {
+        self.cover.drop_unless(want(ExtraKind::Artwork));
+        self.lyrics.drop_unless(want(ExtraKind::Lyrics));
+        self.credits.drop_unless(want(ExtraKind::Credits));
+        let info = want(ExtraKind::Metadata).then(|| info_tags(track));
+        let states = vec![
+            (
+                ExtraKind::Metadata,
+                info.as_ref()
+                    .map_or(ExtraState::Off, |i| ExtraState::Ready {
+                        bytes: (i.title.len() + i.artist.len()) as u64,
+                    }),
+            ),
+            (ExtraKind::Artwork, self.cover.state(|c| c.data().len())),
+            (ExtraKind::Lyrics, self.lyrics.state(String::len)),
+            (
+                ExtraKind::Credits,
+                self.credits.state(|c| {
+                    [&c.singers, &c.composers, &c.lyricists, &c.others]
+                        .into_iter()
+                        .flatten()
+                        .map(String::len)
+                        .sum()
+                }),
+            ),
+        ];
+        let tags = Tags {
+            info,
+            cover: self.cover.found(),
+            lyrics: self.lyrics.found(),
+            credits: self.credits.found(),
+        };
+        (tags, states)
+    }
+}
+
+/// Runs the lookup when it is wanted, until the time in `until`.
+async fn look<T>(
+    wanted: bool,
+    until: Option<watch::Receiver<Option<Instant>>>,
+    lookup: impl Future<Output = Result<Option<T>>>,
+) -> Looked<T> {
+    if !wanted {
+        return Looked::Off;
+    }
+    let too_late = async {
+        let Some(mut until) = until else {
+            return std::future::pending().await;
+        };
+        let at = until.wait_for(Option::is_some).await.map(|t| *t);
+        if let Ok(Some(at)) = at {
+            tokio::time::sleep_until(at).await;
+        }
+    };
+    let found = tokio::select! {
+        biased;
+        found = lookup => found,
+        () = too_late => return Looked::Missing(missing::WAITING),
+    };
+    match found {
+        Ok(Some(v)) => Looked::Here(v),
+        Ok(None) => Looked::Missing(missing::NOT_FOUND),
+        Err(Error::Unsupported { .. }) => Looked::Missing(missing::TURNED_OFF),
+        Err(Error::NeedsWifi) => Looked::Missing(missing::NEEDS_WIFI),
+        Err(_) => Looked::Missing(missing::TRY_LATER),
+    }
+}
+
+/// Which of the extras are inside.
+fn parts(t: &Tags) -> [bool; 4] {
+    [
+        t.info.is_some(),
+        t.cover.is_some(),
+        t.lyrics.is_some(),
+        t.credits.is_some(),
+    ]
+}
+
+/// Whether tags can be written into this kind of file.
+fn takes_tags(p: &Path) -> bool {
+    matches!(extension(p).as_str(), "opus" | "m4a")
+}
+
+fn bad_file(e: music_songfile::Error) -> Error {
+    Error::internal(e.to_string())
+}
+
+fn fingerprint(p: &Path) -> Result<Audio> {
+    music_songfile::fingerprint(p).map_err(bad_file)
 }
 
 fn info_tags(t: &Track) -> InfoTags {
@@ -1366,18 +1551,17 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
 /// own. Fails, leaving `from` alone, unless the audio is exactly the same. `to` is a
 /// private work file.
 fn retag(from: &Path, to: &Path, tags: Option<&Tags>) -> Result<()> {
-    let bad = |e: music_songfile::Error| Error::internal(e.to_string());
     if extension(from) == "webm" {
-        music_songfile::webm_to_opus(from, to).map_err(bad)?;
+        music_songfile::webm_to_opus(from, to).map_err(bad_file)?;
     } else {
         copy_over(from, to)?;
     }
     if let Some(tags) = tags {
-        music_songfile::write_tags(to, tags).map_err(bad)?;
+        music_songfile::write_tags(to, tags).map_err(bad_file)?;
     }
     let (a, b) = (
-        music_songfile::audio_digest(from).map_err(bad)?,
-        music_songfile::audio_digest(to).map_err(bad)?,
+        music_songfile::audio_digest(from).map_err(bad_file)?,
+        music_songfile::audio_digest(to).map_err(bad_file)?,
     );
     if a != b {
         return Err(Error::internal("the audio came out different"));
