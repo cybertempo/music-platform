@@ -10,6 +10,7 @@ import 'package:ui/ui.dart';
 class _Record implements Commands {
   final moves = <(String, int, int)>[];
   final pending = Completer<Reply>();
+  Commands? delayed;
   String? blocked;
   @override
   Future<Reply> move({
@@ -19,6 +20,18 @@ class _Record implements Commands {
     required int toIndex,
   }) {
     moves.add((entryId, toIndex, expectedRevision));
+    if (delayed case final engine?) {
+      Timer(
+        const Duration(milliseconds: 20),
+        () => engine.move(
+          commandId: commandId,
+          expectedRevision: expectedRevision,
+          entryId: entryId,
+          toIndex: toIndex,
+        ),
+      );
+      return Future.value(const Ack());
+    }
     return pending.future;
   }
 
@@ -121,7 +134,76 @@ void main() {
       if (i == 1) {
         expect(f.commands.moves, isEmpty);
       } else {
-        expect(f.commands.moves, [(id, 4, f.queue.current.revision)]);
+        expect(f.commands.moves, [(id, 3, f.queue.current.revision)]);
+      }
+    });
+  }
+  testWidgets(
+    'Ack precedes the snapshot by 20ms without a single frame jumping back',
+    (t) async {
+      await mount(t);
+      f.commands.delayed = f.engine;
+      final target = t.getCenter(dot(3));
+      final g = await drag(t, 1, 3);
+      await g.up();
+      for (var frame = 0; frame < 80 && f.commands.moves.isEmpty; frame++) {
+        await t.pump(const Duration(milliseconds: 8));
+      }
+      expect(f.commands.moves, hasLength(1));
+      expect(f.queue.current.revision, 0);
+      for (var frame = 0; frame < 8; frame++) {
+        await t.pump(const Duration(milliseconds: 5));
+        expect(t.getCenter(dot(1)), target, reason: 'frame $frame');
+      }
+      expect(f.queue.current.revision, 1);
+    },
+  );
+  testWidgets('Ack without snapshot unlocks after two seconds', (t) async {
+    await mount(t);
+    f.commands.pending.complete(const Ack());
+    final old = t.getCenter(dot(1));
+    final g = await drag(t, 1, 3);
+    await g.up();
+    await t.pumpAndSettle();
+    expect(t.getCenter(dot(1)), isNot(old));
+    await t.pump(const Duration(seconds: 2));
+    await t.pumpAndSettle();
+    expect(t.getCenter(dot(1)), old);
+  });
+  testWidgets('appended suggestions stay after the old last drop gap', (
+    t,
+  ) async {
+    await mount(t);
+    final g = await drag(t, 2, 5);
+    await f.engine.addToQueue(
+      commandId: 'suggestions',
+      expectedRevision: 0,
+      trackIds: [samples.last.trackId],
+    );
+    await t.pump();
+    await g.up();
+    await t.pumpAndSettle();
+    expect(f.commands.moves.single, (f.queue.current.entries[2].entryId, 5, 1));
+  });
+  for (final removeBoth in [false, true]) {
+    testWidgets('missing upper neighbour, both removed=$removeBoth', (t) async {
+      await mount(t);
+      final entries = f.queue.current.entries;
+      final g = await drag(t, 1, 3);
+      for (final i in [3, if (removeBoth) 4]) {
+        await f.engine.remove(
+          commandId: 'remove$i',
+          expectedRevision: f.queue.current.revision,
+          entryId: entries[i].entryId,
+        );
+      }
+      await t.pump();
+      await g.up();
+      await t.pumpAndSettle();
+      if (removeBoth) {
+        expect(f.commands.moves, isEmpty);
+      } else {
+        expect(f.commands.moves.single, (entries[1].entryId, 2, 1));
       }
     });
   }

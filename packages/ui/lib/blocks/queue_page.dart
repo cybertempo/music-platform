@@ -16,7 +16,24 @@ class _QueueListState extends State<_QueueList> {
   int from = 0;
   ({String id, int to})? pending;
 
-  void drop(int position) {
+  VoidCallback? cancelTimeout, cancelRevision;
+  int generation = 0;
+  void clearPending() {
+    generation++;
+    cancelTimeout?.call();
+    cancelRevision?.call();
+    cancelTimeout = null;
+    cancelRevision = null;
+    pending = null;
+  }
+
+  @override
+  void dispose() {
+    clearPending();
+    super.dispose();
+  }
+
+  void drop(int position) async {
     final original = drag;
     if (original == null) return;
     setState(() => drag = null);
@@ -26,13 +43,37 @@ class _QueueListState extends State<_QueueList> {
     final q = l.api.queue.current;
     final old = q.entries.indexWhere((e) => e.entryId == id);
     if (old <= q.currentIndex || old < 0) return;
-    final to = (q.currentIndex + 1 + position).clamp(
+    // Translate the gap the listener saw into the latest queue. Both
+    // coordinates exclude the dragged entry, including for downward moves.
+    final source = original.currentIndex + 1 + from;
+    final gap = original.currentIndex + 1 + position;
+    int locate(int index) {
+      if (index >= source) index++;
+      if (index < 0 || index >= original.entries.length) return -1;
+      final neighbour = original.entries[index].entryId;
+      final found = q.entries.indexWhere((entry) => entry.entryId == neighbour);
+      return found > old ? found - 1 : found;
+    }
+
+    final above = locate(gap - 1);
+    final below = above < 0 ? locate(gap) : -1;
+    if (above < 0 && below < 0) return;
+    final to = (above >= 0 ? above + 1 : below).clamp(
       q.currentIndex + 1,
       q.entries.length - 1,
     );
     if (to == old) return;
     pending = (id: id, to: to);
-    send(
+    final token = ++generation;
+    void finish() {
+      if (mounted && token == generation) setState(clearPending);
+    }
+
+    cancelTimeout = Stream<int>.periodic(
+      const Duration(seconds: 2),
+      (i) => i,
+    ).take(1).listen((_) => finish()).cancel;
+    final accepted = await send(
       context,
       l.cmd.move(
         commandId: l.id,
@@ -40,9 +81,18 @@ class _QueueListState extends State<_QueueList> {
         expectedRevision: q.revision,
         toIndex: to,
       ),
-    ).whenComplete(() {
-      if (mounted) setState(() => pending = null);
-    });
+    );
+    if (!mounted || generation != token) return;
+    // The command reply and the queue event can arrive in either order.
+    if (!accepted || l.api.queue.current.revision > q.revision) {
+      finish();
+    } else {
+      cancelRevision = l.api.queue.changes
+          .where((v) => v.revision > q.revision)
+          .take(1)
+          .listen((_) => finish())
+          .cancel;
+    }
   }
 
   @override
