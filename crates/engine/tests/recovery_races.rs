@@ -409,3 +409,26 @@ async fn errors_never_start_a_second_recovery() {
     assert_eq!(rig.errors_shown().await, 1);
     assert_eq!(rig.engine.playback_state(), PlaybackState::Error);
 }
+
+/// A stream that broke off can look like a damaged file. Only a decode error from the
+/// song loaded afresh means that it can't be played.
+#[tokio::test(start_paused = true)]
+async fn a_decode_error_from_the_broken_stream_does_not_end_the_recovery() {
+    let mut rig = broken(During::Wait).await;
+    let decode = || PlayerEvent::Error {
+        entry: Some(rig.ids[0]),
+        kind: PlayerErrorKind::Decode,
+        message: "invalid data".into(),
+    };
+    rig.say(decode()).await;
+    rig.long_after().await;
+    let again = decode();
+    assert_eq!(rig.loads(), [(rig.ids[0], MINUTE)]);
+    assert_eq!(rig.errors_shown().await, 0);
+
+    rig.say(again).await;
+    rig.long_after().await;
+    assert_eq!(rig.loads(), [], "no more tries");
+    assert_eq!(rig.errors_shown().await, 1);
+    assert_eq!(rig.engine.playback_state(), PlaybackState::Error);
+}
