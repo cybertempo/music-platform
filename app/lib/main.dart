@@ -98,7 +98,7 @@ Future<void> main() async {
     }
     unawaited(OutputWatcher(outputs, api.playback, api.setOutput).refresh());
   } else {
-    api.setOutput((id: 'device', name: 'This device', kind: 'speaker'));
+    api.setOutput((id: 'device', name: 'This computer', kind: 'speaker'));
   }
   // Release updates from GitHub: checks once at start; installs only on request.
   if (api.has('app_updates')) {

@@ -1754,6 +1754,22 @@ void main() {
     expect(api.tuningChoices.current.loading, isFalse);
   });
 
+  test('the player and the output list name the same device', () async {
+    void expectOutput(String name) {
+      expect(api.outputs.current.available.single.name, name);
+      expect(api.playback.current.outputRouteName, name);
+    }
+
+    api.setOutput((id: 'bluetooth:Buds', name: 'Buds', kind: 'bluetooth'));
+    expectOutput('Buds');
+    // Later playback updates keep the name.
+    await api.commands.setVolume(commandId: '1', volume: 40);
+    expectOutput('Buds');
+    api.setOutput((id: 'speaker', name: 'Phone speaker', kind: 'speaker'));
+    expectOutput('Phone speaker');
+    expect(port.calls, contains('tuningSetOutput bluetooth:Buds'));
+  });
+
   test('a lookup for the previous device is dropped', () async {
     port.tuningGate = Completer();
     final slow = api.commands.searchHeadphones(commandId: '1', query: 'old');
