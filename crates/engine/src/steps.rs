@@ -117,8 +117,12 @@ impl Drop for Unfinished<'_> {
         let mut p = lock(&self.engine.inner.play);
         // Work that got to its end has cleared `loading`, or was replaced. A song the player
         // has already is none of its business, whatever happens to that since.
-        if p.generation != self.token.generation || !p.loading || p.loaded {
+        if p.generation != self.token.generation || !p.loading || p.plays_on() {
             return;
+        }
+        if self.engine.unload(&mut p) {
+            // A broken stream that was left for the next song.
+            self.engine.send(PlayerCommand::Pause);
         }
         p.generation += 1;
         p.loading = false;
@@ -139,6 +143,12 @@ impl PlayState {
         self.land(r);
     }
 
+    /// Whether the player has a song that plays, or that is being loaded again to do so.
+    /// Not a broken one the listener left while the next is fetched.
+    fn plays_on(&self) -> bool {
+        self.loaded && (!self.loading || self.recovery.is_some())
+    }
+
     pub(crate) fn request(&mut self) -> Request {
         self.asked += 1;
         Request(self.asked)
@@ -156,6 +166,14 @@ impl Engine {
 
     pub(crate) fn request(&self) -> Request {
         lock(&self.inner.play).request()
+    }
+
+    /// The listener chose a song or a collection that is looked up now.
+    pub(crate) fn request_pick(&self) -> Request {
+        let mut p = lock(&self.inner.play);
+        let r = p.request();
+        p.picked = r;
+        r
     }
 
     /// Whether nothing the listener chose after `r` has taken its place. Checked with the
@@ -370,7 +388,7 @@ impl Engine {
                     // A moment started or ended, so what was fetched isn't for this queue.
                     // A song that plays on in it isn't skipped; after one that is over,
                     // the new queue goes on.
-                    return (!p.loaded).then(|| Plan::Follow(q.advance(Trigger::Skip)));
+                    return (!p.plays_on()).then(|| Plan::Follow(q.advance(Trigger::Skip)));
                 }
                 Some(match &fetched {
                     Ok(()) if linked => Plan::Follow(q.advance(Trigger::Skip)),
@@ -437,5 +455,44 @@ impl Engine {
             }
         }
         self.load(turn).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use music_core::{DeviceId, HostEnv, Os};
+
+    #[test]
+    fn a_song_the_player_has_is_not_paused_when_its_lookup_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        std::fs::create_dir_all(at("data")).unwrap();
+        let env = HostEnv {
+            os: Os::Linux,
+            device_id: DeviceId("test".into()),
+            device_name: "test".into(),
+            data_dir: at("data"),
+            cache_dir: at("cache"),
+            music_root: at("music"),
+            library_dirs: vec![],
+        };
+        let (e, _cmds) = Engine::new(env, crate::Registry::new());
+        let (token, done) = {
+            let mut p = lock(&e.inner.play);
+            p.loading = true;
+            (e.token(&p), e.unfinished(e.token(&p), false))
+        };
+        {
+            // It was handed over, broke at once and is being loaded again.
+            let mut p = lock(&e.inner.play);
+            p.loaded = true;
+            p.wants_playing = true;
+            e.begin(&mut p, true);
+        }
+        drop(done);
+        let p = lock(&e.inner.play);
+        assert!(p.loading && p.wants_playing && e.token(&p) == token);
     }
 }

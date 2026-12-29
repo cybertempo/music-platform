@@ -98,7 +98,8 @@ struct PlayState {
     asked: u64,
     /// The newest choice that plays, or has played.
     landed: Request,
-    /// The newest choice of a song or a collection, not just Next or Play.
+    /// The newest choice of a song or a collection, not just Next or Play. It may still be
+    /// looked up.
     picked: Request,
     /// The last Pause, until Play is pressed.
     paused_at: Request,
@@ -691,7 +692,7 @@ impl Engine {
             // The stream broke and is being loaded again; it starts there. Where the
             // player was, or that it ended, says nothing any more.
             p.position_ms = position_ms;
-            p.pace = trouble::Pace::default();
+            p.pace = trouble::Pace::left();
             p.ended_meanwhile = false;
         } else if !p.loaded && !p.loading && p.resume_at.is_some() {
             // Nothing is loaded. Play starts there.

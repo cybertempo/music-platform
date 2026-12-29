@@ -122,6 +122,8 @@ pub(crate) struct Runtime {
     checking: AtomicBool,
     watcher: Mutex<Option<shared::Watcher>>,
     no_strict: AtomicBool,
+    /// For tests, see [`Engine::with_full_storage`].
+    no_room: AtomicBool,
     /// The system refused to rename without replacing, so new files get their name at once.
     direct: AtomicBool,
 }
@@ -140,6 +142,7 @@ impl Default for Runtime {
             checking: AtomicBool::new(false),
             watcher: Mutex::default(),
             no_strict: AtomicBool::new(false),
+            no_room: AtomicBool::new(false),
             direct: AtomicBool::new(false),
         }
     }

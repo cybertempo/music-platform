@@ -36,6 +36,11 @@ pub(crate) const RECOVERED_AFTER_MS: u64 = 10_000;
 /// A stream that ends with more than this left to play was cut off.
 const CUT_OFF_MS: u64 = 10_000;
 
+/// The player reports its place about once a second, so when a song ends its last place is
+/// less than this from the end. While a broken stream is being loaded again, an end further
+/// away isn't the song's: loading it again loses nothing.
+const END_MS: u64 = 2_000;
+
 /// Playback that got less far than this since the last try didn't get anywhere.
 const SAME_PLACE_MS: u64 = 2_000;
 
@@ -108,9 +113,20 @@ pub(crate) struct Pace {
     moved_at: Option<Instant>,
     /// Steps forward since the last trouble or jump.
     steps: u8,
+    /// The listener went elsewhere while the song is loaded again. What the player still
+    /// says is about the place they left.
+    left: bool,
 }
 
 impl Pace {
+    /// For a jump in a song that is being loaded again.
+    pub(crate) fn left() -> Self {
+        Self {
+            left: true,
+            ..Self::default()
+        }
+    }
+
     fn sample(&mut self, position_ms: u64) {
         let step = self.last_ms.map(|l| position_ms.saturating_sub(l));
         self.last_ms = Some(position_ms);
@@ -351,7 +367,7 @@ impl Engine {
     }
 
     /// Takes the trouble in hand, in place of anything done about it before.
-    fn begin(&self, p: &mut PlayState, reloading: bool) -> Recovery {
+    pub(crate) fn begin(&self, p: &mut PlayState, reloading: bool) -> Recovery {
         p.recoveries += 1;
         p.pace.steps = 0;
         p.ended_meanwhile = false;
@@ -403,16 +419,24 @@ impl Engine {
     }
 
     fn came_back(&self, p: &mut PlayState) -> bool {
-        if !p.recovery.is_some_and(|r| r.reloading) {
+        if p.pace.left || !p.recovery.is_some_and(|r| r.reloading) {
             return false;
         }
-        let last = p.pace.last_ms.unwrap_or(p.position_ms);
-        let at_the_end = p
-            .duration_ms
-            .is_some_and(|d| last.saturating_add(CUT_OFF_MS) >= d);
-        // One step may be a report from just before the trouble. If it ended too, `cut_off`
-        // looks whether that was the end of the song.
-        if p.pace.steps < 2 && !(p.ended_meanwhile && (at_the_end || p.pace.steps > 0)) {
+        // Not back: some players report 0 once they have ended.
+        let last = p.pace.last_ms.unwrap_or(0).max(p.position_ms);
+        if p.ended_meanwhile {
+            // With no length to go by, the music has to have moved on after the trouble.
+            let ends_there = match p.duration_ms {
+                Some(d) => last.saturating_add(END_MS) >= d,
+                None => p.pace.steps > 0,
+            };
+            if !ends_there {
+                // The buffer ran out. The new stream goes on from there.
+                p.position_ms = last;
+                return false;
+            }
+        } else if p.pace.steps < 2 {
+            // One step may be a report from just before the trouble.
             return false;
         }
         self.settle(p, Outcome::CameBack);

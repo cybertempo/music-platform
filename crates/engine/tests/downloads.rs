@@ -1821,3 +1821,36 @@ async fn kill_and_hide(job: &str, strict: bool, n: usize) -> bool {
     }
     true
 }
+
+/// A save is interrupted, and at the next start the storage is full for a while. Once there
+/// is room the song is saved after all.
+#[tokio::test]
+async fn an_interrupted_save_survives_a_full_storage() {
+    for strict in [true, false] {
+        let mut app = App::started().await;
+        if !strict {
+            app.engine.without_strict_renames();
+        }
+        let (t, other) = (app.track("a", "Song"), app.track("b", "Other"));
+        app.save(&other).await;
+        let killed = kill_at(&app, 0);
+        let _ = app.engine.save(&t.id).await;
+        assert!(killed.load(SeqCst));
+
+        (app.engine, app._cmds) = open(app.dir.path(), &app.origin);
+        if !strict {
+            app.engine.without_strict_renames();
+        }
+        app.engine.with_full_storage(true);
+        app.engine.start_downloads(app.info.clone());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        // Making room works meanwhile.
+        app.engine.unsave(&other.id).await.unwrap();
+        assert!(app.engine.saved_tracks().is_empty());
+
+        app.engine.with_full_storage(false);
+        app.reopen_strict(strict);
+        until(|| app.engine.saved_tracks() == [t.id.clone()]).await;
+        assert_eq!(digest(&app.save(&t).await), original());
+    }
+}

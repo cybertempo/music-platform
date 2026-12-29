@@ -362,22 +362,31 @@ impl Asset {
     /// These chunks are damaged: the next read or save fetches them again. A published file
     /// goes back to being a part file, so the rest of it is kept.
     async fn reopen(&self, s: &mut State, damaged: &[usize]) -> Result<(), CacheError> {
+        if s.meta.published {
+            // Whoever waits for this can stop at any `await`, so there is none until the
+            // disk and `s` agree again. If it fails, nothing has changed.
+            match std::fs::rename(final_path(&self.cfg), part_path(&self.cfg)) {
+                // It is gone: `ensure_chunk` makes a new one.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    s.meta.done.iter_mut().for_each(|d| *d = false);
+                }
+                done => done?,
+            }
+            s.intact.clear();
+            s.meta.published = false;
+            s.meta.sha256 = None;
+        }
         for &i in damaged {
             tracing::warn!(asset = %self.cfg.id, chunk = i, "damaged on disk; fetching it again");
             s.meta.done[i] = false;
             s.intact.remove(&i);
         }
         self.forget_last();
-        if s.meta.published {
-            s.intact.clear();
-            s.meta.published = false;
-            s.meta.sha256 = None;
-            // Noted first: killed in between, the next start fetches the file again.
-            write_meta(&self.cfg, &s.meta).await?;
-            tokio::fs::rename(final_path(&self.cfg), part_path(&self.cfg)).await?;
-            return Ok(());
+        // Only the next start needs this, and it checks what is on disk anyway.
+        if let Err(e) = write_meta(&self.cfg, &s.meta).await {
+            tracing::warn!(asset = %self.cfg.id, error = %e, "couldn't note the damage");
         }
-        write_meta(&self.cfg, &s.meta).await
+        Ok(())
     }
 
     fn last(&self) -> std::sync::MutexGuard<'_, Option<CheckedChunk>> {
@@ -642,8 +651,11 @@ impl Asset {
         if s.meta.published != published {
             return Ok(Try::Damaged); // Published, or found damaged, meanwhile: look again.
         }
-        if s.epoch != epoch || s.meta.done.iter().any(|d| !d) {
+        if s.epoch != epoch {
             return Err(CacheError::IdentityChanged);
+        }
+        if s.meta.done.iter().any(|d| !d) {
+            return Ok(Try::Damaged); // A read found damage meanwhile.
         }
         // What is on disk must be what was fetched: the storage may have been full, or the
         // file changed. The checksum of the whole file would only confirm the damage.
@@ -665,7 +677,8 @@ impl Asset {
         tokio::fs::write(digest_path(&self.cfg), record).await?;
         s.meta.sha256 = Some(sha);
         write_meta(&self.cfg, &s.meta).await?;
-        tokio::fs::rename(&part, &fin).await?;
+        // No `await` in between, as in `reopen`.
+        std::fs::rename(&part, &fin)?;
         s.meta.published = true;
         write_meta(&self.cfg, &s.meta).await?;
         Ok(Try::Saved(fin))
@@ -763,8 +776,11 @@ impl Asset {
         if s.epoch != epoch {
             return Err(CacheError::IdentityChanged);
         }
+        // It is there, unless something deleted it. Then reads notice what else is missing.
         let mut f = tokio::fs::OpenOptions::new()
+            .create(true)
             .write(true)
+            .truncate(false)
             .open(part_path(&self.cfg))
             .await?;
         f.seek(SeekFrom::Start(start)).await?;

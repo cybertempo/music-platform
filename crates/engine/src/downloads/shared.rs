@@ -220,6 +220,12 @@ impl Engine {
         self.inner.downloads.no_strict.store(true, SeqCst);
     }
 
+    /// Behaves as if there is no room for new files, or is again.
+    #[doc(hidden)]
+    pub fn with_full_storage(&self, full: bool) {
+        self.inner.downloads.no_room.store(full, SeqCst);
+    }
+
     fn rename_new(&self, from: &Path, to: &Path) -> std::io::Result<()> {
         if self.inner.downloads.no_strict.load(SeqCst) {
             return Err(ErrorKind::Unsupported.into());
@@ -306,6 +312,7 @@ impl Engine {
         if let Err(e) = std::fs::create_dir_all(at.dir) {
             return Ok(Err(e));
         }
+        let resumed = job.is_some();
         let job = job.map_or_else(random_hex, |id| Ok(id.to_owned()))?;
         let direct = &self.inner.downloads.direct;
         let mut done = Err(ErrorKind::Unsupported.into());
@@ -323,8 +330,11 @@ impl Engine {
             direct.store(true, SeqCst);
             done = self.place_directly(work, at, song, &job)?;
         }
-        if done.is_err() {
-            self.close_job(&job)?;
+        if let Err(e) = &done {
+            // An interrupted save is finished once there is room.
+            if !(resumed && e.kind() == ErrorKind::StorageFull) {
+                self.close_job(&job)?;
+            }
         }
         Ok(done.map(|placed| (placed, job)))
     }
@@ -434,6 +444,9 @@ impl Engine {
         let made = made.map_err(|e| (e, None))?;
         self.step(FileStep::Write, to);
         let done = File::open(work).and_then(|mut from| {
+            if self.inner.downloads.no_room.load(SeqCst) {
+                return Err(ErrorKind::StorageFull.into());
+            }
             let copied = std::io::copy(&mut from, &mut out)?;
             if copied != from.metadata()?.len() {
                 return Err(IoError::other("the copy came out short"));
@@ -734,8 +747,11 @@ impl Engine {
         jobs.sort_by_key(|j| !matches!(j.does, Does::Publish { .. }));
         let mut saved = Vec::new();
         for job in jobs {
-            if self.settle_job(&job.id, job.does, &mut saved)? {
-                self.close_job(&job.id)?;
+            match self.settle_job(&job.id, job.does, &mut saved) {
+                Ok(true) => self.close_job(&job.id)?,
+                Ok(false) => {}
+                // No room, say. The others don't have to wait for it.
+                Err(e) => tracing::warn!(error = %e, "something interrupted is settled later"),
             }
         }
         Ok(saved)

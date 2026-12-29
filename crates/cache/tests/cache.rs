@@ -976,3 +976,66 @@ async fn repair_obeys_the_save_transfer_gate() {
         "a repair fetched bytes after permission was withdrawn"
     );
 }
+
+async fn damaged(origin: &Arc<Origin>, dir: &std::path::Path) -> Arc<Asset> {
+    let asset = open(dir, origin).await;
+    let path = asset.save().await.unwrap();
+    let mut raw = std::fs::read(&path).unwrap();
+    raw[5 * CHUNK as usize + 3] ^= 0x55;
+    std::fs::write(&path, raw).unwrap();
+    asset
+}
+
+async fn is_whole(asset: &Asset, data: &[u8], about: &str) {
+    for i in 0..chunks(data.len()) as u64 {
+        let got = asset.read(i * CHUNK, 10).await;
+        let got = got.unwrap_or_else(|e| panic!("chunk {i}, {about}: {e}"));
+        assert_eq!(&got[..], &data[(i * CHUNK) as usize..][..10], "{about}");
+    }
+    let path = asset.save().await.unwrap();
+    assert!(std::fs::read(path).unwrap() == data, "{about}");
+}
+
+/// The storage is full just as damage is found.
+#[tokio::test]
+async fn a_repair_that_cannot_be_noted_can_be_done_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    let asset = damaged(&origin, dir.path()).await;
+    // Writing the progress file fails.
+    let tmp = dir.path().join("track-1.progress.tmp");
+    std::fs::create_dir(&tmp).unwrap();
+    assert!(asset.read(5 * CHUNK, 10).await.is_err());
+    std::fs::remove_dir(&tmp).unwrap();
+    is_whole(&asset, &data, "with room again").await;
+}
+
+/// The player closes its connection, as it does for every jump, at any point of a repair.
+#[tokio::test]
+async fn a_read_dropped_during_a_repair_does_not_break_the_song() {
+    for polls in 1..60 {
+        let dir = tempfile::tempdir().unwrap();
+        let data = wav();
+        let origin = Origin::new(data.clone());
+        let asset = damaged(&origin, dir.path()).await;
+        let mut read = Box::pin(asset.read(5 * CHUNK, 10));
+        let mut done = false;
+        for _ in 0..polls {
+            let once = std::future::poll_fn(|cx| {
+                std::task::Poll::Ready(std::future::Future::poll(read.as_mut(), cx))
+            });
+            done = once.await.is_ready();
+            if done {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(3)).await;
+        }
+        drop(read);
+        is_whole(&asset, &data, &format!("dropped after {polls} polls")).await;
+        if done {
+            return;
+        }
+    }
+    panic!("the repair never got done");
+}
