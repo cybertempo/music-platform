@@ -78,6 +78,15 @@ void main() {
       autoplay: true,
     ),
   );
+
+  /// An error is told only after the real network cards were read, which can take
+  /// longer than the event queue on a busy computer.
+  Future<void> untilError() async {
+    while (!engine.heard.any((e) => e is PlayerEventDto_Error)) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+  }
+
   Future<void> says(BackendEvent e) async {
     player.events$.add(e);
     await pumpEventQueue();
@@ -143,7 +152,7 @@ void main() {
   test('a song that fails to open is reported, and the same one again plays', () async {
     await load(a);
     player.opens[0].completeError('no such file');
-    await pumpEventQueue();
+    await untilError();
     expect(engine.heard.single, isA<PlayerEventDto_Error>());
     await load(a);
     player.opens[1].complete();
