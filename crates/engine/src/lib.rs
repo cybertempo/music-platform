@@ -724,7 +724,7 @@ impl Engine {
             p.paused_at = Request::default();
             match q.current().map(|e| e.id) {
                 // The song broke and waits for its next try: that is now.
-                Some(entry) if p.loaded && p.loading => {
+                Some(entry) if p.loaded && p.loading && p.recovery.is_some() => {
                     Some(Plan::Follow(Advance::RestorePrevious {
                         entry: Some(entry),
                         position_ms: p.position_ms,

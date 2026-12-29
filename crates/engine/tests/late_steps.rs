@@ -1202,3 +1202,39 @@ async fn a_seek_during_a_retry_survives_late_reports() {
         "the listener went back to 0:30"
     );
 }
+
+/// Next on a breaking song has to fetch radio first. Pause and Play meanwhile don't call
+/// that off.
+#[tokio::test]
+async fn next_goes_on_after_pause_and_play_while_it_is_fetching() {
+    let (_dir, mut a) = app();
+    a.gate.close(&["radio"]);
+    a.play(&["a"]).await;
+    a.e.edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Radio))
+        .unwrap();
+    a.settle().await;
+    let entry = a.current();
+    a.gate.close(&["a", "radio"]);
+    let e = a.e.clone();
+    let broke = PlayerEvent::Error {
+        entry: Some(entry),
+        kind: PlayerErrorKind::Network,
+        message: "cut".into(),
+    };
+    tokio::spawn(async move { e.on_player_event(broke).await });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let e = a.e.clone();
+    tokio::spawn(async move { e.next().await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    a.e.pause();
+    a.e.resume();
+    a.gate.open();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    a.settle().await;
+    assert_eq!(
+        a.now(),
+        "r1",
+        "Next was forgotten: {:?}",
+        a.e.playback_state()
+    );
+}
