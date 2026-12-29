@@ -10,6 +10,7 @@ import 'api/engine.dart';
 import 'api/host.dart';
 import 'api/info.dart';
 import 'api/local.dart';
+import 'api/moment.dart';
 import 'api/players.dart';
 import 'api/taste.dart';
 import 'api/tuning.dart';
@@ -106,6 +107,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MediaSourceDto dco_decode_box_autoadd_media_source_dto(dynamic raw);
+
+  @protected
+  MomentDto dco_decode_box_autoadd_moment_dto(dynamic raw);
 
   @protected
   PlayerEventDto dco_decode_box_autoadd_player_event_dto(dynamic raw);
@@ -287,6 +291,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaSourceDto dco_decode_media_source_dto(dynamic raw);
 
   @protected
+  MomentDto dco_decode_moment_dto(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -310,6 +317,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LoudnessWarningDto? dco_decode_opt_box_autoadd_loudness_warning_dto(
     dynamic raw,
   );
+
+  @protected
+  MomentDto? dco_decode_opt_box_autoadd_moment_dto(dynamic raw);
 
   @protected
   SavedTuningDto? dco_decode_opt_box_autoadd_saved_tuning_dto(dynamic raw);
@@ -512,6 +522,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaSourceDto sse_decode_box_autoadd_media_source_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  MomentDto sse_decode_box_autoadd_moment_dto(SseDeserializer deserializer);
 
   @protected
   PlayerEventDto sse_decode_box_autoadd_player_event_dto(
@@ -741,6 +754,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MediaSourceDto sse_decode_media_source_dto(SseDeserializer deserializer);
 
   @protected
+  MomentDto sse_decode_moment_dto(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -764,6 +780,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   LoudnessWarningDto? sse_decode_opt_box_autoadd_loudness_warning_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  MomentDto? sse_decode_opt_box_autoadd_moment_dto(
     SseDeserializer deserializer,
   );
 
@@ -1004,6 +1025,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_media_source_dto(
     MediaSourceDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_moment_dto(
+    MomentDto self,
     SseSerializer serializer,
   );
 
@@ -1296,6 +1323,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_moment_dto(MomentDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -1325,6 +1355,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_loudness_warning_dto(
     LoudnessWarningDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_moment_dto(
+    MomentDto? self,
     SseSerializer serializer,
   );
 
