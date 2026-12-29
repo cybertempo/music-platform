@@ -1,9 +1,9 @@
 # Xendale user guide
 
 Xendale plays music from YouTube Music and from the files on your phone, with no ads and no
-account. This guide is for the Android app, version 0.1.1.
+account. This guide is for the Android app, version 0.1.2.
 
-Parts marked **(next update)** are merged but not released yet. The [changelog](../CHANGELOG.md) lists what each version adds, and [Feature status](status.md) shows what is still to come.
+The [changelog](../CHANGELOG.md) lists what each version adds, and [Feature status](status.md) shows what is still to come.
 
 - [Install](#install)
 - [Update](#update)

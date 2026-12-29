@@ -1,6 +1,6 @@
 # Feature status
 
-*Last updated 29 December 2026.* The latest release is **0.1.1** (29 December 2026), for Android. It has not been tried on a real phone yet. Before it came **0.1.0** (24 December 2026).
+*Last updated 29 December 2026.* The latest release is **0.1.2** (29 December 2026), for Android. It has not been tried on a real phone yet. Before it came **0.1.1** and **0.1.0**.
 
 - **Released:** in the version you can download.
 - **Next update:** merged into `main`, not released yet.
@@ -76,7 +76,7 @@
 | Updates from inside the app | Released |
 | Crash reports you copy yourself | Released |
 | 20 colours | Released |
-| Five tabs and a mini player on the phone, a grouped Settings with the gear icon, Back on the left | Next update |
+| Five tabs and a mini player on the phone, a grouped Settings with the gear icon, Back on the left | Released |
 | Your own colour | Released |
 | App icon | Released |
 | Crash reports that name the part that failed | Released |
@@ -86,13 +86,8 @@
 
 ## Next
 
-Merged on main after 0.1.1, for the next version:
+Not released yet:
 
-- Five tabs at the bottom of the phone, a mini player above them, Settings through the gear icon, and the workout pulse controls renamed to Waves ([PR 78](https://github.com/cybertempo/music-platform/pull/78)). Not released yet.
-- Settings no longer goes blank below a section after you come back from an inner page or another tab
-  ([PR 79](https://github.com/cybertempo/music-platform/pull/79)). Not released yet.
-- Fixes for damaged cached songs, ends during a retry, dropped retries and late player reports
-  ([PR 76](https://github.com/cybertempo/music-platform/pull/76)). Not released yet.
 - Saved songs as normal files in `Music/Xendale`. Downloads wait for their turn after this.
 
 In review, not released:
@@ -107,7 +102,7 @@ Also planned: an audit of the app on Android, on an emulator and with a short ma
 
 ## Planned next
 
-Agreed for after 0.1.1, in this order:
+Agreed for after 0.1.2, in this order:
 
 1. **Find a song's best part**, mainly from YouTube's "most replayed" data.
 2. **Use it for Waves**, and possibly for the seek bar, crossfades and a short preview.
@@ -117,27 +112,24 @@ Before Waves is built, a limiter has to be tested on Android, so that the swells
 candidates are tried in this order: Android's own DynamicsProcessing with the current player, then
 Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 
-## Known problems in 0.1.1
+## Known problems in 0.1.2
 
-- Settings can go blank below a section after you come back from an inner page or another tab, if you
-  scrolled first. Closing and reopening the app brings it back. Fixed on main, not released yet.
-- The app can close by itself when Android closes its main window while the music keeps running in the
-  background, for example after the app is swiped away while paused. This is the likely cause of the
-  crash on 0.1.0 as well. Fixed on main in [PR 80](https://github.com/cybertempo/music-platform/pull/80),
-  together with Play after reopening and the wrong version number in crash reports. Not released yet, and
-  not tried on a phone.
+- The app has closed by itself at least once, in native code, on 0.1.0. 0.1.2 fixes the likely cause, but
+  that fix hasn't been tried on a phone.
 - When the app skips a song that can't be played, it doesn't say so on the screen.
 - The hearing check can seem stuck on "Step 1 of 8" and then close. A fix is in review.
 - The hearing check doesn't stop for calls, alarms or unplugged headphones, so a beep can still play.
   The listening test pauses for a call, but goes on while a navigation prompt lowers the sound, which
   can spoil an answer.
 
-## Found after 0.1.1
+## Fixed in 0.1.2
 
-Fixed on main in [PR 76](https://github.com/cybertempo/music-platform/pull/76), and in the next release:
+These were found after 0.1.1 and fixed in [PR 76](https://github.com/cybertempo/music-platform/pull/76):
 
 - A damaged file of a streamed song could be played and copied when the song was saved.
 - A song's real end during a retry could leave the queue on the finished song.
 - A dropped retry could leave the song on "buffering".
 - An old error could count against a new start of the same song.
 - Pressing Pause and then Play while the next song is being fetched could forget the next song.
+- Settings going blank after coming back from an inner page ([PR 79](https://github.com/cybertempo/music-platform/pull/79)).
+- The app closing by itself, Play after reopening, and the wrong version in crash reports ([PR 80](https://github.com/cybertempo/music-platform/pull/80)).

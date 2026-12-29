@@ -5,7 +5,11 @@ requests.
 
 ## Unreleased
 
-Merged after 0.1.1 and waiting for the next version.
+Nothing yet. Changes for the next version are added here.
+
+## 0.1.2 (29 December 2026)
+
+The phone's new layout, and fixes for playback, the Settings screen and crashes.
 
 ### Changed
 
@@ -21,6 +25,8 @@ Merged after 0.1.1 and waiting for the next version.
 - Old reports from the player, such as an old "ended", a repeated "next song", an old position or an old error, no longer change the song that is playing now. (#76)
 - Settings no longer goes blank below a section after you come back from an inner page or another tab. (#79)
 - The app no longer closes by itself when Android closes its main window while the music plays on. Play works after reopening the app. Crash reports show the right version number. (#80)
+
+[Release and files](https://github.com/cybertempo/music-platform/releases/tag/v0.1.2)
 
 ## 0.1.1 (29 December 2026)
 
