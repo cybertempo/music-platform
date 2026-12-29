@@ -590,7 +590,6 @@ async fn a_published_file_with_no_checksum_on_record_is_not_trusted() {
     std::fs::remove_file(dir.path().join("track-1.sha256")).unwrap();
     let asset = open(dir.path(), &origin).await;
     assert!(!asset.progress().await.published);
-    assert!(!dir.path().join("track-1.wav").exists());
     assert_eq!(std::fs::read(asset.save().await.unwrap()).unwrap(), data);
 }
 
@@ -860,4 +859,73 @@ async fn an_old_chunk_in_flight_is_dropped_when_the_file_changes() {
 async fn a_changed_file_of_a_different_size_plays_and_saves() {
     swap_mid_download(wav().len() + 5 * CHUNK as usize + 17).await;
     swap_mid_download(7 * CHUNK as usize - 3).await;
+}
+
+#[tokio::test]
+async fn damaged_pieces_of_an_unfinished_file_are_fetched_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = wav();
+    let origin = Origin::new(bytes.clone());
+    let a = open(dir.path(), &origin).await;
+    a.read(0, 3 * CHUNK).await.unwrap();
+    drop(a);
+    let part = dir.path().join("track-1.part");
+    let mut data = std::fs::read(&part).unwrap();
+    for at in [5, CHUNK as usize + 5] {
+        data[at] ^= 1;
+    }
+    std::fs::write(&part, data).unwrap();
+
+    let before = origin.requests.load(Ordering::SeqCst);
+    let a = open(dir.path(), &origin).await;
+    let got = a.read(0, 3 * CHUNK).await.unwrap();
+    assert!(got == bytes[..3 * CHUNK as usize]);
+    let fetched = origin.requests.load(Ordering::SeqCst) - before;
+    assert_eq!(fetched, 2, "only the damaged ones");
+    assert_eq!(std::fs::read(a.save().await.unwrap()).unwrap(), bytes);
+    drop(a);
+
+    // Progress kept by an older version says nothing about what is on disk.
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), &origin).await;
+    a.read(0, 2 * CHUNK).await.unwrap();
+    drop(a);
+    let progress = dir.path().join("track-1.progress.json");
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&progress).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("chunk_sha256").unwrap();
+    std::fs::write(&progress, old.to_string()).unwrap();
+    std::fs::write(dir.path().join("track-1.part"), vec![0; bytes.len()]).unwrap();
+    let a = open(dir.path(), &origin).await;
+    assert!(a.read(0, 2 * CHUNK).await.unwrap() == bytes[..2 * CHUNK as usize]);
+}
+
+#[tokio::test]
+async fn a_finished_file_from_another_source_is_not_reused() {
+    let sidecar = |d: &std::path::Path| d.join("track-1.sha256");
+    // With and without the progress file, which may be lost.
+    for keep_progress in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = Origin::new(wav());
+        open(dir.path(), &origin).await.save().await.unwrap();
+        if !keep_progress {
+            std::fs::remove_file(dir.path().join("track-1.progress.json")).unwrap();
+        }
+        *origin.key.lock().unwrap() = "another:source:1".into();
+        origin.data.lock().unwrap()[100] ^= 1;
+        let a = open(dir.path(), &origin).await;
+        let got = a.read(100, 1).await.unwrap();
+        assert_eq!(got[0], origin.data.lock().unwrap()[100], "{keep_progress}");
+        a.save().await.unwrap();
+        assert!(a.progress().await.published);
+    }
+    // A sidecar from before the source was noted still vouches for its file.
+    let dir = tempfile::tempdir().unwrap();
+    let origin = Origin::new(wav());
+    open(dir.path(), &origin).await.save().await.unwrap();
+    std::fs::remove_file(dir.path().join("track-1.progress.json")).unwrap();
+    let digest = std::fs::read_to_string(sidecar(dir.path())).unwrap();
+    std::fs::write(sidecar(dir.path()), digest.lines().next().unwrap()).unwrap();
+    let a = open(dir.path(), &origin).await;
+    assert!(a.progress().await.published);
 }

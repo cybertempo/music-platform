@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import '../src/rust/api/dto.dart';
 import '../src/rust/api/engine.dart';
@@ -6,18 +7,23 @@ import 'player_backend.dart';
 
 /// Connects the Rust engine to a [PlayerBackend]: runs [PlayerCommandDto]s and
 /// reports backend events back as [PlayerEventDto]s, tagged with the entry id
-/// that is currently loaded.
+/// that is currently loaded. While one entry replaces another, the backend may still
+/// speak of the old one, so nothing is reported until the new one is open.
 class PlayerBridge {
   PlayerBridge(this.backend);
 
   final PlayerBackend backend;
   BigInt? _entry;
 
+  /// Goes up with every Load and Stop, so an open that finishes late knows it.
+  int _load = 0;
+  bool _opening = false;
+
   /// The entry an Ended was already reported for. media_kit reports "completed"
   /// more than once per track end; a second Ended would replay repeat-one twice
   /// or risk a double skip.
   BigInt? _endedFor;
-  Duration _lastReported = Duration.zero;
+  Duration? _lastReported;
   final _subs = <StreamSubscription<Object?>>[];
 
   Future<void> start() async {
@@ -28,12 +34,23 @@ class PlayerBridge {
   Future<void> _run(PlayerCommandDto c) async {
     switch (c) {
       case PlayerCommandDto_Load(:final entryId, :final source, :final startMs, :final autoplay):
+        final load = ++_load;
+        _opening = true;
+        Object? failed;
+        try {
+          await backend.open(source.url,
+              headers: {for (final (k, v) in source.headers) k: v},
+              start: Duration(milliseconds: startMs.toInt()),
+              autoplay: autoplay);
+        } on Object catch (e) {
+          failed = e;
+        }
+        if (load != _load) return; // Something newer was asked for meanwhile.
+        _opening = false;
         _entry = entryId;
         _endedFor = null;
-        await backend.open(source.url,
-            headers: {for (final (k, v) in source.headers) k: v},
-            start: Duration(milliseconds: startMs.toInt()),
-            autoplay: autoplay);
+        _lastReported = null;
+        await _report(failed == null ? backend.state : BackendError('$failed'));
       case PlayerCommandDto_Preload():
         break; // Phase 2: gapless via media_kit playlist append.
       case PlayerCommandDto_ClearPreload():
@@ -45,6 +62,8 @@ class PlayerBridge {
       case PlayerCommandDto_Seek(:final positionMs):
         await backend.seek(Duration(milliseconds: positionMs.toInt()));
       case PlayerCommandDto_Stop():
+        _load++;
+        _opening = false;
         _entry = null;
         await backend.stop();
       case PlayerCommandDto_SetVolume(:final volume):
@@ -57,6 +76,7 @@ class PlayerBridge {
   }
 
   Future<void> _report(BackendEvent e) async {
+    if (_opening) return;
     final entry = _entry;
     if (e is BackendStateChanged && e.completed) {
       if (entry == null || _endedFor == entry) return;
@@ -73,7 +93,7 @@ class PlayerBridge {
                   ? PlaybackStateDto.playing
                   : PlaybackStateDto.paused),
       // Throttle position reports to ~1/s; the UI reads position from the backend directly.
-      BackendPosition(:final position) when entry != null && (position - _lastReported).abs() >= const Duration(seconds: 1) =>
+      BackendPosition(:final position) when entry != null && _isNews(position) =>
         () {
           _lastReported = position;
           return PlayerEventDto.position(
@@ -83,11 +103,33 @@ class PlayerBridge {
         }(),
       BackendDuration(:final duration) when entry != null =>
         PlayerEventDto.duration(entryId: entry, durationMs: BigInt.from(duration.inMilliseconds)),
-      BackendError(:final message, :final forbidden) => PlayerEventDto.error(
-          entryId: entry, kind: forbidden ? PlayerErrorKindDto.forbidden : PlayerErrorKindDto.other, message: message),
+      BackendError(:final message, :final forbidden, :final network) => PlayerEventDto.error(
+          entryId: entry,
+          kind: forbidden
+              ? PlayerErrorKindDto.forbidden
+              : network
+                  ? PlayerErrorKindDto.network
+                  : PlayerErrorKindDto.other,
+          message: '$message [${await _connection()}]'),
       _ => null,
     };
     if (dto != null) await reportPlayerEvent(event: dto);
+  }
+
+  /// The kind of connection the phone or computer has now, by the names its network
+  /// cards go by (no permission needed). For the crash report.
+  static Future<String> _connection() async {
+    try {
+      final names = [for (final i in await NetworkInterface.list()) i.name];
+      return connectionKind(names);
+    } on Object {
+      return 'connection unknown';
+    }
+  }
+
+  bool _isNews(Duration position) {
+    final last = _lastReported;
+    return last == null || (position - last).abs() >= const Duration(seconds: 1);
   }
 
   Future<void> dispose() async {
@@ -97,4 +139,20 @@ class PlayerBridge {
     }
     await backend.dispose();
   }
+}
+
+/// `[wlan0, tun0]` → `Wi-Fi + VPN`
+String connectionKind(List<String> interfaces) {
+  final kinds = {
+    for (final n in interfaces)
+      if (n.startsWith('wlan'))
+        'Wi-Fi'
+      else if (n.startsWith('rmnet') || n.startsWith('ccmni'))
+        'mobile data'
+      else if (n.startsWith('tun') || n.startsWith('wg') || n.startsWith('ppp'))
+        'VPN'
+      else if (n != 'lo' && !n.startsWith('dummy'))
+        'other',
+  };
+  return kinds.isEmpty ? 'no connection' : kinds.join(' + ');
 }

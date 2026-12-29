@@ -14,15 +14,19 @@ import java.io.StringWriter
  * Crash history for the in-app crash report. Nothing leaves the phone: the
  * listener copies the report and pastes it themselves.
  *
- * - Android 11+ remembers why the app's process last ended (a Java crash, a
- *   native crash, "not responding"), including a native crash's trace on
- *   Android 12+. That covers crashes no handler inside the app can catch.
+ * - Android 11+ remembers why the app's process last ended: crashes no handler
+ *   inside the app can catch, and also the system or the listener closing it.
+ *   Every reason is passed on, because "it closed by itself" can be any of them.
+ *   On Android 12+ a native crash comes with its full record (a tombstone, see
+ *   tombstone.dart), which must not be cut: the thread that crashed can be last.
  * - A Java/Kotlin crash also writes its stack trace to files/crash/jvm-last.txt
  *   before Android's own handler runs.
  */
 internal object CrashChannel {
     private const val CHANNEL = "dev.cybertempo.xendale/crash"
     private const val MAX_TRACE = 16 * 1024
+    /** Far above a real tombstone; only guards against a runaway file. */
+    private const val MAX_TOMBSTONE = 8 * 1024 * 1024
     private var installed = false
 
     fun register(context: Context, messenger: BinaryMessenger) {
@@ -30,6 +34,9 @@ internal object CrashChannel {
         MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "recentExits" -> result.success(recentExits(context))
+                "tombstone" -> result.success(
+                    tombstone(context, call.argument<Number>("timeMs")?.toLong()),
+                )
                 else -> result.notImplemented()
             }
         }
@@ -55,39 +62,69 @@ internal object CrashChannel {
         }
     }
 
-    private fun recentExits(context: Context): List<Map<String, Any?>> {
+    private fun exits(context: Context): List<ApplicationExitInfo> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         return try {
             am.getHistoricalProcessExitReasons(context.packageName, 0, 10)
-                .filter {
-                    it.reason == ApplicationExitInfo.REASON_CRASH ||
-                        it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
-                        it.reason == ApplicationExitInfo.REASON_ANR
-                }
-                .map { info ->
-                    mapOf(
-                        "timeMs" to info.timestamp,
-                        "kind" to when (info.reason) {
-                            ApplicationExitInfo.REASON_CRASH -> "java"
-                            ApplicationExitInfo.REASON_CRASH_NATIVE -> "native"
-                            else -> "not_responding"
-                        },
-                        "description" to info.description,
-                        "trace" to trace(info),
-                    )
-                }
         } catch (_: Throwable) {
             emptyList()
         }
     }
 
-    private fun trace(info: ApplicationExitInfo): String? = try {
-        info.traceInputStream?.use { s ->
-            val bytes = s.readNBytesCompat(MAX_TRACE)
-            // Native traces are binary tombstones on some versions: keep only text.
-            String(bytes, Charsets.UTF_8).takeIf { t -> t.count { it == '\u0000' } < 8 }
+    private fun recentExits(context: Context): List<Map<String, Any?>> =
+        exits(context).map { info ->
+            mapOf(
+                "timeMs" to info.timestamp,
+                "kind" to kind(info.reason),
+                "reason" to info.reason,
+                "status" to info.status,
+                "importance" to info.importance,
+                "pssKb" to info.pss,
+                "rssKb" to info.rss,
+                "description" to info.description,
+                "trace" to if (info.reason == ApplicationExitInfo.REASON_ANR) {
+                    read(info, MAX_TRACE)?.toString(Charsets.UTF_8)
+                } else {
+                    null
+                },
+            )
         }
+
+    /** The full record of the native crash at [timeMs], for tombstone.dart to read. */
+    private fun tombstone(context: Context, timeMs: Long?): ByteArray? =
+        exits(context)
+            .firstOrNull {
+                it.timestamp == timeMs && it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE
+            }
+            ?.let { read(it, MAX_TOMBSTONE) }
+
+    /** Names for Dart. Newer Android versions can add reasons, passed on by number. */
+    private fun kind(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_CRASH -> "java"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "native"
+        ApplicationExitInfo.REASON_ANR -> "not_responding"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "low_memory"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "resource_use"
+        ApplicationExitInfo.REASON_SIGNALED -> "signal"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "dependency_died"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "start_failed"
+        ApplicationExitInfo.REASON_EXIT_SELF -> "exit_self"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "permission_change"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "user"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "user_stopped"
+        FREEZER -> "freezer"
+        PACKAGE_STATE_CHANGE, PACKAGE_UPDATED -> "app_updated"
+        else -> "other"
+    }
+
+    // ApplicationExitInfo's names for these are newer than Android 11.
+    private const val FREEZER = 14
+    private const val PACKAGE_STATE_CHANGE = 15
+    private const val PACKAGE_UPDATED = 16
+
+    private fun read(info: ApplicationExitInfo, max: Int): ByteArray? = try {
+        info.traceInputStream?.use { it.readNBytesCompat(max) }
     } catch (_: Throwable) {
         null
     }

@@ -29,16 +29,23 @@ class BackendDuration extends BackendEvent {
 }
 
 class BackendError extends BackendEvent {
-  const BackendError(this.message, {this.forbidden = false});
+  const BackendError(this.message, {this.forbidden = false, this.network = false});
   final String message;
 
   /// HTTP 403/410: the stream URL expired or was rejected.
   final bool forbidden;
+
+  /// The stream couldn't be reached.
+  final bool network;
 }
 
 abstract interface class PlayerBackend {
   Stream<BackendEvent> get events;
 
+  /// What [events] would say about playing and buffering now.
+  BackendStateChanged get state;
+
+  /// Completes when what it played before is gone: events after that are about [url].
   Future<void> open(String url, {Map<String, String> headers, Duration start, bool autoplay});
   Future<void> play();
   Future<void> pause();

@@ -55,7 +55,12 @@ class SystemOutputEvents implements OutputEvents {
 class OutputWatcher {
   OutputWatcher(this._events, Read<Playback> playback, this._report) {
     _subs
-      ..add(_events.changes.listen(_set))
+      ..add(
+        _events.changes.listen((d) {
+          _asked++; // What was asked before this is out of date.
+          _set(d);
+        }),
+      )
       ..add(
         playback.changes.listen((p) {
           final playing = p.status == Status.playing;
@@ -71,14 +76,18 @@ class OutputWatcher {
   bool _playing = false;
   OutputDevice? _last;
 
+  /// Numbers the questions, so only the answer to the newest one counts.
+  int _asked = 0;
+
   Future<void> refresh() async {
+    final asked = ++_asked;
     final OutputDevice? d;
     try {
       d = await _events.current();
     } on PlatformException {
       return; // Keep the last known one.
     }
-    if (d != null) _set(d);
+    if (d != null && asked == _asked) _set(d);
   }
 
   void _set(OutputDevice d) {
@@ -94,8 +103,9 @@ class OutputWatcher {
   }
 }
 
-/// Reports how loud the phone is set while music plays, for the loudness warnings.
-/// `volumeDb` is null when it stops.
+/// Reports how loud the phone is set while music plays, for the loudness warnings: how
+/// long at which volume, every [every] and also when the music stops, the volume in the
+/// app changes or the sound moves to another device. `volumeDb` is null when it stops.
 class LoudnessWatcher {
   LoudnessWatcher(
     this._events,
@@ -103,45 +113,87 @@ class LoudnessWatcher {
     this._report, {
     this.every = const Duration(seconds: 10),
   }) {
-    _sub = playback.changes.listen(_onPlayback);
+    _subs
+      ..add(playback.changes.listen(_onPlayback))
+      ..add(_events.changes.listen(_onOutput));
   }
 
   final OutputEvents _events;
   final void Function(double secs, double? volumeDb) _report;
   final Duration every;
-  late final StreamSubscription<Object?> _sub;
+  final _subs = <StreamSubscription<Object?>>[];
   Timer? _timer;
   int _volume = 100;
 
+  /// How long music has played since the last report.
+  final _since = Stopwatch();
+
+  /// The phone's volume when it was last asked, and whether that worked.
+  double? _phone;
+  bool _known = false;
+
+  /// Numbers the questions about it. An answer that comes after a newer question, or
+  /// after the sound moved to another device, is dropped.
+  int _asked = 0;
+
   void _onPlayback(Playback p) {
-    _volume = p.volume;
     final playing = p.status == Status.playing;
+    if (_timer != null && (!playing || p.volume != _volume)) _account();
+    _volume = p.volume;
     if (playing == (_timer != null)) return;
-    _timer?.cancel();
-    _timer = playing
-        ? Timer.periodic(every, (_) => unawaited(_sample()))
-        : null;
-    if (!playing) _report(0, null);
+    if (playing) {
+      _since.start();
+      _timer = Timer.periodic(every, (_) => unawaited(_sample()));
+      unawaited(_ask());
+    } else {
+      _timer?.cancel();
+      _timer = null;
+      _since.stop();
+      _report(0, null);
+    }
+  }
+
+  void _onOutput(OutputDevice _) {
+    if (_timer == null) return;
+    _account();
+    // Each device has its own volume.
+    _known = false;
+    unawaited(_ask());
+  }
+
+  /// False if the system didn't say; then the time counts once it does.
+  Future<bool> _ask() async {
+    final asked = ++_asked;
+    try {
+      final db = await _events.volumeDb();
+      if (asked != _asked) return false;
+      _phone = db;
+      return _known = true;
+    } on PlatformException {
+      return false; // Try again at the next one.
+    }
   }
 
   Future<void> _sample() async {
-    final double? phone;
-    try {
-      phone = await _events.volumeDb();
-    } on PlatformException {
-      return; // Try again at the next one.
-    }
-    if (_timer == null) return;
-    // The player's own volume is a cubic curve (mpv's).
-    final app = _volume > 0 ? 60 * log(_volume / 100) / ln10 : null;
-    _report(
-      every.inMilliseconds / 1000,
-      phone == null || app == null ? null : phone + app,
-    );
+    if (await _ask() && _timer != null) _account();
   }
 
-  Future<void> dispose() {
+  /// Reports the time since the last report, at the volume it was played with.
+  void _account() {
+    if (!_known) return;
+    final secs = _since.elapsedMicroseconds / Duration.microsecondsPerSecond;
+    _since.reset();
+    // The player's own volume is a cubic curve (mpv's).
+    final app = _volume > 0 ? 60 * log(_volume / 100) / ln10 : null;
+    final phone = _phone;
+    _report(secs, phone == null || app == null ? null : phone + app);
+  }
+
+  Future<void> dispose() async {
     _timer?.cancel();
-    return _sub.cancel();
+    _timer = null;
+    for (final s in _subs) {
+      await s.cancel();
+    }
   }
 }

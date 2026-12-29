@@ -51,6 +51,35 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Lets one caller at a time open an asset. It is forgotten once nobody uses it, also when
+/// opening fails or is given up.
+struct Gate<'a> {
+    all: &'a Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    id: &'a str,
+    lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl<'a> Gate<'a> {
+    fn new(all: &'a Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>, id: &'a str) -> Self {
+        let gate = lock(all).entry(id.to_owned()).or_default().clone();
+        Self {
+            all,
+            id,
+            lock: gate,
+        }
+    }
+}
+
+impl Drop for Gate<'_> {
+    fn drop(&mut self) {
+        let mut all = lock(self.all);
+        // The map's own and this one: nobody else waits for it.
+        if Arc::strong_count(&self.lock) <= 2 {
+            all.remove(self.id);
+        }
+    }
+}
+
 impl Media {
     pub(crate) fn new(cache_dir: PathBuf) -> Self {
         Self {
@@ -137,8 +166,8 @@ impl Media {
         if let Some(a) = lock(&self.assets).get(&id).and_then(Weak::upgrade) {
             return Ok(a);
         }
-        let gate = lock(&self.opening).entry(id.clone()).or_default().clone();
-        let _open = gate.lock().await;
+        let gate = Gate::new(&self.opening, &id);
+        let _open = gate.lock.lock().await;
         // Another caller may have opened it while this one waited.
         if let Some(a) = lock(&self.assets).get(&id).and_then(Weak::upgrade) {
             return Ok(a);
@@ -170,14 +199,15 @@ impl Media {
             assets.retain(|_, w| w.strong_count() > 0);
             assets.insert(id.clone(), Arc::downgrade(&asset));
         }
-        // Drop the gate once nobody else is waiting on it.
-        let mut opening = lock(&self.opening);
-        if opening.get(&id).is_some_and(|g| Arc::strong_count(g) <= 2) {
-            opening.remove(&id);
-        }
-        drop(opening);
         self.prune_soon();
         Ok(asset)
+    }
+
+    /// Why the last stream broke, if that was within the last minute.
+    pub(crate) fn recent_problem(&self) -> Option<String> {
+        self.proxy
+            .get()?
+            .recent_problem(std::time::Duration::from_secs(60))
     }
 
     /// Registers `asset` for `role`, revoking whatever held that role before.

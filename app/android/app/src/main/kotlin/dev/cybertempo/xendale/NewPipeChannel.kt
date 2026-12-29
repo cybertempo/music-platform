@@ -101,7 +101,9 @@ internal object NewPipeChannel {
             failure("network", "timed out")
         } catch (e: IOException) {
             failure("network", e.javaClass.simpleName)
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Errors too, not only exceptions: running YouTube's scripts can overflow
+            // the stack or memory, and anything uncaught on this thread closes the app.
             failure("other", e.javaClass.simpleName)
         }
     }

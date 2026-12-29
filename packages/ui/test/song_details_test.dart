@@ -19,7 +19,9 @@ void main() {
           ),
         ),
       );
-      await t.tap(find.byTooltip('Song details'));
+      await t.tap(find.byTooltip('More options'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Song details'));
       await t.pumpAndSettle();
       expect(find.text(track.title), findsWidgets);
       expect(find.text(track.romanizedTitle!), findsWidgets);

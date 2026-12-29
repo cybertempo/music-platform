@@ -5,6 +5,7 @@ import 'package:app_api/app_api.dart';
 
 import '../platform/beep_player.dart';
 import '../platform/crash_log.dart';
+import '../player/master_volume.dart';
 import '../player/player_backend.dart';
 import '../update/updater.dart';
 import 'engine_commands.dart';
@@ -31,12 +32,17 @@ class EngineAppApi implements AppApi {
     this.beeps,
     this.appVersion = '',
     this.osLabel = '',
-  }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
+    MasterVolume? volume,
+  }) : masterVolume = volume ?? MasterVolume(),
+       _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
     commands = EngineCommands(this);
   }
 
   final EnginePort port;
   final PlayerBackend player;
+
+  /// What the listener set the volume to. [player] follows it.
+  final MasterVolume masterVolume;
   final int Function() _now;
 
   /// Opens the shell's folder picker and returns the chosen path, or null if the
@@ -55,7 +61,7 @@ class EngineAppApi implements AppApi {
   final Duration searchPause;
 
   /// What the crash recorder kept (see CrashLog). Null: diagnostics unsupported.
-  final Future<List<CrashEntry>> Function()? crashEntries;
+  final Future<List<CrashEntry>> Function({bool details})? crashEntries;
 
   /// Hands the crash report to the listener: copy on the phone, a save dialog on
   /// desktop. Returns false if they cancel. The report never leaves the device
@@ -74,8 +80,43 @@ class EngineAppApi implements AppApi {
   // ---- state the adapter keeps ---------------------------------------------------
 
   /// Every track the adapter has seen, by ID, so views can be built without
-  /// asking the engine again.
+  /// asking the engine again. The oldest that nothing shows are forgotten, see
+  /// [remember].
   final tracks = <String, TrackDto>{};
+
+  /// How many tracks are kept beyond the ones a list needs.
+  static const spareTracks = 1000;
+
+  void remember(Iterable<TrackDto> list) {
+    for (final t in list) {
+      // Taken out first, so the newest are last.
+      tracks.remove(t.id);
+      tracks[t.id] = t;
+    }
+  }
+
+  /// Called after a list was replaced.
+  void _forgetTracks() {
+    // Not on every call: this looks at all of them.
+    final lists = liked.length + saved.length + localTrackIds.length;
+    if (tracks.length < lists + searchTrackIds.length + 2 * spareTracks) return;
+    final shown = {
+      ...liked,
+      ...saved,
+      ...localTrackIds,
+      ...searchTrackIds,
+      for (final e in queueDto?.entries ?? const <QueueEntryDto>[]) e.track.id,
+    };
+    final spare = [
+      for (final id in tracks.keys)
+        if (!shown.contains(id)) id,
+    ];
+    if (spare.length <= spareTracks) return;
+    spare.take(spare.length - spareTracks).forEach(tracks.remove);
+  }
+
+  /// The listener paused, also when the music was silent already.
+  final listenerPauses = StreamController<void>.broadcast();
   final liked = <String>{};
   final saved = <String>{};
 
@@ -102,7 +143,6 @@ class EngineAppApi implements AppApi {
   int positionMs = 0;
   int sampledAt = 0;
   int? playerDurationMs;
-  int volume = 100;
 
   /// Search state: the tracks shown, in order, and each source's next page.
   List<String> searchTrackIds = const [];
@@ -152,6 +192,22 @@ class EngineAppApi implements AppApi {
     } on Object {
       // Engine not started.
     }
+    var settingsRead = true;
+    try {
+      final prefs = jsonDecode(port.uiPrefsJson());
+      if (prefs is Map<String, dynamic>) {
+        uiPrefsValue.set(
+          Map<String, Object>.unmodifiable(
+            prefs.map((k, v) => MapEntry(k, v as Object)),
+          ),
+        );
+      } else {
+        settingsRead = false;
+      }
+    } on Object catch (e) {
+      noticeWarning('Couldn\'t load saved settings: $e');
+      settingsRead = false;
+    }
     try {
       liked.addAll(port.likedTrackIds());
       saved.addAll(port.savedTrackIds());
@@ -160,19 +216,50 @@ class EngineAppApi implements AppApi {
         blockedAt[b.trackId] = b.createdAt;
       }
       publishBlocks();
-      final prefs = jsonDecode(port.uiPrefsJson());
-      if (prefs is Map<String, dynamic>) {
-        uiPrefsValue.set(
-          Map<String, Object>.unmodifiable(
-            prefs.map((k, v) => MapEntry(k, v as Object)),
-          ),
-        );
-      }
     } on Object catch (e) {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
+    _restoreVolume(settingsRead: settingsRead);
     refreshQueue();
     unawaited(loadTrackDetails([...liked, ...saved]));
+  }
+
+  /// The UI preference that remembers the volume.
+  static const volumePref = 'player.volume';
+
+  /// The volume at start when the listener's own can't be read.
+  static const carefulVolume = 30;
+
+  /// Sets the volume the listener chose, and remembers it for the next start.
+  Future<void> chooseVolume(int volume) async {
+    final done = masterVolume.choose(volume);
+    publishPlayback();
+    final chosen = masterVolume.chosen;
+    try {
+      port.setUiPref(volumePref, jsonEncode(chosen));
+      uiPrefsValue.set(
+        Map.unmodifiable({...uiPrefs.current, volumePref: chosen}),
+      );
+    } on Object catch (e) {
+      noticeWarning('Couldn\'t remember the volume: $e');
+    }
+    await done;
+  }
+
+  /// Before anything plays.
+  void _restoreVolume({required bool settingsRead}) {
+    final saved = uiPrefs.current[volumePref];
+    final int volume;
+    if (saved is num && saved.isFinite) {
+      volume = saved.round();
+    } else if (saved == null && settingsRead && libraryProblem == null) {
+      volume = 100; // Never set: the phone's volume decides.
+    } else {
+      volume = carefulVolume; // It may have been low, or muted.
+    }
+    // If the player can't take it now, it is set before anything plays.
+    masterVolume.choose(volume).ignore();
+    publishPlayback();
   }
 
   /// Re-reads the Local files list when a scan finishes or the song count
@@ -186,9 +273,7 @@ class EngineAppApi implements AppApi {
     _localSeen = seen;
     try {
       final list = port.localTracks();
-      for (final t in list) {
-        tracks[t.id] = t;
-      }
+      remember(list);
       localTrackIds = [for (final t in list) t.id];
     } on Object catch (e) {
       noticeWarning('Couldn\'t list your music files: $e');
@@ -204,7 +289,7 @@ class EngineAppApi implements AppApi {
     for (final id in ids.toSet()) {
       if (tracks.containsKey(id)) continue;
       try {
-        tracks[id] = await port.track(id);
+        remember([await port.track(id)]);
         found = true;
       } on Object catch (_) {
         // Shown once details arrive another way; an unknown ID isn't an error.
@@ -288,9 +373,8 @@ class EngineAppApi implements AppApi {
     try {
       final q = port.queueSnapshot();
       queueDto = q;
-      for (final e in q.entries) {
-        tracks[e.track.id] = e.track;
-      }
+      remember([for (final e in q.entries) e.track]);
+      _forgetTracks();
     } on Object {
       // Engine not started: keep the empty queue.
     }
@@ -371,9 +455,22 @@ class EngineAppApi implements AppApi {
 
   // ---- albums, artists, playlists -------------------------------------------------
 
-  final _albums = <String, Value<Album?>>{};
-  final _lyrics = <String, Value<Lyrics>>{};
+  late final _albums = ValueCache<Album?>(
+    () => null,
+    onForget: (id) => _collectionTrackIds.remove('album:$id'),
+  );
+  late final _lyrics = ValueCache<Lyrics>(
+    () => noLyrics,
+    onForget: (id) {
+      _lyricsAsked.remove(id);
+      _lyricsFailed.remove(id);
+    },
+  );
   final _lyricsAsked = <String>{};
+
+  /// Goes up when lyrics are turned on or off. A lookup from before that has nothing to
+  /// say any more, whether it found something or failed.
+  int _lyricsRound = 0;
   final _lyricsFailed = <String, ({int count, DateTime retryAt})>{};
 
   /// The wait after a track's first failed lyrics lookup; it doubles with each
@@ -381,10 +478,16 @@ class EngineAppApi implements AppApi {
   /// wait a failing lookup would repeat on every rebuild.
   Duration lyricsRetryBase = const Duration(seconds: 30);
   static const lyricsRetryMax = Duration(minutes: 30);
-  final _details = <String, Value<Details?>>{};
+  late final _details = ValueCache<Details?>(
+    () => null,
+    onForget: (id) => _detailsAsked.remove(id),
+  );
   final _detailsAsked = <String>{};
-  final _artists = <String, Value<Artist?>>{};
-  final _playlists = <String, Value<Playlist?>>{};
+  final _artists = ValueCache<Artist?>(() => null);
+  late final _playlists = ValueCache<Playlist?>(
+    () => null,
+    onForget: (id) => _collectionTrackIds.remove('playlist:$id'),
+  );
   final _collectionTrackIds = <String, List<String>>{};
 
   /// The track IDs of an album or playlist that was opened, in order, for
@@ -492,7 +595,7 @@ class EngineAppApi implements AppApi {
       positionMs: positionMs,
       sampledAt: sampledAt,
       durationMs: playerDurationMs ?? e?.track.durationMs?.toInt() ?? 0,
-      volume: volume,
+      volume: masterVolume.chosen,
       outputRouteName: 'This device',
       errorCode: errorCode,
     ));
@@ -606,11 +709,12 @@ class EngineAppApi implements AppApi {
   /// Shows the home rows. A source that failed keeps an empty row with its
   /// error, so the page can say why (offline, network blocked).
   void applyHome(HomeDto h) {
-    for (final s in h.shelves) {
-      for (final i in s.items) {
-        if (i case SearchItemDto_Track(field0: final t)) tracks[t.id] = t;
-      }
-    }
+    remember([
+      for (final s in h.shelves)
+        for (final i in s.items)
+          if (i case SearchItemDto_Track(field0: final t)) t,
+    ]);
+    _forgetTracks();
     homeValue.set([
       for (final s in h.shelves)
         (
@@ -633,7 +737,7 @@ class EngineAppApi implements AppApi {
     ]);
   }
 
-  void setHomeLoading() {
+  void setHomeLoading(bool loading) {
     homeValue.set([
       for (final s in homeValue.current)
         (
@@ -641,7 +745,7 @@ class EngineAppApi implements AppApi {
           kind: s.kind,
           title: s.title,
           items: s.items,
-          loading: true,
+          loading: loading,
           error: s.error,
         ),
     ]);
@@ -749,7 +853,7 @@ class EngineAppApi implements AppApi {
       }
       for (final i in r.items) {
         if (i case SearchItemDto_Track(:final field0)) {
-          tracks[field0.id] = field0;
+          remember([field0]);
           if (!ids.contains(field0.id)) ids.add(field0.id);
         } else if (mediaItem(i) case final m?) {
           if (!items.any((x) => x.kind == m.kind && x.id == m.id)) items.add(m);
@@ -757,6 +861,7 @@ class EngineAppApi implements AppApi {
       }
     }
     searchTrackIds = List.unmodifiable(ids);
+    _forgetTracks();
     sourcesValue.set(statuses.values.toList());
     publishSearch((
       query: query,
@@ -1206,17 +1311,14 @@ class EngineAppApi implements AppApi {
   @override
   late final Read<List<Shelf>> explore = fixed(const []);
   @override
-  Read<Artist?> artist(String artistId) =>
-      _artists.putIfAbsent(artistId, () => Value<Artist?>(null));
+  Read<Artist?> artist(String artistId) => _artists.of(artistId);
   @override
-  Read<Album?> album(String albumId) =>
-      _albums.putIfAbsent(albumId, () => Value<Album?>(null));
+  Read<Album?> album(String albumId) => _albums.of(albumId);
   @override
-  Read<Playlist?> playlist(String playlistId) =>
-      _playlists.putIfAbsent(playlistId, () => Value<Playlist?>(null));
+  Read<Playlist?> playlist(String playlistId) => _playlists.of(playlistId);
   @override
   Read<Details?> trackDetails(String trackId) {
-    final v = _details.putIfAbsent(trackId, () => Value<Details?>(null));
+    final v = _details.of(trackId);
     if (_detailsAsked.add(trackId)) unawaited(_loadDetails(trackId, v));
     return v;
   }
@@ -1358,12 +1460,13 @@ class EngineAppApi implements AppApi {
   void setLyrics(bool on) {
     port.setLyricsEnabled(on);
     publishFeatures();
+    _lyricsRound++;
     _lyricsAsked.clear();
     _lyricsFailed.clear();
-    for (final MapEntry(key: id, value: v) in _lyrics.entries) {
-      if (on) {
-        lyrics(id);
-      } else {
+    if (on) {
+      _lyrics.ids.forEach(lyrics);
+    } else {
+      for (final v in _lyrics.values) {
         v.set(noLyrics);
       }
     }
@@ -1598,9 +1701,12 @@ class EngineAppApi implements AppApi {
   get diagnostics => diagnosticsValue;
 
   /// One line per recorded crash, newest first; one passing line when none.
-  Future<List<CrashEntry>> refreshDiagnostics() async {
+  Future<List<CrashEntry>> refreshDiagnostics({bool details = false}) async {
     final read = crashEntries;
-    final entries = read == null ? const <CrashEntry>[] : await read();
+    final entries = read == null
+        ? const <CrashEntry>[]
+        : await read(details: details);
+    final crashes = entries.where((e) => !e.expected);
     if (read == null && libraryProblem == null) return entries;
     diagnosticsValue.set(
       Supported(
@@ -1610,10 +1716,10 @@ class EngineAppApi implements AppApi {
               pass: false,
               detail: 'Library couldn\'t be opened; changes aren\'t kept ($p)',
             ),
-          ...entries.isEmpty
+          ...crashes.isEmpty
               ? [(pass: true, detail: 'No crashes recorded')]
               : [
-                  for (final e in entries)
+                  for (final e in crashes)
                     (
                       pass: false,
                       detail:
@@ -1657,19 +1763,21 @@ class EngineAppApi implements AppApi {
   /// grows with each failure (see [lyricsRetryBase]).
   @override
   Read<Lyrics> lyrics(String trackId) {
-    final v = _lyrics.putIfAbsent(trackId, () => Value<Lyrics>(noLyrics));
+    final v = _lyrics.of(trackId);
     final failed = _lyricsFailed[trackId];
     if (failed != null && DateTime.now().isBefore(failed.retryAt)) return v;
     if (_lyricsAsked.add(trackId)) {
+      final round = _lyricsRound;
       port
           .lyrics(trackId)
           .then(
             (d) {
+              if (round != _lyricsRound) return;
               _lyricsFailed.remove(trackId);
-              // Lyrics may have been turned off while this was being looked up.
-              if (_lyricsAsked.contains(trackId)) v.set(lyricsView(d));
+              v.set(lyricsView(d));
             },
             onError: (Object _) {
+              if (round != _lyricsRound) return;
               _lyricsAsked.remove(trackId);
               final count = (_lyricsFailed[trackId]?.count ?? 0) + 1;
               var wait = lyricsRetryBase * (1 << (count - 1).clamp(0, 16));

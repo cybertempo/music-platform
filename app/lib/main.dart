@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:convert' show latin1;
 import 'dart:math';
 
+import 'package:app_api/brand.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -23,13 +25,16 @@ import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
 import 'platform/system_back.dart';
 import 'update/updater.dart';
+import 'player/master_volume.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
 import 'src/rust/api/dto.dart';
 import 'src/rust/api/engine.dart' show engineVersion, startEngine;
 import 'src/rust/frb_generated.dart';
 
-const appName = 'Xendale';
+/// The folder in Music for saved songs. Not [appName]: renaming the app must not
+/// lose the songs already there.
+const musicFolderName = 'Xendale';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -45,11 +50,13 @@ Future<void> main() async {
   await NewPipeResolver.attach().catchError((Object e) {
     debugPrint('NewPipe not attached: $e');
   });
-  final backend = MediaKitBackend();
+  final volume = MasterVolume();
+  final backend = LimitedBackend(MediaKitBackend(), volume);
   await PlayerBridge(backend).start();
   final api = EngineAppApi(
     const FrbEnginePort(),
     player: backend,
+    volume: volume,
     crashEntries: crashes.entries,
     exportText: exportText,
     beeps: MediaKitBeepPlayer(await getTemporaryDirectory()),
@@ -67,7 +74,13 @@ Future<void> main() async {
   // Pause on unplugged headphones, calls and other players (Android).
   if (Platform.isAndroid) {
     try {
-      AudioFocus(await SystemFocusEvents.open(), api.playback, api.commands);
+      AudioFocus(
+        await SystemFocusEvents.open(),
+        api.playback,
+        api.commands,
+        volume,
+        listenerPauses: api.listenerPauses.stream,
+      );
     } on Object catch (e) {
       debugPrint('audio focus not set up: $e');
     }
@@ -75,10 +88,12 @@ Future<void> main() async {
   // Each output has its own headphone tuning. Desktop counts as one output for now.
   if (Platform.isAndroid) {
     final outputs = SystemOutputEvents();
-    unawaited(OutputWatcher(outputs, api.playback, api.setOutput).refresh());
+    // First, so it hears of a change before the engine switches to the new output: what
+    // was played until then belongs to the old one.
     if (api.has('loudness_warning')) {
       LoudnessWatcher(outputs, api.playback, api.onLoudness);
     }
+    unawaited(OutputWatcher(outputs, api.playback, api.setOutput).refresh());
   } else {
     api.setOutput((id: 'device', name: 'This device', kind: 'speaker'));
   }
@@ -103,7 +118,7 @@ Future<bool> exportText(String text) async {
     await Clipboard.setData(ClipboardData(text: text));
     return true;
   }
-  final to = await getSaveLocation(suggestedName: 'xendale-crash-report.txt');
+  final to = await getSaveLocation(suggestedName: 'crash-report.txt');
   if (to == null) return false;
   await File(to.path).writeAsString(text);
   return true;
@@ -139,8 +154,8 @@ Future<EngineConfig> engineConfig() async {
   final cache = await getApplicationCacheDirectory();
   // Android: shared Music/<App>; desktop: ~/Music/<App>. Phase 2 makes this a setting.
   final musicRoot = Platform.isAndroid
-      ? '/storage/emulated/0/Music/$appName'
-      : '${(await getDownloadsDirectory())?.parent.path ?? data.path}/Music/$appName';
+      ? '/storage/emulated/0/Music/$musicFolderName'
+      : '${(await getDownloadsDirectory())?.parent.path ?? data.path}/Music/$musicFolderName';
   return EngineConfig(
     os: currentOs(),
     deviceId: installId(data),
@@ -162,18 +177,31 @@ Future<EngineConfig> engineConfig() async {
 /// anything about the phone or computer.
 String installId(Directory data) {
   final file = File('${data.path}/install_id');
+  var keep = true;
   try {
-    final saved = file.readAsStringSync().trim();
-    if (RegExp(r'^[0-9a-f]{32}$').hasMatch(saved)) return saved;
+    if (file.existsSync()) {
+      final saved = latin1.decode(file.readAsBytesSync()).trim();
+      if (RegExp(r'^[0-9a-f]{32}$').hasMatch(saved)) return saved;
+    }
   } on FileSystemException {
-    // First start.
+    keep =
+        false; // It is there, and may be readable next time: don't replace it.
   }
   final rnd = Random.secure();
   final id = [
     for (var i = 0; i < 16; i++)
       rnd.nextInt(256).toRadixString(16).padLeft(2, '0'),
   ].join();
-  file.writeAsStringSync(id, flush: true);
+  if (keep) {
+    // Without storage the app still starts, with an ID for this run only.
+    try {
+      final part = File('${file.path}.part');
+      part.writeAsStringSync(id, flush: true);
+      part.renameSync(file.path);
+    } on FileSystemException catch (e) {
+      debugPrint('install ID not kept: $e');
+    }
+  }
   return id;
 }
 
