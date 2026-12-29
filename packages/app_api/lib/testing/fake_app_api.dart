@@ -329,8 +329,24 @@ class FakeAppApi implements AppApi {
   void showLooseMoment(String text) =>
       _moment.emit(_newMoment(MomentStatus.on, text: text, loose: true));
 
-  Reply _startMoment(Moment started, List<TrackView> songs) {
-    if (momentError case final e?) {
+  /// Hold a start until a test delivers the reply or cancels it.
+  Completer<Reply>? momentGate;
+  Moment? _priorMoment;
+  Future<Reply> _startMoment(Moment started, List<TrackView> songs) async {
+    final gate = momentGate;
+    ErrorCode? error = momentError;
+    if (gate != null) {
+      final prior = moment.current;
+      _priorMoment = prior;
+      showMomentStatus(MomentStatus.starting);
+      final result = await gate.future;
+      if (momentGate != gate) return const Rejected(ErrorCode.cancelled);
+      momentGate = null;
+      _priorMoment = null;
+      _moment.emit(prior);
+      if (result is Rejected) error = result.reason;
+    }
+    if (error case final e?) {
       final m = moment.current;
       _moment.emit((
         status: m.status,
@@ -2671,8 +2687,17 @@ class _Commands implements Commands {
   @override
   Future<Reply> stopMoment({required String commandId}) async {
     if (f.moment.current.status == MomentStatus.starting) {
-      f.showMomentStatus(MomentStatus.off);
-      return ack;
+      final gate = f.momentGate;
+      f.momentGate = null;
+      if (gate != null && !gate.isCompleted)
+        gate.complete(const Rejected(ErrorCode.cancelled));
+      final prior = f._priorMoment;
+      f._priorMoment = null;
+      if (prior == null || prior.status != MomentStatus.on) {
+        f.showMomentStatus(MomentStatus.off);
+        return ack;
+      }
+      f._moment.emit(prior);
     }
     if (f.moment.current.status != MomentStatus.on) return ack;
     final at = q.currentIndex;

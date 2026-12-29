@@ -10,7 +10,23 @@ String _momentTitle(Moment m) =>
         ? _waitingForSong
         : "Like ${m.picks.map((p) => p.title).join(', ')}");
 
+// A replacement start hides the previous status, even after its sheet closes.
+final _replacingMoment = Expando<bool>();
+bool _returnsToMusic(Luma l) {
+  final status = l.api.moment.current.status;
+  return status == MomentStatus.on ||
+      (status == MomentStatus.starting && _replacingMoment[l.api] == true);
+}
+
+String? _momentReason(ErrorCode? code) => switch (code) {
+  null || ErrorCode.cancelled => null,
+  ErrorCode.invalid => 'Add a mood, a style, a language or an artist',
+  ErrorCode.not_found => 'No songs found for this moment.',
+  _ => _homeReason(code),
+};
+
 Future<bool> _endMoment(BuildContext c, Luma l) async {
+  final returning = _returnsToMusic(l);
   final result = await l.cmd.stopMoment(commandId: l.id);
   if (!c.mounted) return false;
   if (result is Rejected) {
@@ -18,7 +34,7 @@ Future<bool> _endMoment(BuildContext c, Luma l) async {
       notice(c, _homeReason(result.reason));
     return false;
   }
-  notice(c, 'Back to your music');
+  if (returning) notice(c, 'Back to your music');
   return true;
 }
 
@@ -112,12 +128,20 @@ class _MomentSheet extends StatefulWidget {
 class _MomentSheetState extends State<_MomentSheet> {
   Luma get l => widget.l;
   final text = TextEditingController();
+  final scroll = ScrollController();
   final chosen = <String>{};
   bool busy = false, stopping = false;
   int generation = 0;
   String? failure;
   @override
+  void initState() {
+    super.initState();
+    failure = _momentReason(l.api.moment.current.error);
+  }
+
+  @override
   void dispose() {
+    scroll.dispose();
     text.dispose();
     super.dispose();
   }
@@ -130,6 +154,12 @@ class _MomentSheetState extends State<_MomentSheet> {
   Future<void> start([List<String>? ids]) async {
     if (busy) return;
     final token = ++generation;
+    // The active summary disappears while starting. Keep Cancel in reach.
+    if (scroll.hasClients) scroll.jumpTo(0);
+    final messenger =
+        ScaffoldMessenger.maybeOf(Navigator.of(context).context) ??
+        ScaffoldMessenger.of(context);
+    _replacingMoment[l.api] = l.api.moment.current.status == MomentStatus.on;
     setState(() {
       busy = true;
       failure = null;
@@ -137,19 +167,19 @@ class _MomentSheetState extends State<_MomentSheet> {
     final reply = await (ids == null
         ? l.cmd.startMoment(commandId: l.id, text: text.text.trim())
         : l.cmd.startMomentFromSongs(commandId: l.id, trackIds: ids));
-    if (!mounted || generation != token) return;
-    setState(() => busy = false);
-    if (reply is Rejected) {
-      if (reply.reason != ErrorCode.cancelled)
-        setState(
-          () => failure = switch (reply.reason) {
-            ErrorCode.invalid => 'Add a mood, a style, a language or an artist',
-            ErrorCode.not_found => 'No songs found for this moment.',
-            _ => _homeReason(reply.reason),
-          },
-        );
+    if (generation != token) return;
+    final message = reply is Rejected ? _momentReason(reply.reason) : null;
+    if (!mounted || ModalRoute.isCurrentOf(context) == false) {
+      if (message != null && messenger.mounted)
+        messenger.showSnackBar(SnackBar(content: Text(message)));
+      if (mounted) setState(() => busy = false);
       return;
     }
+    setState(() {
+      busy = false;
+      failure = message;
+    });
+    if (reply is Rejected) return;
     close(ids != null && ids.isEmpty ? _waitingForSong : null);
   }
 
@@ -165,6 +195,7 @@ class _MomentSheetState extends State<_MomentSheet> {
 
   Future<void> stop() async {
     if (stopping) return;
+    final returning = _returnsToMusic(l);
     setState(() => stopping = true);
     final reply = await l.cmd.stopMoment(commandId: l.id);
     if (!mounted) return;
@@ -176,7 +207,7 @@ class _MomentSheetState extends State<_MomentSheet> {
     }
     generation++;
     setState(() => busy = false);
-    close('Back to your music');
+    if (returning) close('Back to your music');
   }
 
   Widget tags(List<String> labels) => Wrap(
@@ -191,6 +222,7 @@ class _MomentSheetState extends State<_MomentSheet> {
     final active = m.status == MomentStatus.on;
     final empty = text.text.trim().isEmpty;
     return ListView(
+      controller: scroll,
       padding: _pagePadding(c),
       children: [
         top(c, _momentName),
@@ -218,9 +250,15 @@ class _MomentSheetState extends State<_MomentSheet> {
           textInputAction: TextInputAction.done,
           minLines: 1,
           maxLines: 3,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: "What's the moment?",
-            border: OutlineInputBorder(),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(c.tokens.searchRadius),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(c.tokens.searchRadius),
+              borderSide: BorderSide(color: c.colors.primary, width: 2),
+            ),
           ),
         ),
         c.gap,

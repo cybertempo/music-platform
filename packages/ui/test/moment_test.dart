@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:app_api/app_api.dart';
 import 'package:app_api/testing/fake_app_api.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,9 +10,13 @@ void main() {
   late FakeAppApi f;
   setUp(() => f = FakeAppApi());
   tearDown(() => f.dispose());
-  Future<void> mount(WidgetTester t, {Slot slot = Slot.home}) async {
+  Future<void> mount(
+    WidgetTester t, {
+    Slot slot = Slot.home,
+    Size size = const Size(360, 640),
+  }) async {
     t.view.devicePixelRatio = 1;
-    t.view.physicalSize = const Size(360, 640);
+    t.view.physicalSize = size;
     addTearDown(t.view.reset);
     await t.pumpWidget(
       MaterialApp(
@@ -44,6 +50,100 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  Future<Completer<Reply>> hold(WidgetTester t, {bool active = false}) async {
+    if (active) f.showLooseMoment('earlier music');
+    await mount(t);
+    await tap(t, 'Moment mode');
+    final field = find.byType(TextField);
+    await t.ensureVisible(field);
+    await t.enterText(field, 'quiet evening');
+    await t.pumpAndSettle();
+    final gate = Completer<Reply>();
+    f.momentGate = gate;
+    await tap(t, 'Play');
+    expect(f.moment.current.status, MomentStatus.starting);
+    return gate;
+  }
+
+  testWidgets('late rejection reaches app and reopened sheet', (t) async {
+    final gate = await hold(t);
+    await t.binding.handlePopRoute();
+    await t.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    gate.complete(const Rejected(ErrorCode.not_found));
+    await t.pumpAndSettle();
+    const reason = 'No songs found for this moment.';
+    expect(
+      find.descendant(of: find.byType(SnackBar), matching: find.text(reason)),
+      findsOneWidget,
+    );
+    await t.pump(const Duration(seconds: 5));
+    await t.pumpAndSettle();
+    await tap(t, 'Moment mode');
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text(reason),
+      ),
+      findsOneWidget,
+    );
+  });
+  for (final active in [false, true]) {
+    testWidgets('sheet cancellation with prior mode $active', (t) async {
+      await hold(t, active: active);
+      await tap(t, 'Cancel');
+      expect(f.moment.current.status, MomentStatus.off);
+      expect(
+        find.text('Back to your music'),
+        active ? findsOneWidget : findsNothing,
+      );
+      if (!active) {
+        expect(find.byType(BottomSheet), findsOneWidget);
+        expect(
+          t.widget<TextField>(find.byType(TextField)).controller!.text,
+          'quiet evening',
+        );
+      }
+    });
+    testWidgets('Home cancellation after dismiss with prior mode $active', (
+      t,
+    ) async {
+      await hold(t, active: active);
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Cancel Moment mode'));
+      await t.pumpAndSettle();
+      expect(
+        find.text('Back to your music'),
+        active ? findsOneWidget : findsNothing,
+      );
+    });
+    testWidgets('output is centered with mode active=$active', (t) async {
+      if (active) f.showLooseMoment('quiet evening');
+      await mount(t, slot: Slot.player, size: const Size(384, 845));
+      expect(t.getCenter(find.text('Playing on')).dx, closeTo(192, 0.1));
+      if (active) {
+        expect(
+          t.getCenter(find.byTooltip('Stop Moment mode · quiet evening')).dx,
+          closeTo(192, 0.1),
+        );
+        expect(
+          t.getTopLeft(find.text('Moment mode')).dy,
+          greaterThan(t.getBottomLeft(find.text('Playing on')).dy),
+        );
+      }
+    });
+  }
+  for (final slot in [Slot.mini, Slot.player]) {
+    testWidgets('cancel first start silently from $slot', (t) async {
+      f.showMomentStatus(MomentStatus.starting);
+      await mount(t, slot: slot);
+      await t.tap(find.byTooltip('Cancel Moment mode · Starting…'));
+      await t.pumpAndSettle();
+      expect(f.moment.current.status, MomentStatus.off);
+      expect(find.byType(SnackBar), findsNothing);
+    });
+  }
   testWidgets('current song can seed a moment without restarting playback', (
     t,
   ) async {
