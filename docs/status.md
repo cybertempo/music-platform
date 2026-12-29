@@ -22,7 +22,7 @@
 | Reopening where you left off | Released |
 | Swipe to open and close the song screen, song menu | Next update |
 | [Recovery when a stream breaks](https://github.com/cybertempo/music-platform/pull/73): up to four tries, from the same place in the song | In review |
-| Volume that never goes up by itself | Being built |
+| Volume that never goes up by itself, and is remembered after a restart | Being built. Written, not in the repository yet. |
 | Queue song menu, linked playlists, stop and loop points | Being built |
 | Sleep timer | Being built |
 | Playing without a gap between songs | Planned. The engine already looks up the next song early. |
@@ -86,11 +86,15 @@ The next version waits for three things:
 1. [Recovery when a stream breaks](https://github.com/cybertempo/music-platform/pull/73).
 2. Fixes from the 29 December audits, including songs saved damaged when storage is nearly full. Most
    are written, but not in the repository yet.
-3. The volume rule: nothing automatic may play louder than the volume the listener last chose. That
-   includes muting, and holds after a restart.
+3. The [volume rule](decisions.md#nothing-automatic-raises-the-volume). Its fix is written and comes with
+   the audit fixes. It has been tested with simulated players only, not on a phone.
 
-The new hearing check comes after 0.1.1. So does an audit of the app on Android, on an emulator and
-with a short manual checklist on a phone.
+The new hearing check comes after 0.1.1. It will limit how loud its beeps can be, and both headphone
+tests will stop for calls, alarms and unplugged headphones until the listener continues. That part is
+written but not in the pull request yet.
+
+Also after 0.1.1 comes an audit of the app on Android, on an emulator and with a short manual checklist
+on a phone.
 
 ## Known problems in 0.1.0
 

@@ -170,8 +170,8 @@ a fault in the app, not your hearing. A corrected version is being prepared.
 ## Loud-volume warning
 
 The app estimates how loud you listen and shows a warning when it has been loud for a minute, or when
-a week adds up to a lot. In **Settings** you can move the limit, which starts at 85 dB, or turn the
-warning off.
+a week adds up to a lot. In **Settings** you can move the level it warns at, which starts at 85 dB, or
+turn the warning off. It only warns. It never turns the music down.
 
 It is an estimate, because a phone can't know how loud your headphones are. No warning doesn't mean
 the level is safe.

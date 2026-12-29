@@ -75,10 +75,13 @@ too loud", but it never says that a level is safe.
 
 ## Nothing automatic raises the volume
 
-*December 2026. Being built, and 0.1.1 waits for it.* Nothing the app does by itself may play louder
-than the volume the listener last chose. Muting counts as a choice, and the rule holds after a
-restart. A sudden jump can hurt, so a prompt may lower the music for a moment, but ending it must not
-bring back an older, louder level.
+*December 2026. Being built, and 0.1.1 waits for it.* The volume the listener last chose is the ceiling
+for music, and muting counts as a choice. A sudden jump can hurt, so a prompt may lower the music for a
+moment, but ending it must not bring back an older, louder level. The choice is saved across restarts.
+If the saved value can't be read, music starts at 30%.
+
+The hearing check's beeps are separate from the music volume, because the check needs known levels. They
+get a fixed limit of their own, about 85 dB by estimate.
 
 ## A saved song is shared once, when it is finished
 
