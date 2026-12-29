@@ -34,7 +34,7 @@
 |---|---|
 | Home with recent songs, likes and charts | Released |
 | Home rows picked for the listener, familiar and new slider | Released |
-| First-launch setup: languages and favourite artists | Engine ready |
+| First-launch setup: languages and favourite artists | Next update |
 | [Moment mode](https://github.com/cybertempo/music-platform/pull/66): play for a mood or from a few songs | In review |
 | Learning from skips, reasons for each pick | Planned |
 | Finding a song's best part, mainly from YouTube's "most replayed" data | Planned |
@@ -88,7 +88,13 @@
 
 Not released yet:
 
+- [First-launch setup](https://github.com/cybertempo/music-platform/pull/81): choose languages and favourite artists, edit your taste, and play Home rows picked from it. Merged on main.
 - Saved songs as normal files in `Music/Xendale`. Downloads wait for their turn after this.
+
+In review, for 0.1.3:
+
+- [Play after Android restarts the app](https://github.com/cybertempo/music-platform/pull/82): fixes a song that shows 0:00 and Play says "Coming later" after the app is swiped away and reopened.
+- [Real playback device name](https://github.com/cybertempo/music-platform/pull/83): the player shows "This device" instead of the output's name.
 
 In review, not released:
 
@@ -114,6 +120,9 @@ Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 
 ## Known problems in 0.1.2
 
+- After the app is swiped away while playing and reopened, the song can show 0:00 and Play can say "Coming later".
+  Workaround: force stop the app, then open it from its icon. Fixed in [PR 82](https://github.com/cybertempo/music-platform/pull/82), planned for 0.1.3.
+- The top of the player can say "This device" instead of the real output name. Fixed in [PR 83](https://github.com/cybertempo/music-platform/pull/83), planned for 0.1.3.
 - The app has closed by itself at least once, in native code, on 0.1.0. 0.1.2 fixes the likely cause, but
   that fix hasn't been tried on a phone.
 - When the app skips a song that can't be played, it doesn't say so on the screen.

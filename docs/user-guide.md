@@ -55,6 +55,8 @@ Your likes, history, saved songs and settings stay.
 The bar at the bottom has five tabs: **Home**, **Search**, **Queue**, **Library** and **Downloads**.
 **Settings** is the gear at the top right of each page, and **Back** is at the top left. The small player sits just above the tabs.
 
+**(next update)** The first time you open Xendale, it asks which languages you listen to and which artists you like. Home then has rows picked from your answers. You can change them later under **Settings**, in **Your music taste**.
+
 **Home** shows what you played recently, the songs you liked, and charts and new releases from
 YouTube Music. Pull down to refresh.
 
