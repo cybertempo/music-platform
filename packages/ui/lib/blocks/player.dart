@@ -43,6 +43,7 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
                   ),
                   SizedBox(width: c.tokens.spaceS),
                   Flexible(child: Text(p.outputRouteName, style: c.detail)),
+                  _momentControl(c, l),
                   action(
                     'Song details',
                     Icons.info_outline,

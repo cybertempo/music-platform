@@ -12,6 +12,7 @@ part 'components/artwork.dart';
 part 'components/meta.dart';
 part 'components/song_row.dart';
 part 'blocks/play_button.dart';
+part 'blocks/moment.dart';
 part 'blocks/mini.dart';
 part 'blocks/player.dart';
 part 'blocks/phone_player.dart';
@@ -72,6 +73,7 @@ part 'components/draft_slider.dart';
 typedef ArtBuilder = Widget Function(ArtworkHandle? handle);
 
 enum Slot {
+  moment,
   tasteSetup,
   home,
   lyrics,
@@ -148,6 +150,7 @@ final class Luma {
          Slot.library: libraryPage,
          Slot.localFiles: localFilesPage,
          Slot.importLink: importPage,
+         Slot.moment: momentPage,
          Slot.mini: mini,
          Slot.player: player,
          Slot.home: homePage,

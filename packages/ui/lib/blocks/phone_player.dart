@@ -219,6 +219,7 @@ Widget _songLayout(
           ),
         ),
       ),
+      _momentControl(c, l),
       action(
         'More options',
         Icons.more_vert,

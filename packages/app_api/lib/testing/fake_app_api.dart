@@ -260,6 +260,39 @@ class FakeAppApi implements AppApi {
   /// For tests: why a moment can't start, or null when it can.
   ErrorCode? momentError;
 
+  void showMomentStatus(MomentStatus status) =>
+      _moment.emit(_newMoment(status));
+
+  bool get _following =>
+      moment.current.status == MomentStatus.on && moment.current.text == null;
+
+  void _pick(TrackView song) {
+    if (!_following) return;
+    final picks = [...moment.current.picks, song];
+    _moment.emit(
+      _newMoment(
+        MomentStatus.on,
+        picks: picks.length > 5 ? picks.sublist(picks.length - 5) : picks,
+      ),
+    );
+  }
+
+  Reply _playPick(TrackView song) {
+    if (song.availability == Availability.unavailable)
+      return const Rejected(ErrorCode.unavailable);
+    if (!_available(song)) return _outage;
+    _pick(song);
+    _edit([
+      _make(song),
+      for (final t in samples.reversed)
+        if (t.trackId != song.trackId &&
+            _available(t) &&
+            t.availability != Availability.unavailable)
+          _make(t, Origin.radio),
+    ], index: 0);
+    return _play(0);
+  }
+
   /// The queue from before the moment.
   List<TrackView> _beforeMoment = const [];
 
@@ -316,6 +349,19 @@ class FakeAppApi implements AppApi {
     }
     _moment.emit(started);
     if (songs.isEmpty) return ack;
+    if (started.text == null &&
+        started.picks.length == 1 &&
+        playback.current.track?.trackId == songs.first.trackId &&
+        playback.current.status == Status.playing) {
+      final q = queue.current;
+      if (q.currentIndex >= 0) {
+        _edit([
+          q.entries[q.currentIndex],
+          for (final t in songs.skip(1)) _make(t, Origin.radio),
+        ], index: 0);
+        return ack;
+      }
+    }
     _edit([for (final t in songs) _make(t)]);
     return _play(0);
   }
@@ -2065,12 +2111,15 @@ class _Commands implements Commands {
       if (t.availability == Availability.unavailable)
         return Rejected(ErrorCode.unavailable, t.reason ?? 'Unavailable');
       if (!f._available(t)) return f._outage;
+      if (f._following) return f._playPick(t);
       final i = q.entries.indexWhere((e) => e.track.trackId == trackId);
       if (i >= 0) return f._play(i);
       f._edit([...q.entries, f._make(t)]);
       return f._play(q.entries.length - 1);
     }
-    return f._play(q.entries.indexWhere((e) => e.entryId == entryId));
+    final i = q.entries.indexWhere((e) => e.entryId == entryId);
+    if (i >= 0 && f._following) return f._playPick(q.entries[i].track);
+    return f._play(i);
   }
 
   @override
@@ -2104,6 +2153,7 @@ class _Commands implements Commands {
       if (i >= 0) rows.insert(startIndex, rows.removeAt(i));
     }
     final first = rows[startIndex].track;
+    if (f._following) return f._playPick(first);
     if (!f._available(first)) return f._outage;
     if (first.availability == Availability.unavailable)
       return Rejected(ErrorCode.unavailable, first.reason ?? 'Unavailable');
@@ -2204,6 +2254,7 @@ class _Commands implements Commands {
     return f._check(expectedRevision, (rows) {
       final t = track(trackId);
       if (t == null) return invalid;
+      f._pick(t);
       rows.insert(q.currentIndex + 1, f._make(t));
       f._edit(rows);
       return ack;
@@ -2221,6 +2272,9 @@ class _Commands implements Commands {
         final t = track(id);
         if (t == null) return invalid;
         rows.add(f._make(t));
+      }
+      for (final t in rows.skip(q.entries.length)) {
+        f._pick(t.track);
       }
       f._edit(rows);
       return ack;
@@ -2616,6 +2670,10 @@ class _Commands implements Commands {
 
   @override
   Future<Reply> stopMoment({required String commandId}) async {
+    if (f.moment.current.status == MomentStatus.starting) {
+      f.showMomentStatus(MomentStatus.off);
+      return ack;
+    }
     if (f.moment.current.status != MomentStatus.on) return ack;
     final at = q.currentIndex;
     f._edit([
