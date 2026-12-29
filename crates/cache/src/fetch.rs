@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use bytes::Bytes;
+use bytes::{Buf, Bytes, BytesMut};
 use serde::{Deserialize, Serialize};
 
 /// What must stay the same for partial bytes to be joined after a refresh.
@@ -116,30 +116,71 @@ impl ChunkFetcher for HttpFetcher {
             .await
             .map_err(|e| FetchError::Network(e.without_url().to_string()))?;
         let status = resp.status().as_u16();
-        let body = |r: reqwest::Response| async move {
-            r.bytes()
-                .await
-                .map_err(|e| FetchError::Network(e.without_url().to_string()))
-        };
+        let len = end - start + 1;
         match status {
-            206 => body(resp).await,
-            // With a range query the 200 body is exactly the range.
-            200 if self.mode == RangeMode::Query => body(resp).await,
-            // Server ignored the range and sent the whole file: slice it.
-            200 => {
-                let all = body(resp).await?;
-                let (s, e) = (start as usize, (end as usize + 1).min(all.len()));
-                if s >= e {
-                    return Err(FetchError::Protocol(
-                        "range past end of full response".into(),
-                    ));
+            206 => {
+                if first_byte(&resp).is_some_and(|b| b != start) {
+                    return Err(FetchError::Protocol("another range was sent".into()));
                 }
-                Ok(all.slice(s..e))
+                body(resp, 0, len, true).await
             }
+            // With a range query the 200 body is exactly the range.
+            200 if self.mode == RangeMode::Query => body(resp, 0, len, true).await,
+            // Server ignored the range and sends the whole file: take the range from it.
+            200 => body(resp, start, len, false).await,
             403 | 410 => Err(FetchError::Expired),
             401 => Err(FetchError::Denied(status)),
             500..=599 => Err(FetchError::Network(format!("HTTP {status}"))),
             _ => Err(FetchError::Protocol(format!("HTTP {status}"))),
         }
     }
+}
+
+/// Where a 206 says its body starts, if it does.
+fn first_byte(resp: &reqwest::Response) -> Option<u64> {
+    let range = resp.headers().get("content-range")?.to_str().ok()?;
+    range
+        .trim()
+        .strip_prefix("bytes")?
+        .trim_start()
+        .split('-')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Bytes `skip..skip + len` of the body. Never holds more than that in memory, however
+/// much the server sends. With `exact`, a longer body is an error.
+async fn body(
+    mut resp: reqwest::Response,
+    mut skip: u64,
+    len: u64,
+    exact: bool,
+) -> Result<Bytes, FetchError> {
+    let mut out = BytesMut::new();
+    loop {
+        let piece = resp
+            .chunk()
+            .await
+            .map_err(|e| FetchError::Network(e.without_url().to_string()))?;
+        let Some(mut piece) = piece else { break };
+        let skipped = skip.min(piece.len() as u64);
+        piece.advance(skipped as usize);
+        skip -= skipped;
+        let room = len - out.len() as u64;
+        if piece.len() as u64 > room {
+            if exact {
+                return Err(FetchError::Protocol("more was sent than asked for".into()));
+            }
+            piece.truncate(room as usize);
+        }
+        out.extend_from_slice(&piece);
+        if !exact && out.len() as u64 == len {
+            break;
+        }
+    }
+    if out.is_empty() {
+        return Err(FetchError::Protocol("the range came back empty".into()));
+    }
+    Ok(out.freeze())
 }

@@ -401,6 +401,28 @@ pub fn fingerprint(path: &Path) -> std::io::Result<String> {
     Ok(d.iter().take(16).map(|b| format!("{b:02x}")).collect())
 }
 
+/// The largest cover kept. A bigger one is damage or a mistake.
+const MAX_COVER_BYTES: usize = 32 * 1024 * 1024;
+
+/// Keeps an embedded cover in `file`, unless it is there already. A write that was
+/// interrupted earlier left a shorter file, which is replaced.
+fn store_cover(file: &Path, data: &[u8]) -> Option<()> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if data.is_empty() || data.len() > MAX_COVER_BYTES {
+        return None;
+    }
+    if std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() == data.len() as u64) {
+        return Some(());
+    }
+    std::fs::create_dir_all(file.parent()?).ok()?;
+    let part = file.with_extension(format!("{}.part", N.fetch_add(1, Ordering::Relaxed)));
+    let done = std::fs::write(&part, data).and_then(|()| std::fs::rename(&part, file));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done.ok()
+}
+
 fn text(tag: Option<&Tag>, key: ItemKey) -> Option<String> {
     tag.and_then(|t| t.get_string(key))
         .map(str::trim)
@@ -461,10 +483,7 @@ fn read_track(
                 _ => "jpg",
             };
             let file = art_dir.join(format!("local-{local}.{ext}"));
-            if !file.exists() {
-                std::fs::create_dir_all(art_dir).ok()?;
-                std::fs::write(&file, pic.data()).ok()?;
-            }
+            store_cover(&file, pic.data())?;
             Some(Artwork {
                 url: format!("file://{}", file.display()),
                 width: None,
@@ -682,6 +701,25 @@ mod tests {
                 .build(),
         );
         t.save_to_path(path, WriteOptions::default()).unwrap();
+    }
+
+    #[test]
+    fn a_cover_cut_short_is_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("art").join("local-a.png");
+        store_cover(&file, b"the whole cover").unwrap();
+        std::fs::write(&file, b"the wh").unwrap();
+        store_cover(&file, b"the whole cover").unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"the whole cover");
+        // Nothing half-written is left beside it.
+        assert_eq!(
+            std::fs::read_dir(dir.path().join("art")).unwrap().count(),
+            1
+        );
+
+        let huge = vec![0; MAX_COVER_BYTES + 1];
+        assert!(store_cover(&dir.path().join("b.png"), &huge).is_none());
+        assert!(store_cover(&dir.path().join("c.png"), b"").is_none());
     }
 
     fn query(text: &str) -> SearchQuery {
