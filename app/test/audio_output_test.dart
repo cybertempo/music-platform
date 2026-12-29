@@ -10,17 +10,26 @@ const buds = (id: 'bluetooth:Buds', name: 'Buds', kind: 'bluetooth');
 
 class FakeOutputs implements OutputEvents {
   final changes$ = StreamController<OutputDevice>.broadcast();
+  Completer<OutputDevice?>? pending;
+  final volumes = <Completer<double?>>[];
+  bool slowVolume = false;
   OutputDevice? now = speaker;
   bool broken = false;
   @override
   Stream<OutputDevice> get changes => changes$.stream;
   double? volume = -12;
   @override
-  Future<double?> volumeDb() async =>
-      broken ? throw PlatformException(code: 'x') : volume;
+  Future<double?> volumeDb() async => slowVolume
+      ? (volumes..add(Completer())).last.future
+      : broken
+      ? throw PlatformException(code: 'x')
+      : volume;
   @override
-  Future<OutputDevice?> current() async =>
-      broken ? throw PlatformException(code: 'x') : now;
+  Future<OutputDevice?> current() async => pending != null
+      ? pending!.future
+      : broken
+      ? throw PlatformException(code: 'x')
+      : now;
 }
 
 void main() {
@@ -38,6 +47,16 @@ void main() {
     watcher = OutputWatcher(events, api.playback, seen.add);
   });
 
+  test('an answer from before the device changed is dropped', () async {
+    final gate = events.pending = Completer<OutputDevice?>();
+    final old = watcher.refresh();
+    events.changes$.add(buds);
+    await settle();
+    expect(seen.last, buds);
+    gate.complete(speaker);
+    await old;
+    expect(seen.last, buds);
+  });
   test('reports the output at start and once per change', () async {
     await watcher.refresh();
     events.changes$.add(buds);
@@ -89,6 +108,37 @@ void main() {
     await settle();
     expect(heard.last, (0.0, null));
   });
+
+  test(
+    'a late answer about the old output is not used for the new one',
+    () async {
+      final heard = <(double, double?)>[];
+      final w = LoudnessWatcher(
+        events,
+        api.playback,
+        (secs, db) => heard.add((secs, db)),
+        every: const Duration(minutes: 1), // Never reached.
+      );
+      addTearDown(w.dispose);
+      events.slowVolume = true;
+      await api.commands.setVolume(commandId: 'v', volume: 100);
+      await api.commands.play(commandId: 'p', trackId: samples.first.trackId);
+      await api.commands.resume(commandId: 'r');
+      await settle();
+      final old = [...events.volumes];
+      events.changes$.add(buds);
+      await settle();
+      events.volumes.last.complete(-6);
+      for (final v in old) {
+        v.complete(-40);
+      }
+      await settle();
+      await api.commands.pause(commandId: 's');
+      await settle();
+      final levels = {for (final (_, db) in heard) ?db};
+      expect(levels, {-6.0});
+    },
+  );
 
   test('every bit of listening counts, at its own volume', () async {
     final heard = <(double, double?)>[];

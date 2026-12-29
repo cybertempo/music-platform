@@ -327,27 +327,37 @@ async fn clearing_the_cache_keeps_only_the_playing_song() {
     );
 }
 
-#[tokio::test]
-async fn the_cache_limit_is_kept_after_a_restart() {
-    let (dir, engine, mut cmds, _origin, _r) = setup(false).await;
-    let ids = engine.enqueue(vec![track("a")]);
-    engine.play_entry(ids[0], 0).await.unwrap();
-    let a = proxied(next_load(&mut cmds).await);
-    assert_eq!(player_get(&a, "bytes=0-9").await.0, 206);
-    engine.set_cache_limit(0).unwrap();
-    drop(engine);
-    drop(cmds);
+#[test]
+fn the_cache_limit_is_kept_after_a_restart() {
+    // Each run has its own runtime: dropping it ends everything the run left going, as
+    // closing the app does.
+    let run = || tokio::runtime::Runtime::new().unwrap();
+    let dir = run().block_on(async {
+        let (dir, engine, mut cmds, _origin, _r) = setup(false).await;
+        let ids = engine.enqueue(vec![track("a")]);
+        engine.play_entry(ids[0], 0).await.unwrap();
+        let a = proxied(next_load(&mut cmds).await);
+        assert_eq!(player_get(&a, "bytes=0-9").await.0, 206);
+        engine.set_cache_limit(0).unwrap();
+        dir
+    });
+    assert_eq!(
+        cached_ids(dir.path()).len(),
+        1,
+        "it was playing until the end"
+    );
 
     // The next start trims what the last run left behind.
-    let reg = Registry::new();
-    let (_engine, _cmds) = Engine::new(env(dir.path()), reg);
-    for _ in 0..50 {
-        if cached_ids(dir.path()).is_empty() {
-            return;
+    run().block_on(async {
+        let (_engine, _cmds) = Engine::new(env(dir.path()), Registry::new());
+        for _ in 0..50 {
+            if cached_ids(dir.path()).is_empty() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    panic!("cache not trimmed: {:?}", cached_ids(dir.path()));
+        panic!("cache not trimmed: {:?}", cached_ids(dir.path()));
+    });
 }
 
 #[tokio::test]

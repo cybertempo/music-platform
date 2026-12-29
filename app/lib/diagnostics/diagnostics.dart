@@ -135,7 +135,7 @@ class Diagnostics {
     final kept = await _port.read();
     final all = _crashes ??= await crashes.entries(details: _detailed);
     // Android remembers how the app ended whatever the listener clears here.
-    final since = all.where((c) => c.timeMs > kept.clearedAt);
+    final since = all.where((c) => _after(c, kept.clearedAt));
     _closings = [...since.where((c) => c.expected)];
     _reports = [
       for (final i in kept.incidents) Report.incident(i),
@@ -178,12 +178,16 @@ class Diagnostics {
     return out;
   }
 
+  /// A damaged record can lack its time. It counts until the listener clears.
+  static bool _after(CrashEntry c, int cleared) =>
+      cleared == 0 || c.timeMs > cleared;
+
   /// The crashes the listener hasn't cleared.
   Future<List<CrashEntry>> crashEntries({bool details = false}) async {
     final all = await crashes.entries(details: details);
     if (!_on) return all;
     final cleared = (await _port.read()).clearedAt;
-    return [...all.where((c) => c.timeMs > cleared)];
+    return [...all.where((c) => _after(c, cleared))];
   }
 
   /// A part of the app outside the engine ran into something.

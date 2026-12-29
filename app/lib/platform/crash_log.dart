@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:app_api/brand.dart';
@@ -61,9 +62,7 @@ class CrashLog {
       ('rust-last.txt', 'Engine error'),
       ('jvm-last.txt', 'Android error'),
     ]) {
-      final f = File('${dir.path}/$name');
-      if (!f.existsSync()) continue;
-      final e = CrashEntry.parse(kind, f.readAsStringSync());
+      final e = await _read(File('${dir.path}/$name'), kind);
       if (e != null) out.add(e);
     }
     if (_android) {
@@ -74,20 +73,18 @@ class CrashLog {
             ) ??
             const [];
         for (final x in exits) {
-          final ms = (x['timeMs'] as num?)?.toInt() ?? 0;
-          out.add(
-            CrashEntry(
-              kind: exitKind(x['kind'] as String?),
-              timeMs: ms,
-              expected: _isExpected(x),
-              text: [
-                if (x['description'] case final String d) d,
-                _exitFacts(x),
-                if (x['trace'] case final String t) t,
-                if (details && x['kind'] == 'native') await _tombstone(ms),
-              ].join('\n'),
-            ),
-          );
+          try {
+            out.add(await _exit(x, details: details));
+          } on Object catch (e) {
+            // One that can't be read must not hide the others.
+            out.add(
+              CrashEntry(
+                kind: exitKind(null),
+                timeMs: 0,
+                text: 'Record unreadable (${e.runtimeType}).',
+              ),
+            );
+          }
         }
       } on Object {
         // Older Android, or the host isn't there: only the files above.
@@ -95,6 +92,47 @@ class CrashLog {
     }
     out.sort((a, b) => b.timeMs.compareTo(a.timeMs));
     return out;
+  }
+
+  /// What one of the files says. If it can't be read, the entry says that: the others
+  /// still count, and a crash must not look as if it never happened.
+  static Future<CrashEntry?> _read(File f, String kind) async {
+    var changed = 0;
+    try {
+      if (!await f.exists()) return null;
+      changed = (await f.lastModified()).millisecondsSinceEpoch;
+      final text = await _start(f);
+      return CrashEntry.parse(kind, text) ??
+          CrashEntry(
+            kind: kind,
+            timeMs: changed,
+            text: 'Record damaged.\n$text',
+          );
+    } on Object catch (e) {
+      return CrashEntry(
+        kind: kind,
+        timeMs: changed,
+        text: 'Record unreadable (${e.runtimeType}).',
+      );
+    }
+  }
+
+  Future<CrashEntry> _exit(
+    Map<Object?, Object?> x, {
+    required bool details,
+  }) async {
+    final ms = (x['timeMs'] as num?)?.toInt() ?? 0;
+    return CrashEntry(
+      kind: exitKind(x['kind'] as String?),
+      timeMs: ms,
+      expected: _isExpected(x),
+      text: [
+        if (x['description'] case final String d) d,
+        _exitFacts(x),
+        if (x['trace'] case final String t) t,
+        if (details && x['kind'] == 'native') await _tombstone(ms),
+      ].join('\n'),
+    );
   }
 
   /// Ends of the app that aren't a problem: the listener closed or updated it, or
@@ -194,6 +232,16 @@ class CrashEntry {
       timeMs: ms,
       text: nl < 0 ? '' : raw.substring(nl + 1),
     );
+  }
+}
+
+/// The first part of [f], more than is ever written there. Damaged letters become `�`.
+Future<String> _start(File f) async {
+  final open = await f.open();
+  try {
+    return utf8.decode(await open.read(64 * 1024), allowMalformed: true);
+  } finally {
+    await open.close();
   }
 }
 

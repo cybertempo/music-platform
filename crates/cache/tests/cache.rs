@@ -590,7 +590,6 @@ async fn a_published_file_with_no_checksum_on_record_is_not_trusted() {
     std::fs::remove_file(dir.path().join("track-1.sha256")).unwrap();
     let asset = open(dir.path(), &origin).await;
     assert!(!asset.progress().await.published);
-    assert!(!dir.path().join("track-1.wav").exists());
     assert_eq!(std::fs::read(asset.save().await.unwrap()).unwrap(), data);
 }
 

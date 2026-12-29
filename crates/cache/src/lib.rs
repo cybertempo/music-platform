@@ -16,6 +16,7 @@
 
 mod asset;
 mod fetch;
+mod open_files;
 mod proxy;
 mod prune;
 

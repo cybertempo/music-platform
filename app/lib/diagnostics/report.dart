@@ -19,8 +19,9 @@ class Report {
   final CrashEntry? crash;
   final List<IncidentStepDto> steps;
 
-  String get id =>
-      incident == null ? 'crash-${crash!.timeMs}' : '${incident!.id}';
+  String get id => incident == null
+      ? 'crash-${crash!.timeMs}-${crash!.kind.replaceAll(' ', '_')}'
+      : '${incident!.id}';
   int get at => incident?.at ?? crash!.timeMs;
 
   ReportCategory get category => switch (incident?.category) {
@@ -202,6 +203,7 @@ String _clock(int ms) {
 }
 
 String _local(int ms) {
+  if (ms == 0) return 'not recorded'; // A damaged record.
   final t = DateTime.fromMillisecondsSinceEpoch(ms);
   return '${t.year}-${_two(t.month)}-${_two(t.day)} '
       '${_two(t.hour)}:${_two(t.minute)}:${_two(t.second)}';

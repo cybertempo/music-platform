@@ -230,6 +230,15 @@ void main() {
     expect((gone as Rejected).reason, ErrorCode.not_found);
   });
 
+  test('damaged crash records are listed, each under its own ID', () async {
+    for (final f in ['rust-last.txt', 'jvm-last.txt']) {
+      File('${dir.path}/$f').writeAsStringSync('time=5\nx');
+    }
+    d.start(reporting: true);
+    await d.refresh();
+    expect(shown().reports.map((r) => r.reportId).toSet(), hasLength(2));
+  });
+
   test('clearing forgets the reports and the crashes', () async {
     crashes.record(StateError('boom'), StackTrace.empty);
     port.incidents = [incident()];
