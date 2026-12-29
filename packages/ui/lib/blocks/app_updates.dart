@@ -31,24 +31,12 @@ Widget appUpdates(BuildContext c, Luma l) => watch(l.api.appUpdate, (u) {
   final disabled = downloading || u.state == 'unsupported';
   final reason = u.reason?.trim() ?? '';
   final notes = u.notes?.trim() ?? '';
-  final status = switch (u.state) {
-    'up_to_date' => 'Up to date',
-    'available' =>
-      u.availableVersion == null
-          ? 'Update available'
-          : 'Version ${u.availableVersion} available',
-    'downloading' => 'Downloading…',
-    'ready' => 'Ready to install',
-    'failed' => reason.isEmpty ? 'Update failed' : reason,
-    'unsupported' =>
-      reason.isEmpty ? 'Updates are unavailable on this device.' : reason,
-    _ => 'Update status unavailable',
-  };
+  final status = _updateStatus(l);
   final t = c.tokens;
   return Card(
     margin: EdgeInsets.zero,
     child: Padding(
-      padding: EdgeInsets.all(t.spaceM),
+      padding: EdgeInsets.all(t.spaceL),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -132,3 +120,21 @@ Widget appUpdates(BuildContext c, Luma l) => watch(l.api.appUpdate, (u) {
     ),
   );
 });
+
+String _updateStatus(Luma l) {
+  final u = l.api.appUpdate.current;
+  final reason = u.reason?.trim() ?? '';
+  return switch (u.state) {
+    'up_to_date' => 'Up to date',
+    'available' =>
+      u.availableVersion == null
+          ? 'Update available'
+          : 'Version ${u.availableVersion} available',
+    'downloading' => 'Downloading…',
+    'ready' => 'Ready to install',
+    'failed' => reason.isEmpty ? 'Update failed' : reason,
+    'unsupported' =>
+      reason.isEmpty ? 'Updates are unavailable on this device.' : reason,
+    _ => 'Update status unavailable',
+  };
+}

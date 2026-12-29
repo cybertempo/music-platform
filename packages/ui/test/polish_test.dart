@@ -124,15 +124,15 @@ void main() {
   Future<void> appearance(WidgetTester t) async {
     await tap(t, find.byTooltip('Settings'));
     await t.scrollUntilVisible(
-      find.text('Appearance'),
+      find.text('Colour'),
       260,
       scrollable: find.byType(Scrollable).first,
     );
-    await tap(t, find.text('Appearance'));
+    await tap(t, find.text('Colour'));
   }
 
   Future<void> open(WidgetTester t) async {
-    await t.drag(find.text('Mazha').last, const Offset(0, -65));
+    await t.drag(find.textContaining('Mazha').last, const Offset(0, -65));
     await t.pumpAndSettle();
     expect(find.byTooltip('More options'), findsOneWidget);
   }
@@ -145,7 +145,7 @@ void main() {
     await appearance(t);
     expect(canPop(t), isFalse);
     await back(t);
-    expect(find.text('Appearance').hitTestable(), findsOneWidget);
+    expect(find.text('Colour').hitTestable(), findsOneWidget);
     await back(t);
     expect(canPop(t), isTrue);
     await tap(t, find.byTooltip('Library'));
@@ -341,6 +341,43 @@ void main() {
     expect(t.widget<Slider>(hue).value, isNot(initial));
     await back(t);
     expect(f.uiPrefs.current[customColourKey], isNull);
+  });
+  testWidgets('handle dismisses the picker without applying a colour', (
+    t,
+  ) async {
+    await mount(t);
+    await appearance(t);
+    await tap(t, find.text('Your colour'));
+    final sheet = find.byType(BottomSheet);
+    final start = t.getTopLeft(sheet) + Offset(t.getSize(sheet).width / 2, 16);
+    await t.flingFrom(start, const Offset(0, 400), 1400);
+    await t.pumpAndSettle();
+    expect(sheet, findsNothing);
+    expect(f.uiPrefs.current[customColourKey], isNull);
+  });
+  testWidgets('phone tabs, settings and compact player fit at large scale', (
+    t,
+  ) async {
+    await mount(t, scale: 2);
+    for (final name in ['Home', 'Search', 'Queue', 'Library', 'Downloads']) {
+      await tap(t, find.text(name).last);
+      expect(find.byTooltip('Settings'), findsOneWidget);
+      expect(find.byTooltip('Refresh Home'), findsNothing);
+      expect(t.getSize(find.byTooltip(name).last).height, 64);
+      expect(
+        t
+            .getSize(
+              find
+                  .ancestor(
+                    of: find.byTooltip('Next'),
+                    matching: find.byType(Stack),
+                  )
+                  .first,
+            )
+            .height,
+        64,
+      );
+    }
   });
   testWidgets('picker reference', (t) async {
     await mount(t);

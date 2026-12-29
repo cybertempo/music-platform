@@ -45,7 +45,7 @@ Widget _equalizerControls(BuildContext c, Luma l) => watch(
       top(
         c,
         'Equalizer',
-        Semantics(
+        trailing: Semantics(
           label: 'Enable equalizer',
           child: Switch(
             value: e.enabled,

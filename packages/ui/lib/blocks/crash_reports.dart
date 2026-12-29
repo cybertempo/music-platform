@@ -26,6 +26,7 @@ Widget crashReports(BuildContext c, Luma l) => watch(l.api.diagnostics, (
     return Card(
       margin: EdgeInsets.only(top: c.tokens.spaceM),
       child: ExpansionTile(
+        leading: const Icon(Icons.bug_report_outlined),
         title: const Text('Crash reports'),
         onExpansionChanged: (open) {
           if (open) send(c, l.cmd.runDiagnostics(commandId: l.id));

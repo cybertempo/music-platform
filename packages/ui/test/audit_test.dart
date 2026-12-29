@@ -106,9 +106,9 @@ void main() {
     expect(find.text('Retry missing'), findsNothing);
     await t.tap(find.byTooltip('Offline extras for മഴ'));
     await t.pumpAndSettle();
-    expect(find.text('Audio · ready'), findsOneWidget);
+    expect(find.text('Audio · Ready'), findsOneWidget);
     expect(f.playback.current.status, Status.paused);
-    Navigator.of(t.element(find.text('Audio · ready'))).pop();
+    Navigator.of(t.element(find.text('Audio · Ready'))).pop();
     await t.pumpAndSettle();
     await t.tap(find.byTooltip('Play பச்சை'));
     await t.pump();

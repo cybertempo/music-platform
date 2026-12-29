@@ -1,7 +1,13 @@
 part of '../ui.dart';
 
 class _Position extends StatefulWidget {
-  const _Position({super.key, required this.p, required this.l});
+  const _Position({
+    super.key,
+    required this.p,
+    required this.l,
+    this.compact = false,
+  });
+  final bool compact;
   final Playback p;
   final Luma l;
   @override
@@ -68,6 +74,11 @@ class _PositionState extends State<_Position>
                     : 0))
             .clamp(0, p.durationMs)
             .toDouble();
+    if (widget.compact)
+      return LinearProgressIndicator(
+        minHeight: LumaTokens.miniProgressHeight,
+        value: p.durationMs > 0 ? ms / p.durationMs : 0,
+      );
     return Column(
       children: [
         Semantics(

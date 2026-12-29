@@ -116,9 +116,17 @@ void main() {
             wide ? find.text('Settings') : find.byTooltip('Settings'),
           );
           await t.pumpAndSettle();
-          expect(find.text('App updates'), findsOneWidget);
+          expect(
+            find.textContaining('Version $version available'),
+            findsOneWidget,
+          );
           expect(find.byType(Badge), findsNothing);
           expect(f.uiPrefs.current.values, contains(version));
+          await t.tap(find.textContaining('Version $version available'));
+          await t.pumpAndSettle();
+          expect(find.text('App updates'), findsOneWidget);
+          await t.binding.handlePopRoute();
+          await t.pumpAndSettle();
           await launch();
           expect(find.byType(Badge), findsNothing);
         }

@@ -138,6 +138,41 @@ void main() {
       expect(find.textContaining('Play something'), findsOneWidget);
     },
   );
+  testWidgets('initial load shows shelves, idle player stays hidden', (
+    t,
+  ) async {
+    api.home.emit([
+      (
+        shelfId: 'pending',
+        kind: 'source',
+        title: 'New',
+        items: <MediaItem>[],
+        loading: true,
+        error: null,
+      ),
+    ]);
+    final p = api.playback.current;
+    api.playback.emit((
+      status: Status.idle,
+      entryId: null,
+      track: null,
+      positionMs: 0,
+      sampledAt: 0,
+      durationMs: 0,
+      volume: p.volume,
+      outputRouteName: p.outputRouteName,
+      errorCode: null,
+    ));
+    await mount(t, LumaShell(l));
+    expect(find.bySemanticsLabel('Loading Home'), findsOneWidget);
+    expect(find.byTooltip('Next'), findsNothing);
+    expect(find.text('Nothing playing'), findsNothing);
+    t.view.physicalSize = const Size(1280, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpAndSettle();
+    expect(find.byTooltip('Refresh Home'), findsOneWidget);
+  });
   testWidgets('empty search gives a hint and recent searches can be replayed', (
     t,
   ) async {

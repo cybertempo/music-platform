@@ -119,16 +119,13 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
                       label: const Text('Equalizer'),
                     ),
                   ),
-                  TextButton(
-                    onPressed: () => _open(c, Slot.workout),
-                    child: _modeStatuses(
-                      l,
-                      t.trackId,
-                      (states) => Text(
-                        states.values.every((s) => s == 'Coming later')
-                            ? 'Passages & workout · Coming later'
-                            : 'Passages & workout',
-                      ),
+                  _wavesLink(
+                    c,
+                    l,
+                    t.trackId,
+                    TextButton(
+                      onPressed: () => _open(c, Slot.workout),
+                      child: const Text('Passages & Waves'),
                     ),
                   ),
                 ],
