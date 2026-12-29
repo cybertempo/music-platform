@@ -101,6 +101,37 @@ fn linked_waits(q: &Queue) -> bool {
     !q.linked_playlists().is_empty()
 }
 
+/// Held while a song is looked up. Whoever waits for that may stop waiting, which ends the
+/// work half-way; then nothing is loading any more, and Play starts it again.
+#[must_use]
+pub(crate) struct Unfinished<'a> {
+    engine: &'a Engine,
+    token: Token,
+    /// The current song is over: Play goes on with what comes after it.
+    over: bool,
+}
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        let q = lock(&self.engine.inner.queue);
+        let mut p = lock(&self.engine.inner.play);
+        // Work that got to its end has cleared `loading`, or was replaced. A song that broke
+        // right after it was loaded is loading again, but not for this.
+        if p.generation != self.token.generation || !p.loading || p.recovery.is_some() {
+            return;
+        }
+        p.generation += 1;
+        p.loading = false;
+        p.wants_playing = false;
+        p.resume_at = Some(p.position_ms);
+        p.finished = q.current().map(|e| e.id).filter(|_| self.over);
+        p.state = PlaybackState::Paused;
+        self.engine.emit(EngineEvent::PlaybackStateChanged {
+            state: PlaybackState::Paused,
+        });
+    }
+}
+
 impl PlayState {
     pub(crate) fn request(&mut self) -> Request {
         self.asked += 1;
@@ -284,6 +315,15 @@ impl Engine {
         self.emit(EngineEvent::TrackChanged { track: None });
     }
 
+    /// Notices when the work for `token` is dropped before it is done.
+    pub(crate) fn unfinished(&self, token: Token, over: bool) -> Unfinished<'_> {
+        Unfinished {
+            engine: self,
+            token,
+            over,
+        }
+    }
+
     /// Whether `token` is still the latest decision.
     pub(crate) fn still(&self, token: Token) -> bool {
         lock(&self.inner.play).generation == token.generation
@@ -303,6 +343,7 @@ impl Engine {
                 }
                 Decision::Fetch(what, token) => (what, token),
             };
+            let _unfinished = self.unfinished(token, true);
             let (name, failed) = match &what {
                 Refill::Linked => ("The next playlist", "couldn't be loaded"),
                 Refill::Radio => ("Radio", "couldn't continue"),

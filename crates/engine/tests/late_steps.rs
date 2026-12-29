@@ -826,3 +826,63 @@ async fn the_player_and_the_queue_agree_after_any_order() {
         assert!(agree(&a), "round {round}: {:?}, {current:?}", a.heard());
     }
 }
+
+#[tokio::test]
+async fn play_starts_a_song_again_whose_lookup_was_dropped() {
+    let (_dir, mut a) = app();
+    a.gate.close(&["b"]);
+    a.play(&["a", "b", "c"]).await;
+    let b = a.entry("b");
+    let e = a.e.clone();
+    let job = tokio::spawn(async move { e.play_entry(b, 0).await });
+    a.blocked().await;
+    job.abort();
+    let _ = job.await;
+    assert_eq!(a.current(), b);
+    assert_eq!(a.e.playback_state(), PlaybackState::Paused);
+    a.gate.open();
+    a.settle().await;
+    a.sent.clear();
+    a.e.resume();
+    a.settle().await;
+    let loads = |c: &PlayerCommand| matches!(c, PlayerCommand::Load { entry, autoplay: true, .. } if *entry == b);
+    assert!(a.sent.iter().any(loads), "{:?}", a.sent);
+}
+
+#[tokio::test]
+async fn a_dropped_lookup_leaves_a_newer_choice_alone() {
+    let (_dir, mut a) = app();
+    a.gate.close(&["b"]);
+    a.play(&["a", "b", "c"]).await;
+    let (b, c) = (a.entry("b"), a.entry("c"));
+    let e = a.e.clone();
+    let job = tokio::spawn(async move { e.play_entry(b, 0).await });
+    a.blocked().await;
+    a.e.play_entry(c, 0).await.unwrap();
+    let state = a.e.playback_state();
+    job.abort();
+    let _ = job.await;
+    a.settle().await;
+    assert_eq!(a.current(), c);
+    assert_eq!(a.e.playback_state(), state);
+}
+
+#[tokio::test]
+async fn a_dropped_look_for_what_comes_next_does_not_repeat_the_song() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut a) = app();
+    a.gate.close(&["list"]);
+    a.play(&["a"]).await;
+    a.e.link_playlist(&pid("L")).await.unwrap();
+    let (e, entry) = (a.e.clone(), a.current());
+    let job = tokio::spawn(async move { e.on_player_event(PlayerEvent::Ended { entry }).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    job.abort();
+    let _ = job.await;
+    assert_eq!(a.e.playback_state(), PlaybackState::Paused);
+    a.gate.open();
+    a.e.resume();
+    a.settle().await;
+    assert_eq!(a.now(), "L1");
+    assert_eq!(a.heard(), Some((a.current(), true)));
+}
