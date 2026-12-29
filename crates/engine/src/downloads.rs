@@ -239,7 +239,7 @@ impl Engine {
             }
         };
         let files = self.inner.downloads.files.lock().await;
-        self.settle().await?;
+        self.settle_jobs().await?;
         let (me, probe) = (self.clone(), folder.clone());
         blocking(move || me.try_folder(&probe)).await.map_err(|e| {
             tracing::warn!(error = %e, "the picked download folder can't be written");
@@ -291,7 +291,7 @@ impl Engine {
     async fn move_song(&self, id: &TrackId) -> Result<bool> {
         let track = self.track(id).await?;
         let _files = self.inner.downloads.files.lock().await;
-        self.settle().await?;
+        self.settle_jobs().await?;
         // The folder or the song may have changed while this waited.
         if !self.is_elsewhere(id) {
             return Ok(false);
@@ -320,7 +320,7 @@ impl Engine {
         if !self.jobs().is_empty() {
             // An earlier save may have stopped halfway: its song may be here already.
             let _files = self.inner.downloads.files.lock().await;
-            self.settle().await?;
+            self.settle_jobs().await?;
         }
         if let Some(path) = self.saved_file(id) {
             self.inner
@@ -360,7 +360,7 @@ impl Engine {
         let d = &self.inner.downloads;
         let path = {
             let _files = d.files.lock().await;
-            self.settle().await?;
+            self.settle_jobs().await?;
             // Asked for twice at once: the first one saved it.
             if let Some(path) = self.saved_file(id) {
                 return Ok(path);
@@ -409,7 +409,7 @@ impl Engine {
     /// Finishes or undoes what was interrupted. Every job that changes files calls this
     /// first, with the `files` lock held. What can't be judged now stays open and stops
     /// nothing.
-    async fn settle(&self) -> Result<()> {
+    async fn settle_jobs(&self) -> Result<()> {
         if self.jobs().is_empty() {
             return Ok(());
         }
@@ -430,7 +430,7 @@ impl Engine {
     /// At the start: settles what was interrupted and empties the app's work folders.
     async fn clean_up(&self) {
         let _files = self.inner.downloads.files.lock().await;
-        if let Err(e) = self.settle().await {
+        if let Err(e) = self.settle_jobs().await {
             tracing::warn!(error = %e, "an interrupted save is settled later");
         }
         let me = self.clone();
@@ -476,7 +476,7 @@ impl Engine {
     pub async fn unsave(&self, id: &TrackId) -> Result<()> {
         let library = &self.inner.library;
         let _files = self.inner.downloads.files.lock().await;
-        self.settle().await?;
+        self.settle_jobs().await?;
         if !library.unpin(id, &PinReason::Manual)? {
             return Ok(());
         }
@@ -1000,7 +1000,7 @@ impl Engine {
         );
 
         let _files = self.inner.downloads.files.lock().await;
-        self.settle().await?;
+        self.settle_jobs().await?;
         // Removed or moved while this was looking things up.
         let Some(path) = self.saved_file(id) else {
             return Ok(());

@@ -58,6 +58,23 @@ void main() {
     expect(await log.entries(), isEmpty);
   });
 
+  test('playback problems are in the report but are not crashes', () async {
+    final dir = await Directory.systemTemp.createTemp('crash');
+    addTearDown(() => dir.delete(recursive: true));
+    File('${dir.path}/playback.txt').writeAsStringSync(
+      '1000 Network at 1:23: tcp: refused [mobile data]\nbroken line\n2000 gave up: x\n',
+    );
+    final log = CrashLog(dir);
+    final e = (await log.entries()).single;
+    expect(e.expected, isTrue);
+    expect(e.text.split('\n'), [
+      '1970-01-01T00:00:02.000Z gave up: x',
+      '1970-01-01T00:00:01.000Z Network at 1:23: tcp: refused [mobile data]',
+    ]);
+    log.clear();
+    expect(await log.entries(), isEmpty);
+  });
+
   test('a report with no crashes says so', () {
     final r = crashReport(
       entries: const [],
