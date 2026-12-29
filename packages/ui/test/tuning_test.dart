@@ -288,6 +288,11 @@ void main() {
       expect(find.text('Studio headphones'), findsOneWidget);
       await t.tap(find.byTooltip('Back'));
       await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.text('Equalizer'),
+        -160,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tap(t, 'Equalizer');
       expect(find.byType(Slider), findsNothing);
       await tap(t, 'Headphone tuning');

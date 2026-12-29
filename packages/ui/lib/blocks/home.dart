@@ -161,7 +161,28 @@ Widget _homeShelf(BuildContext c, Luma l, Shelf shelf, {required bool first}) {
               key: ValueKey((item.kind, item.id)),
               width: size,
               child: InkWell(
-                onTap: () => _openResult(ctx, l, item),
+                onTap: () {
+                  if (item.kind != MediaKind.track || item.track == null) {
+                    _openResult(ctx, l, item);
+                    return;
+                  }
+                  final start = shelf.items
+                      .take(i)
+                      .where(
+                        (m) => m.kind == MediaKind.track && m.track != null,
+                      )
+                      .length;
+                  send(
+                    ctx,
+                    l.cmd.playCollection(
+                      commandId: l.id,
+                      kind: 'homeShelf',
+                      id: shelf.shelfId,
+                      startIndex: start,
+                      shuffle: false,
+                    ),
+                  );
+                },
                 borderRadius: BorderRadius.circular(t.radiusM),
                 child: Column(
                   crossAxisAlignment: artist
