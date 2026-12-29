@@ -87,6 +87,8 @@
 
 Merged on main after 0.1.1, for the next version:
 
+- Settings no longer goes blank below a section after you come back from an inner page or another tab
+  ([PR 79](https://github.com/cybertempo/music-platform/pull/79)). Not released yet.
 - Fixes for damaged cached songs, ends during a retry, dropped retries and late player reports
   ([PR 76](https://github.com/cybertempo/music-platform/pull/76)). Not released yet.
 - Saved songs as normal files in `Music/Xendale`. Downloads wait for their turn after this.
@@ -116,10 +118,10 @@ Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 ## Known problems in 0.1.1
 
 - Settings can go blank below a section after you come back from an inner page or another tab, if you
-  scrolled first. Closing and reopening the app brings it back. A fix is ready, not released.
+  scrolled first. Closing and reopening the app brings it back. Fixed on main, not released yet.
 - The app can close by itself when Android closes its main window while the music keeps running in the
   background, for example after the app is swiped away while paused. Seen on a computer; the exact
-  trigger on a phone is a best guess. A fix is ready, not released.
+  trigger on a phone is a best guess. A fix is in review ([PR 80](https://github.com/cybertempo/music-platform/pull/80)).
 - Crash reports show the wrong app version. A fix is ready, not released.
 - The app has closed by itself at least once, in native code, on 0.1.0. The cause isn't known yet. The
   crash report in 0.1.1 names the part that failed, so a new report should say more.
