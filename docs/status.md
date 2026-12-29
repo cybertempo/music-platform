@@ -85,7 +85,7 @@
 
 ## Before 0.1.1
 
-Everything planned for the next version has merged. It is being checked before it is published. Nothing
+Everything planned for the next version has merged, and a review of the fixes passed. It is being checked before it is published. Nothing
 in it has been tried on a phone: recovery, calls, unplugging and volume were tested with simulated events
 only.
 
@@ -96,7 +96,8 @@ After 0.1.1:
 
 - Late "song ended", repeated "next song" and out-of-order position reports from the player are ignored.
   This is written too.
-- The fixes from the third review.
+- The fixes from the third review, and one more: pressing Pause and then Play while the next song is still
+  being fetched no longer forgets the next song. Downloads wait for their turn after 0.1.1.
 - Saved songs as normal files in `Music/Xendale`.
 - [Moment mode](https://github.com/cybertempo/music-platform/pull/66). It waits so that 0.1.1
   can go out first, and needs small fixes from the reviews. It has no screens yet.
