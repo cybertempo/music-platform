@@ -77,6 +77,8 @@ jobs:
           key: frb-codegen-2.13.0-${{ runner.os }}
       - if: steps.frb-cache.outputs.cache-hit != 'true'
         run: cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
+      # The name and icon files must match branding/ (see branding/README.md).
+      - run: python3 ../branding/apply.py --check
       - run: flutter pub get
       # Generated bindings must match the Rust API; fail if regeneration changes anything.
       - run: flutter_rust_bridge_codegen generate && git diff --exit-code -- lib/src/rust rust/src/frb_generated.rs

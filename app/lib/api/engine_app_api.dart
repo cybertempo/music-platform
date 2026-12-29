@@ -60,7 +60,7 @@ class EngineAppApi implements AppApi {
   final Duration searchPause;
 
   /// What the crash recorder kept (see CrashLog). Null: diagnostics unsupported.
-  final Future<List<CrashEntry>> Function()? crashEntries;
+  final Future<List<CrashEntry>> Function({bool details})? crashEntries;
 
   /// Hands the crash report to the listener: copy on the phone, a save dialog on
   /// desktop. Returns false if they cancel. The report never leaves the device
@@ -1610,9 +1610,12 @@ class EngineAppApi implements AppApi {
   get diagnostics => diagnosticsValue;
 
   /// One line per recorded crash, newest first; one passing line when none.
-  Future<List<CrashEntry>> refreshDiagnostics() async {
+  Future<List<CrashEntry>> refreshDiagnostics({bool details = false}) async {
     final read = crashEntries;
-    final entries = read == null ? const <CrashEntry>[] : await read();
+    final entries = read == null
+        ? const <CrashEntry>[]
+        : await read(details: details);
+    final crashes = entries.where((e) => !e.expected);
     if (read == null && libraryProblem == null) return entries;
     diagnosticsValue.set(
       Supported(
@@ -1622,10 +1625,10 @@ class EngineAppApi implements AppApi {
               pass: false,
               detail: 'Library couldn\'t be opened; changes aren\'t kept ($p)',
             ),
-          ...entries.isEmpty
+          ...crashes.isEmpty
               ? [(pass: true, detail: 'No crashes recorded')]
               : [
-                  for (final e in entries)
+                  for (final e in crashes)
                     (
                       pass: false,
                       detail:
