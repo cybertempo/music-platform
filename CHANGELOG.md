@@ -5,7 +5,11 @@ requests.
 
 ## Unreleased
 
-Merged since 0.1.0 and waiting for the next version.
+Nothing yet. Changes for the next version are added here.
+
+## 0.1.1 (29 December 2026)
+
+Fixes for playback, saving and the volume, and the first home rows picked for you.
 
 ### Added
 
@@ -53,6 +57,8 @@ Merged since 0.1.0 and waiting for the next version.
 - First-launch setup for languages and artists: the engine and contract are in, the screens aren't. (#62)
 - CI runs every check on each pull request, scans dependencies, and uses pinned actions. (#61, #63)
 - `branding/` is the one place for the app's name and icon. (#70)
+
+[Release and files](https://github.com/cybertempo/music-platform/releases/tag/v0.1.1)
 
 ## 0.1.0 (24 December 2026)
 

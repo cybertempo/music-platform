@@ -1,10 +1,9 @@
 # Xendale user guide
 
 Xendale plays music from YouTube Music and from the files on your phone, with no ads and no
-account. This guide is for the Android app, version 0.1.0.
+account. This guide is for the Android app, version 0.1.1.
 
-Parts marked **(next update)** are finished but not in 0.1.0 yet. The [changelog](../CHANGELOG.md)
-lists what each version adds, and [Feature status](status.md) shows what is still to come.
+The [changelog](../CHANGELOG.md) lists what each version adds, and [Feature status](status.md) shows what is still to come.
 
 - [Install](#install)
 - [Update](#update)
@@ -59,7 +58,7 @@ The bar at the bottom has **Home**, **Search**, **Queue**, **Library**, **Downlo
 **Home** shows what you played recently, the songs you liked, and charts and new releases from
 YouTube Music. Pull down to refresh.
 
-**(next update)** Home also has rows picked for you: *Made for you*, *New from your artists*,
+Home also has rows picked for you: *Made for you*, *New from your artists*,
 *Artists you might like* and *Popular in* your languages. They come from what you like and play.
 A slider in **Settings** sets how much of *Made for you* is familiar and how much is new. It starts
 at 69% familiar.
@@ -71,7 +70,7 @@ queues the other results after it.
 **The song screen.** Tap the song above the bottom bar to open it. From there you can seek, jump
 ten seconds back or forward, like the song, save it, and open its lyrics, tuning and queue.
 
-**(next update)** Swipe up on the small player to open the song screen, and drag down to close it.
+Swipe up on the small player to open the song screen, and drag down to close it.
 Tap the output name at the top for the volume. The three dots lead to the song's details, album
 and artist.
 
@@ -80,13 +79,8 @@ notification and on the lock screen. Headset buttons work too. Playback pauses w
 unplugged or a call comes in, and gets quieter while a navigation app speaks. When you reopen the
 app, it shows the queue and song you left, paused.
 
-> **Check the volume after a restart or a call.** In 0.1.0 the volume set in the app goes back to full
-> when the app restarts, and can rise again after a navigation prompt. Music can also start again
-> after a call, even if you unplugged your headphones meanwhile. Use your phone's volume buttons to
-> turn the music down.
->
-> **(next update)** The app remembers its volume, never raises it by itself, and stays paused if you
-> paused or unplugged during the call. If it can't read the saved volume, it starts at 30%.
+> The app remembers its volume, never raises it by itself, and stays paused if you paused or unplugged
+> during a call. If it can't read the saved volume, it starts at 30%.
 
 ## The queue
 
@@ -115,7 +109,7 @@ In this version:
 - Songs are saved one at a time. There is no button for a whole playlist or album yet.
 - A saved song can't be removed yet.
 - Keep some storage free. A song saved while the phone is nearly full can be damaged, and the app
-  still shows it as saved. **(next update)** This is fixed for new saves.
+  still shows it as saved. This is fixed for new saves.
 
 Songs you stream are kept for a while as well, so playing them again starts faster. That space never
 goes over about 2 GB, and the oldest go first. Saved songs don't count towards it.
@@ -162,13 +156,13 @@ Tips:
 Tuning changes the balance of bass, voices and treble. It can't change how wide the sound feels or
 how well noise is blocked.
 
-**Interruptions.** In 0.1.0 the hearing check doesn't stop for calls, alarms or unplugged headphones. If
+**Interruptions.** The hearing check doesn't stop for calls, alarms or unplugged headphones. If
 one happens during it, cancel the check and start again. In the listening test, wait until a
 navigation prompt has ended before you answer.
 
 **Hearing check.** This optional check plays quiet beeps and gives a clearly weaker ear a little
-help. It is not a medical test. In 0.1.0 it can seem stuck on "Step 1 of 8" and then close. That is
-a fault in the app, not your hearing. A corrected version is being prepared.
+help. It is not a medical test. It can seem stuck on "Step 1 of 8" and then close. That is a fault in the
+app, not your hearing. A corrected version is being prepared.
 
 ## Loud-volume warning
 
@@ -181,7 +175,7 @@ the level is safe.
 
 ## Colours
 
-**Settings**, then **Appearance**, has 20 colours. **(next update)** You can also choose your own. If
+**Settings**, then **Appearance**, has 20 colours. You can also choose your own. If
 it would make text hard to read, the app lightens it slightly.
 
 ## When something goes wrong
@@ -189,7 +183,7 @@ it would make text hard to read, the app lightens it slightly.
 | What you see | What to do |
 |---|---|
 | "YouTube is blocking this network for now" | YouTube is asking this internet connection to prove it isn't a bot. Switch to mobile data or another Wi-Fi, or turn a VPN off. Saved songs and your own files still play. |
-| "Something went wrong" while a song plays | Tap **Retry**. **(next update)** When the connection drops, the app tries again by itself for about 17 seconds and goes on from the same place. If that isn't enough, **Retry** also continues from there. |
+| "Something went wrong" while a song plays | Tap **Retry**. When the connection drops, the app tries again by itself for about 17 seconds and goes on from the same place. If that isn't enough, **Retry** also continues from there. |
 | "Offline. Choose a saved track." | There is no connection. Play something from **Downloads** or **Local files**. |
 | "This version is unavailable" | YouTube Music doesn't offer that recording here. Try another version from **Search**. |
 | "This file was moved or deleted" | Rescan the folder in **Local files**. |

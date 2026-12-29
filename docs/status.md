@@ -1,6 +1,6 @@
 # Feature status
 
-*Last updated 29 December 2026.* The only release so far is **0.1.0** (24 December 2026), for Android.
+*Last updated 29 December 2026.* The latest release is **0.1.1** (29 December 2026), for Android. It has not been tried on a real phone yet. Before it came **0.1.0** (24 December 2026).
 
 - **Released:** in the version you can download.
 - **Next update:** merged into `main`, not released yet.
@@ -20,9 +20,9 @@
 | Background playback, lock screen, headset buttons | Released |
 | Pausing for calls and unplugged headphones | Released |
 | Reopening where you left off | Released |
-| Swipe to open and close the song screen, song menu | Next update |
-| Recovery when a stream breaks: up to four tries, from the same place in the song | Next update |
-| Volume that never goes up by itself, and is remembered after a restart | Next update |
+| Swipe to open and close the song screen, song menu | Released |
+| Recovery when a stream breaks: up to four tries, from the same place in the song | Released |
+| Volume that never goes up by itself, and is remembered after a restart | Released |
 | Queue song menu, linked playlists, stop and loop points | Being built |
 | Sleep timer | Being built |
 | Playing without a gap between songs | Planned. The engine already looks up the next song early. |
@@ -33,7 +33,7 @@
 | Feature | Status |
 |---|---|
 | Home with recent songs, likes and charts | Released |
-| Home rows picked for the listener, familiar and new slider | Next update |
+| Home rows picked for the listener, familiar and new slider | Released |
 | First-launch setup: languages and favourite artists | Engine ready |
 | [Moment mode](https://github.com/cybertempo/music-platform/pull/66): play for a mood or from a few songs | In review |
 | Learning from skips, reasons for each pick | Planned |
@@ -46,7 +46,7 @@
 | Feature | Status |
 |---|---|
 | Likes | Released |
-| Saving single songs for offline | Released, with a known fault when storage is nearly full. Fixed in the next update. |
+| Saving single songs for offline | Released. Fixed in 0.1.1 for new saves. |
 | Your own music folders | Released |
 | Lyrics and song credits | Released |
 | Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. On hold until the faults found by the reviews are fixed. |
@@ -76,39 +76,31 @@
 | Updates from inside the app | Released |
 | Crash reports you copy yourself | Released |
 | 20 colours | Released |
-| Your own colour | Next update |
-| App icon | Next update |
-| Crash reports that name the part that failed | Next update |
+| Your own colour | Released |
+| App icon | Released |
+| Crash reports that name the part that failed | Released |
 | [Diagnostics, and recovery that fits the cause](https://github.com/cybertempo/music-platform/pull/75) | In review. It has no screens yet. |
 | macOS and Windows | Builds exist, but YouTube audio needs tools set up by hand |
 | Android Auto, your own music server, several devices, casting | Planned |
 
-## Before 0.1.1
+## Next
 
-Everything planned for the next version has merged, and a review of the fixes passed. It is being checked before it is published. Nothing
-in it has been tried on a phone: recovery, calls, unplugging and volume were tested with simulated events
-only.
-
-A third review found more faults. None of them holds up 0.1.1, but four are
-[known problems](#known-problems-that-011-will-still-have) in it.
-
-After 0.1.1:
+Written and reviewed, planned for the update after 0.1.1:
 
 - Late "song ended", repeated "next song" and out-of-order position reports from the player are ignored.
-  This is written too.
 - The fixes from the third review, and one more: pressing Pause and then Play while the next song is still
-  being fetched no longer forgets the next song. Downloads wait for their turn after 0.1.1.
+  being fetched no longer forgets the next song. Downloads wait for their turn after this.
 - Saved songs as normal files in `Music/Xendale`.
-- [Moment mode](https://github.com/cybertempo/music-platform/pull/66). It waits so that 0.1.1
-  can go out first, and needs small fixes from the reviews. It has no screens yet.
+
+In review, not released:
+
+- [Moment mode](https://github.com/cybertempo/music-platform/pull/66). It has no screens yet.
 - [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/music-platform/pull/75).
+- [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69). The new hearing check
+  also limits how loud its beeps can be, and both headphone tests stop for calls, alarms and unplugged
+  headphones until the listener continues.
 
-The new hearing check comes after 0.1.1. It will limit how loud its beeps can be, and both headphone
-tests will stop for calls, alarms and unplugged headphones until the listener continues. That part is
-written but not in the pull request yet.
-
-Also after 0.1.1 comes an audit of the app on Android, on an emulator and with a short manual checklist
-on a phone.
+Also planned: an audit of the app on Android, on an emulator and with a short manual checklist on a phone.
 
 ## Planned next
 
@@ -122,30 +114,20 @@ Before Waves is built, a limiter has to be tested on Android, so that the swells
 candidates are tried in this order: Android's own DynamicsProcessing with the current player, then
 Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 
-## Known problems in 0.1.0
+## Known problems in 0.1.1
 
-The next update fixes the ones marked with it.
-
-- The app has closed by itself at least once, in native code. The cause isn't known yet. The next
-  update makes the crash report detailed enough to find it.
-- A song can stop with "Something went wrong" when the connection drops for a moment. Tapping Retry
-  continues it. *Fixed in the next update.*
+- The app has closed by itself at least once, in native code, on 0.1.0. The cause isn't known yet. The
+  crash report in 0.1.1 names the part that failed, so a new report should say more.
 - When the app skips a song that can't be played, it doesn't say so on the screen.
-- The volume set in the app can jump up by itself. It goes back to full when the app restarts. If you
-  turn it down while a navigation prompt plays, it returns to the earlier level afterwards. *Fixed in the next update.*
-- Music paused by a call can start again after the call, even if headphones were unplugged meanwhile.
-  *Fixed in the next update.*
-- A song saved while storage is nearly full can be damaged and still be shown as saved. *Fixed in
-  the next update.*
+- The hearing check can seem stuck on "Step 1 of 8" and then close. A fix is in review.
 - The hearing check doesn't stop for calls, alarms or unplugged headphones, so a beep can still play.
   The listening test pauses for a call, but goes on while a navigation prompt lowers the sound, which
   can spoil an answer.
-- The hearing check can seem stuck on "Step 1 of 8" and then close.
 
-## Known problems that 0.1.1 will still have
+## Found after 0.1.1, not yet fixed in a release
 
-These need rare timing or a damaged file. Fixes are written for the update after 0.1.1, but an independent
-review found faults in them, so they are being corrected first.
+These need rare timing or a damaged file. Fixes are written and have passed review. They are planned for
+the update after 0.1.1.
 
 - If the file of a streamed song is damaged while the app has it open, the damage can be played, and
   copied when the song is saved.
@@ -154,3 +136,4 @@ review found faults in them, so they are being corrected first.
 - A recovery that is dropped partway can leave the song on "buffering". Pressing Play starts it again.
 - If the same song is started again right after an error, the old error can be counted against the new
   start.
+- Pressing Pause and then Play while the next song is being fetched can forget the next song.
