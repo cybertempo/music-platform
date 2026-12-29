@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import '../src/rust/api/dto.dart';
 import '../src/rust/api/engine.dart';
@@ -102,11 +103,28 @@ class PlayerBridge {
         }(),
       BackendDuration(:final duration) when entry != null =>
         PlayerEventDto.duration(entryId: entry, durationMs: BigInt.from(duration.inMilliseconds)),
-      BackendError(:final message, :final forbidden) => PlayerEventDto.error(
-          entryId: entry, kind: forbidden ? PlayerErrorKindDto.forbidden : PlayerErrorKindDto.other, message: message),
+      BackendError(:final message, :final forbidden, :final network) => PlayerEventDto.error(
+          entryId: entry,
+          kind: forbidden
+              ? PlayerErrorKindDto.forbidden
+              : network
+                  ? PlayerErrorKindDto.network
+                  : PlayerErrorKindDto.other,
+          message: '$message [${await _connection()}]'),
       _ => null,
     };
     if (dto != null) await reportPlayerEvent(event: dto);
+  }
+
+  /// The kind of connection the phone or computer has now, by the names its network
+  /// cards go by (no permission needed). For the crash report.
+  static Future<String> _connection() async {
+    try {
+      final names = [for (final i in await NetworkInterface.list()) i.name];
+      return connectionKind(names);
+    } on Object {
+      return 'connection unknown';
+    }
   }
 
   bool _isNews(Duration position) {
@@ -121,4 +139,20 @@ class PlayerBridge {
     }
     await backend.dispose();
   }
+}
+
+/// `[wlan0, tun0]` → `Wi-Fi + VPN`
+String connectionKind(List<String> interfaces) {
+  final kinds = {
+    for (final n in interfaces)
+      if (n.startsWith('wlan'))
+        'Wi-Fi'
+      else if (n.startsWith('rmnet') || n.startsWith('ccmni'))
+        'mobile data'
+      else if (n.startsWith('tun') || n.startsWith('wg') || n.startsWith('ppp'))
+        'VPN'
+      else if (n != 'lo' && !n.startsWith('dummy'))
+        'other',
+  };
+  return kinds.isEmpty ? 'no connection' : kinds.join(' + ');
 }
