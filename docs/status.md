@@ -21,7 +21,7 @@
 | Pausing for calls and unplugged headphones | Released |
 | Reopening where you left off | Released |
 | Swipe to open and close the song screen, song menu | Next update |
-| [Recovery when a stream breaks](https://github.com/cybertempo/music-platform/pull/73): up to four tries, from the same place in the song | In review |
+| Recovery when a stream breaks: up to four tries, from the same place in the song | Next update |
 | [Volume that never goes up by itself](https://github.com/cybertempo/music-platform/pull/74), and is remembered after a restart | In review |
 | Queue song menu, linked playlists, stop and loop points | Being built |
 | Sleep timer | Being built |
@@ -81,15 +81,14 @@
 
 ## Before 0.1.1
 
-The next version waits for two pull requests:
+The next version waits for the
+[fixes from the 29 December audits](https://github.com/cybertempo/music-platform/pull/74). They cover
+songs saved damaged when storage is nearly full, and the
+[volume rule](decisions.md#nothing-automatic-raises-the-volume). Calls, unplugging and volume were tested
+with simulated events only, not on a phone. Recovery when a stream breaks has already merged. It hasn't
+been tried on a phone either.
 
-1. [Recovery when a stream breaks](https://github.com/cybertempo/music-platform/pull/73).
-2. [Fixes from the 29 December audits](https://github.com/cybertempo/music-platform/pull/74), including songs saved
-   damaged when storage is nearly full, and the
-   [volume rule](decisions.md#nothing-automatic-raises-the-volume). Calls, unplugging and volume were tested with
-   simulated events only, not on a phone.
-
-Two smaller fixes follow once both have merged: late "song ended" and position reports from the player,
+Two smaller fixes follow: late "song ended" and position reports from the player,
 and one unreadable crash log hiding the others.
 
 The new hearing check comes after 0.1.1. It will limit how loud its beeps can be, and both headphone
@@ -104,7 +103,7 @@ on a phone.
 - The app has closed by itself at least once, in native code. The cause isn't known yet. The next
   update makes the crash report detailed enough to find it.
 - A song can stop with "Something went wrong" when the connection drops for a moment. Tapping Retry
-  continues it.
+  continues it. The next update recovers by itself.
 - When the app skips a song that can't be played, it doesn't say so on the screen.
 - The volume set in the app can jump up by itself. It goes back to full when the app restarts. If you
   turn it down while a navigation prompt plays, it returns to the earlier level afterwards.

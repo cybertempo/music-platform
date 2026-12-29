@@ -186,7 +186,7 @@ it would make text hard to read, the app lightens it slightly.
 | What you see | What to do |
 |---|---|
 | "YouTube is blocking this network for now" | YouTube is asking this internet connection to prove it isn't a bot. Switch to mobile data or another Wi-Fi, or turn a VPN off. Saved songs and your own files still play. |
-| "Something went wrong" while a song plays | Tap **Retry**. Recovery without a tap is [in review](status.md#playing). |
+| "Something went wrong" while a song plays | Tap **Retry**. **(next update)** When the connection drops, the app tries again by itself for about 17 seconds and goes on from the same place. If that isn't enough, **Retry** also continues from there. |
 | "Offline. Choose a saved track." | There is no connection. Play something from **Downloads** or **Local files**. |
 | "This version is unavailable" | YouTube Music doesn't offer that recording here. Try another version from **Search**. |
 | "This file was moved or deleted" | Rescan the folder in **Local files**. |

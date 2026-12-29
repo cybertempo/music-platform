@@ -95,7 +95,12 @@ Saving a song uses the same cache, so a song that is already playing isn't downl
 
 - A stream lookup that fails for a passing reason is tried once more after 1.5 seconds.
 - A stream that breaks while playing, such as an expired link or a dropped connection, is looked up
-  again once and resumes at the same place.
+  again and resumes at the same place. There are up to four tries, after 0.25, 2, 5 and 10 seconds, and
+  the count starts over after 10 seconds of music. Local and saved files get one try, and files that
+  can't be decoded get none. The code is in `crates/engine/src/trouble.rs`.
+- A stream that ends long before the song does counts as broken, not finished.
+- Only one recovery runs at a time. It is dropped when the music comes back by itself, or when the
+  listener pauses, skips, presses Play or chooses something else.
 - A song that can't be played at all is skipped, up to three in a row.
 - Anything else ends in a visible error with a Retry button. Playback never stays stuck on loading.
 
@@ -119,7 +124,7 @@ Saving a song uses the same cache, so a song that is already playing isn't downl
 | `<data>/offline/` | Saved songs |
 | `<data>/local-folders.json` | The music folders added |
 | `<data>/install_id` | Random ID for this installation |
-| `<data>/crash/` | The last error of each kind |
+| `<data>/crash/` | The last error of each kind, and the last 40 playback problems |
 | `<cache>/` | Streamed songs (2 GiB limit), covers from local files, extractor caches |
 
 Database changes are numbered migrations in `crates/library/src/schema.rs`. A released migration is

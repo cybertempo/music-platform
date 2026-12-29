@@ -19,12 +19,16 @@ Merged since 0.1.0 and waiting for the next version.
 ### Changed
 
 - Back returns to the page you came from, where you left it. (#71)
-- Crash reports name the part that failed and list every way the app was closed. (#67)
+- Crash reports name the part that failed and list every way the app was closed. (#67) They also hold the
+  last 40 playback problems, without song names. (#73)
 - Updates are checked for the right app, a newer version and the right signature before the installer
   opens. (#64)
 
 ### Fixed
 
+- When the connection drops, the song tries again by itself, up to four times, and goes on from the same
+  place. Before, it stopped with "Something went wrong". (#73)
+- A stream that is cut off no longer skips the rest of the song. (#73)
 - Pausing right after pressing play works. (#64)
 - Tapping the second copy of a song in a list starts that copy. (#64)
 - After a restart, the app opens on the last song chosen, not the one before. (#64)

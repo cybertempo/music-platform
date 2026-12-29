@@ -32,7 +32,7 @@ the player and the app's own cache.
 | Saved songs | The `offline` folder in the app's private data |
 | Songs streamed recently, up to about 2 GB | The app's cache, which Android may clear |
 | Covers taken from your own files | The app's cache |
-| Notes about the last crashes | The `crash` folder in the app's private data |
+| Notes about the last crashes and, from the next update, the last 40 playback problems | The `crash` folder in the app's private data |
 | A random ID for this installation | `install_id` in the app's private data |
 
 A song enters the history after 30 seconds of listening. The history feeds *Recently played* and the
@@ -47,10 +47,14 @@ reach a Google account. It also means the library doesn't follow you to a new ph
 
 ## Crash reports
 
-Crash notes stay on the device until you tap **Copy crash report** and paste them somewhere. The
+Crash and playback notes stay on the device until you tap **Copy crash report** and paste them somewhere. The
 report holds the app version, the system version, and details of recent errors. Web addresses in it
 are cut to the site's name, because links to songs contain access codes. File names can still
 appear, so read it before sharing it publicly.
+
+**(next update)** The report also lists recent playback problems: when each happened, what went wrong,
+the place in the song, and the kind of connection (Wi-Fi, mobile data, VPN). Those notes leave out song
+names, links and file names.
 
 ## Android permissions
 
