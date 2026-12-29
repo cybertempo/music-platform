@@ -88,8 +88,17 @@ songs saved damaged when storage is nearly full, and the
 with simulated events only, not on a phone. Recovery when a stream breaks has already merged. It hasn't
 been tried on a phone either.
 
-Two smaller fixes follow: late "song ended" and position reports from the player,
-and one unreadable crash log hiding the others.
+Two more fixes are written and may join it, but aren't in the pull request yet:
+
+- A song that breaks right after loading recovers, instead of pausing. This fault came with the audit
+  fixes and isn't in any release.
+- One damaged crash record no longer hides the others.
+
+After 0.1.1:
+
+- Late "song ended", repeated "next song" and out-of-order position reports from the player are ignored.
+  This is written too.
+- Saved songs as normal files in `Music/Xendale`.
 
 The new hearing check comes after 0.1.1. It will limit how loud its beeps can be, and both headphone
 tests will stop for calls, alarms and unplugged headphones until the listener continues. That part is
