@@ -87,7 +87,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byTooltip('Lyrics'), findsNothing);
       expect(find.byType(CloseButton), findsNothing);
-      expect(find.byTooltip('Song details').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('More options').hitTestable(), findsOneWidget);
     },
   );
 }

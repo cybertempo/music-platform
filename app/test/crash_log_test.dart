@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:app_api/brand.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_app/platform/crash_log.dart';
 
@@ -28,7 +29,7 @@ void main() {
       os: 'android 16',
       now: DateTime.utc(2026, 12, 22),
     );
-    expect(r, contains('Xendale crash report'));
+    expect(r, contains('$appName crash report'));
     expect(r, contains('app 0.1.0 · android 16'));
     expect(r, contains('== Engine error · 1970-01-01T00:00:00.000Z'));
     expect(r, contains('https://x.example/…'));

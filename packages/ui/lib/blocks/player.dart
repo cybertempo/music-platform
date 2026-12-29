@@ -3,6 +3,8 @@ part of '../ui.dart';
 Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
   final t = p.track;
   if (t == null) return const Center(child: Text('Choose a song to play'));
+  if (MediaQuery.sizeOf(c).width < c.tokens.desktop)
+    return _phonePlayer(c, l, p, t);
   return LayoutBuilder(
     builder: (c, d) {
       final w = (d.maxWidth - c.tokens.artInset).clamp(
@@ -46,17 +48,6 @@ Widget player(BuildContext c, Luma l) => watch(l.api.playback, (p) {
                     Icons.info_outline,
                     () => _sheet(c, songDetails(l, t)),
                   ),
-                  if (MediaQuery.sizeOf(c).width < c.tokens.desktop)
-                    _withLyrics(
-                      l,
-                      (feature) => feature?.on == true
-                          ? action(
-                              'Lyrics',
-                              Icons.lyrics_outlined,
-                              () => _sheet(c, _phoneLyrics(l)),
-                            )
-                          : const SizedBox.shrink(),
-                    ),
                 ],
               ),
               c.gap,

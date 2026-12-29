@@ -72,34 +72,37 @@ class _PositionState extends State<_Position>
       children: [
         Semantics(
           label: "Playback position",
-          child: Slider(
-            value: ms.clamp(0, p.durationMs.toDouble()),
-            max: p.durationMs.toDouble(),
-            semanticFormatterCallback: (v) => timeLabel(v.round()),
-            onChanged: (v) => setState(() {
-              generation++;
-              pending = false;
-              ackAt = null;
-              draft = v;
-            }),
-            onChangeEnd: (v) async {
-              final token = ++generation;
-              pending = true;
-              ackAt = null;
-              final accepted = await send(
-                context,
-                widget.l.cmd.seek(commandId: widget.l.id, ms: v.round()),
-              );
-              if (!mounted || token != generation || !pending) return;
-              if (accepted) {
-                ackAt = DateTime.now().millisecondsSinceEpoch;
-              } else
-                setState(() {
-                  draft = null;
-                  pending = false;
-                  ackAt = null;
-                });
-            },
+          child: GestureDetector(
+            onVerticalDragUpdate: (_) {},
+            child: Slider(
+              value: ms.clamp(0, p.durationMs.toDouble()),
+              max: p.durationMs.toDouble(),
+              semanticFormatterCallback: (v) => timeLabel(v.round()),
+              onChanged: (v) => setState(() {
+                generation++;
+                pending = false;
+                ackAt = null;
+                draft = v;
+              }),
+              onChangeEnd: (v) async {
+                final token = ++generation;
+                pending = true;
+                ackAt = null;
+                final accepted = await send(
+                  context,
+                  widget.l.cmd.seek(commandId: widget.l.id, ms: v.round()),
+                );
+                if (!mounted || token != generation || !pending) return;
+                if (accepted) {
+                  ackAt = DateTime.now().millisecondsSinceEpoch;
+                } else
+                  setState(() {
+                    draft = null;
+                    pending = false;
+                    ackAt = null;
+                  });
+              },
+            ),
           ),
         ),
         Row(

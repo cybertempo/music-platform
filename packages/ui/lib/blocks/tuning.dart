@@ -91,6 +91,7 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    shell?.steps[Slot.headphoneTuning]?.remove(innerBack);
     WidgetsBinding.instance.removeObserver(this);
     if (l.api.outputs.current.selected == widget.output.id) {
       if (l.api.tuning.current.test != null)
@@ -224,6 +225,25 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
     );
   }
 
+  _ShellState? shell;
+  bool innerBack() {
+    if (!mounted || t.test != null || (!choosingTarget && !unlisted))
+      return false;
+    reset();
+    return true;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final host = context.findAncestorStateOfType<_ShellState>();
+    if (host != shell) {
+      shell?.steps[Slot.headphoneTuning]?.remove(innerBack);
+      shell = host;
+      host?.steps.putIfAbsent(Slot.headphoneTuning, () => []).add(innerBack);
+    }
+  }
+
   void reset() {
     setState(() {
       device = null;
@@ -277,11 +297,7 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
               child: top(
                 c,
                 'Headphone tuning',
-                action(
-                  'Back to Settings',
-                  Icons.close,
-                  () => _open(c, Slot.settings),
-                ),
+                action('Back', Icons.arrow_back, () => _back(c)),
               ),
             ),
             if (busy || choices.loading)
