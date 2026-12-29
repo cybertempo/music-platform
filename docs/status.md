@@ -47,7 +47,7 @@
 | Saving single songs for offline | Released, with a known fault when storage is nearly full |
 | Your own music folders | Released |
 | Lyrics and song credits | Released |
-| Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. A case where it could delete a file that isn't the app's has been fixed, and another review is under way. |
+| Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. On hold until the faults found by the reviews are fixed. |
 | Removing saved songs | Being built |
 | Sharper covers and a data saver | Being built |
 | Making and editing playlists | Being built |
@@ -101,8 +101,8 @@ After 0.1.1:
   This is written too.
 - The fixes from the third review.
 - Saved songs as normal files in `Music/Xendale`.
-- [Moment mode](https://github.com/cybertempo/music-platform/pull/66). It is ready, and waits so that
-  0.1.1 can go out first. It has no screens yet.
+- [Moment mode](https://github.com/cybertempo/music-platform/pull/66). It waits so that 0.1.1
+  can go out first, and needs small fixes from the reviews. It has no screens yet.
 - [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/music-platform/pull/75).
 
 The new hearing check comes after 0.1.1. It will limit how loud its beeps can be, and both headphone
@@ -130,7 +130,8 @@ on a phone.
 
 ## Known problems that 0.1.1 will still have
 
-These need rare timing or a damaged file. Fixes are written for the update after 0.1.1.
+These need rare timing or a damaged file. Fixes are written for the update after 0.1.1, but an independent
+review found faults in them, so they are being corrected first.
 
 - If the file of a streamed song is damaged while the app has it open, the damage can be played, and
   copied when the song is saved.
