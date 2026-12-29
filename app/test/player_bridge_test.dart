@@ -73,7 +73,10 @@ void main() {
   Future<void> load(BigInt entry) => send(
     PlayerCommandDto.load(
       entryId: entry,
-      source: const MediaSourceDto(url: 'https://example.invalid/x', headers: []),
+      source: const MediaSourceDto(
+        url: 'https://example.invalid/x',
+        headers: [],
+      ),
       startMs: BigInt.zero,
       autoplay: true,
     ),
@@ -140,17 +143,20 @@ void main() {
     expect(engine.heard, isEmpty);
   });
 
-  test('a song that fails to open is reported, and the same one again plays', () async {
-    await load(a);
-    player.opens[0].completeError('no such file');
-    await pumpEventQueue();
-    expect(engine.heard.single, isA<PlayerEventDto_Error>());
-    await load(a);
-    player.opens[1].complete();
-    await pumpEventQueue();
-    await says(over);
-    expect(engine.heard.last, PlayerEventDto.ended(entryId: a));
-  });
+  test(
+    'a song that fails to open is reported, and the same one again plays',
+    () async {
+      await load(a);
+      player.opens[0].completeError('no such file');
+      await pumpEventQueue();
+      expect(engine.heard.single, isA<PlayerEventDto_Error>());
+      await load(a);
+      player.opens[1].complete();
+      await pumpEventQueue();
+      await says(over);
+      expect(engine.heard.last, PlayerEventDto.ended(entryId: a));
+    },
+  );
 
   test('the kind of connection comes from the network card names', () {
     expect(connectionKind([]), 'no connection');

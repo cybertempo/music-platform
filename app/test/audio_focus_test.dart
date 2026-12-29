@@ -24,6 +24,7 @@ class FakeEvents implements FocusEvents {
 void main() {
   late FakeAppApi api;
   late FakeEvents events;
+  late StreamController<void> pauses;
   Future<void> settle() =>
       Future<void>.delayed(const Duration(milliseconds: 400));
 
@@ -38,7 +39,13 @@ void main() {
   setUp(() {
     api = FakeAppApi();
     events = FakeEvents();
-    AudioFocus(events, api.playback, api.commands);
+    pauses = StreamController<void>.broadcast();
+    AudioFocus(
+      events,
+      api.playback,
+      api.commands,
+      listenerPauses: pauses.stream,
+    );
   });
 
   test('asks for audio focus when playback starts', () async {
@@ -46,6 +53,67 @@ void main() {
     expect(events.active, [true]);
   });
 
+  for (final action in [
+    'unplug',
+    'permanent loss',
+    'manual pause',
+    'overlapping call',
+  ]) {
+    test('a call ending after $action leaves it paused', () async {
+      await startPlaying();
+      events.inter.add(
+        AudioInterruptionEvent(true, AudioInterruptionType.pause),
+      );
+      await settle();
+      expect(api.playback.current.status, Status.paused);
+      switch (action) {
+        case 'unplug':
+          events.noisy.add(null);
+        case 'permanent loss':
+          events.inter.add(
+            AudioInterruptionEvent(true, AudioInterruptionType.unknown),
+          );
+        case 'manual pause':
+          pauses.add(null); // The player is silent already and says nothing.
+        case 'overlapping call':
+          events.inter.add(
+            AudioInterruptionEvent(true, AudioInterruptionType.pause),
+          );
+      }
+      await settle();
+      events.inter.add(
+        AudioInterruptionEvent(false, AudioInterruptionType.pause),
+      );
+      await settle();
+      expect(api.playback.current.status, Status.paused);
+    });
+  }
+  test('both of two calls must end before the music goes on', () async {
+    await startPlaying();
+    for (final begin in [true, true, false]) {
+      events.inter.add(
+        AudioInterruptionEvent(begin, AudioInterruptionType.pause),
+      );
+      await settle();
+      expect(api.playback.current.status, Status.paused);
+    }
+    events.inter.add(
+      AudioInterruptionEvent(false, AudioInterruptionType.pause),
+    );
+    await settle();
+    expect(api.playback.current.status, Status.playing);
+  });
+  test('a volume set during a navigation prompt stays', () async {
+    await startPlaying();
+    events.inter.add(AudioInterruptionEvent(true, AudioInterruptionType.duck));
+    await settle();
+    await api.commands.setVolume(commandId: 'user', volume: 3);
+    await settle();
+    expect(api.playback.current.volume, 3);
+    events.inter.add(AudioInterruptionEvent(false, AudioInterruptionType.duck));
+    await settle();
+    expect(api.playback.current.volume, 3);
+  });
   test('unplugging headphones pauses', () async {
     await startPlaying();
     events.noisy.add(null);

@@ -385,9 +385,8 @@ void main() {
       expect(await host(Stream.fromIterable(body)).getText(url), 'one two');
       final file = File('${tmp.path}/f');
       final seen = <int>[];
-      await host(
-        Stream.fromIterable(body),
-      ).download(url, file, (got, _) => seen.add(got));
+      await host(Stream.fromIterable(body))
+          .download(url, file, (got, _) => seen.add(got));
       expect((file.readAsStringSync(), seen.last), ('one two', 7));
     });
   });

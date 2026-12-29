@@ -9,6 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
 use crate::fetch::{AssetIdentity, ChunkFetcher, FetchError, Source};
+use crate::open_files::Reservation;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
@@ -72,7 +73,28 @@ pub(crate) struct Meta {
     published: bool,
 }
 
+/// The most chunks a file may have. Far more than any song needs (64 GiB at 1 MiB each);
+/// a source that claims more is wrong, and the lists kept per chunk would fill the memory.
+const MAX_CHUNKS: u64 = 65_536;
+
+/// The largest chunk. One is held in memory while it is fetched.
+const MAX_CHUNK_BYTES: u64 = 64 * 1024 * 1024;
+
+fn chunk_count(content_length: u64, chunk_bytes: u64) -> Result<usize, CacheError> {
+    if chunk_bytes == 0 || chunk_bytes > MAX_CHUNK_BYTES {
+        return Err(CacheError::Verify(format!("chunk size {chunk_bytes}")));
+    }
+    let n = content_length.div_ceil(chunk_bytes);
+    if n > MAX_CHUNKS {
+        return Err(CacheError::Verify(format!(
+            "{content_length} bytes in chunks of {chunk_bytes} is too many"
+        )));
+    }
+    Ok(n as usize)
+}
+
 impl Meta {
+    /// Needs a length and chunk size that [`chunk_count`] accepts.
     fn fresh(identity: AssetIdentity, chunk_bytes: u64) -> Self {
         let n = identity.content_length.div_ceil(chunk_bytes) as usize;
         Self {
@@ -86,7 +108,8 @@ impl Meta {
         }
     }
 
-    /// Whether all of the audio at `path` is still what was written. Reads all of it.
+    /// Whether all of the audio at `path` is still what was written. Reads all of it. The
+    /// checksum of the whole file counts only while no chunk's own one speaks against it.
     pub(crate) fn vouches_for(&self, path: &std::path::Path) -> std::io::Result<bool> {
         use std::io::Read;
         let mut file = std::fs::File::open(path)?;
@@ -102,6 +125,10 @@ impl Meta {
         } {
             all.update(&piece);
             pieces.push(Some(hex(&Sha256::digest(&piece))));
+        }
+        let mut known = self.chunk_sha256.iter().zip(&pieces);
+        if pieces.len() != self.done.len() || known.any(|(k, p)| k.is_some() && k != p) {
+            return Ok(false);
         }
         Ok(self.chunk_sha256 == pieces || self.sha256 == Some(hex(&all.finalize())))
     }
@@ -141,24 +168,40 @@ pub struct Asset {
     /// Bumped when chunk 0 turns out not to match the head, so a stream that already
     /// sent the head can tell and stop instead of splicing two files together.
     head_epoch: std::sync::atomic::AtomicU64,
+    /// Keeps the files from being pruned while this is open.
+    _files: Reservation,
+}
+
+/// How often a file that turns out damaged is repaired before giving up.
+const REPAIRS: usize = 2;
+
+/// What became of one attempt to publish the file.
+enum Try {
+    Saved(PathBuf),
+    /// Told to stop before everything was there.
+    Stopped,
+    /// Something on disk wasn't right. The next try fetches that again.
+    Damaged,
 }
 
 impl Asset {
     /// Opens (or resumes) an asset. Saved progress is reused only if the source still
     /// has the same identity; otherwise the partial file restarts.
     pub async fn open(cfg: AssetConfig, source: Arc<dyn Source>) -> Result<Arc<Self>, CacheError> {
-        if cfg.chunk_bytes == 0 {
-            return Err(CacheError::Verify("chunk size must be positive".into()));
-        }
+        chunk_count(0, cfg.chunk_bytes)?;
+        let files = Reservation::new(&cfg.dir, &cfg.id);
         tokio::fs::create_dir_all(&cfg.dir).await?;
         let (identity, fetcher) = source.open().await?;
+        let count = chunk_count(identity.content_length, cfg.chunk_bytes)?;
         let known = match tokio::fs::read(meta_path(&cfg)).await {
             Ok(raw) => serde_json::from_slice::<Meta>(&raw).ok(),
             Err(_) => None,
         };
         let another = known.as_ref().is_some_and(|m| m.identity != identity);
         let mut meta = known
-            .filter(|m| m.identity == identity && m.chunk_bytes == cfg.chunk_bytes)
+            .filter(|m| {
+                m.identity == identity && m.chunk_bytes == cfg.chunk_bytes && m.done.len() == count
+            })
             .unwrap_or_else(|| Meta::fresh(identity.clone(), cfg.chunk_bytes));
         meta.chunk_sha256.resize(meta.done.len(), None);
 
@@ -166,19 +209,24 @@ impl Asset {
         let final_len = file_len(&fin).await;
         // A published file is trusted only if its checksum still matches the one
         // recorded when it was published (in the progress file, or the sidecar that
-        // survives losing it). A same-length damaged file, or one published with no
-        // checksum on record, is discarded and fetched again. So is one from another source.
+        // survives losing it). A damaged file, or one from another source, is discarded and
+        // fetched again. One whose checksum can't be read isn't used either, but it stays
+        // until the new copy takes its place: the checksum may be readable next time.
+        let mut unknown = false;
         let verified = if final_len == Some(identity.content_length) && !another {
             let expected = match meta.sha256.clone() {
                 Some(d) => Some(d),
-                None => tokio::fs::read_to_string(digest_path(&cfg))
-                    .await
-                    .ok()
-                    .and_then(|s| recorded_digest(&s, &identity)),
+                None => match tokio::fs::read_to_string(digest_path(&cfg)).await {
+                    Ok(s) => recorded_digest(&s, &identity),
+                    Err(_) => {
+                        unknown = true;
+                        None
+                    }
+                },
             };
             match expected {
                 Some(want) => {
-                    let (got, _) = file_digest(&fin, 0).await?;
+                    let (got, _) = file_digest(&fin, cfg.chunk_bytes).await?;
                     if got == want {
                         meta.sha256 = Some(want);
                         true
@@ -196,7 +244,7 @@ impl Asset {
             meta.published = true;
             meta.done.iter_mut().for_each(|d| *d = true);
         } else {
-            if final_len.is_some() {
+            if final_len.is_some() && !unknown {
                 let _ = tokio::fs::remove_file(&fin).await;
                 let _ = tokio::fs::remove_file(digest_path(&cfg)).await;
             }
@@ -236,6 +284,7 @@ impl Asset {
             chunk_locks,
             head: Mutex::new(None),
             head_epoch: std::sync::atomic::AtomicU64::new(0),
+            _files: files,
         }))
     }
 
@@ -262,12 +311,67 @@ impl Asset {
 
     /// Reads `len` bytes at `offset`, fetching missing chunks first.
     pub async fn read(&self, offset: u64, len: u64) -> Result<Bytes, CacheError> {
+        let mut repairs = 0;
+        loop {
+            let (published, result) = self.read_once(offset, len).await?;
+            match result {
+                Ok(b) => return Ok(b),
+                // Published just now, cut short or gone: look again, and repair it.
+                Err(e)
+                    if repairs < REPAIRS
+                        && matches!(
+                            e.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::UnexpectedEof
+                        ) =>
+                {
+                    repairs += 1;
+                    self.recheck(published).await?;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// The file wasn't what it should be when it was seen as `published`. Whatever is
+    /// missing from it is fetched again by the next read.
+    async fn recheck(&self, published: bool) -> Result<(), CacheError> {
+        let mut s = self.state.lock().await;
+        if s.meta.published != published {
+            return Ok(()); // It moved to its final name meanwhile.
+        }
+        let len = s.meta.identity.content_length;
+        if published {
+            if file_len(&final_path(&self.cfg)).await == Some(len) {
+                return Ok(());
+            }
+            tracing::warn!(asset = %self.cfg.id, "the cached file is gone; fetching it again");
+            s.meta = Meta::fresh(s.meta.identity.clone(), s.meta.chunk_bytes);
+        }
+        s.intact.clear();
+        let part = tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(part_path(&self.cfg))
+            .await?;
+        if part.metadata().await?.len() != len {
+            part.set_len(len).await?;
+        }
+        write_meta(&self.cfg, &s.meta).await
+    }
+
+    /// Whether the file was published, and what reading it gave.
+    async fn read_once(
+        &self,
+        offset: u64,
+        len: u64,
+    ) -> Result<(bool, std::io::Result<Bytes>), CacheError> {
         let (total, chunk, epoch) = {
             let s = self.state.lock().await;
             (s.meta.identity.content_length, s.meta.chunk_bytes, s.epoch)
         };
         if len == 0 {
-            return Ok(Bytes::new());
+            return Ok((false, Ok(Bytes::new())));
         }
         let end = offset.checked_add(len).ok_or(CacheError::OutOfRange)?;
         if end > total {
@@ -276,7 +380,7 @@ impl Asset {
         for i in (offset / chunk)..=((end - 1) / chunk) {
             self.ensure_chunk(i as usize).await?;
         }
-        let path = {
+        let (published, path) = {
             let s = self.state.lock().await;
             if s.epoch != epoch {
                 // The file changed while these chunks were filled, so the range could
@@ -284,16 +388,19 @@ impl Asset {
                 return Err(CacheError::IdentityChanged);
             }
             if s.meta.published {
-                final_path(&self.cfg)
+                (true, final_path(&self.cfg))
             } else {
-                part_path(&self.cfg)
+                (false, part_path(&self.cfg))
             }
         };
-        let mut f = tokio::fs::File::open(path).await?;
-        f.seek(SeekFrom::Start(offset)).await?;
-        let mut buf = vec![0u8; len as usize];
-        f.read_exact(&mut buf).await?;
-        Ok(Bytes::from(buf))
+        let bytes = async {
+            let mut f = tokio::fs::File::open(path).await?;
+            f.seek(SeekFrom::Start(offset)).await?;
+            let mut buf = vec![0u8; len as usize];
+            f.read_exact(&mut buf).await?;
+            Ok(Bytes::from(buf))
+        };
+        Ok((published, bytes.await))
     }
 
     /// The size of the early first piece, or 0 when there is none for this asset.
@@ -363,8 +470,8 @@ impl Asset {
         }
     }
 
-    /// Fills every missing chunk, verifies the length and publishes the file atomically.
-    /// Returns the published path.
+    /// Fills every missing chunk, checks each one on disk and publishes the file
+    /// atomically. Returns the published path.
     pub async fn save(&self) -> Result<PathBuf, CacheError> {
         let saved = self.save_while(|| true).await?;
         saved.ok_or_else(|| CacheError::Verify("the save stopped".into()))
@@ -374,53 +481,72 @@ impl Asset {
     /// `None`: it was told to stop. What was downloaded stays for the next attempt.
     pub async fn save_while(
         &self,
-        go_on: impl Fn() -> bool + Send,
+        go_on: impl Fn() -> bool + Send + Sync,
     ) -> Result<Option<PathBuf>, CacheError> {
+        for _ in 0..=REPAIRS {
+            match self.try_save(&go_on).await? {
+                Try::Saved(path) => return Ok(Some(path)),
+                Try::Stopped => return Ok(None),
+                Try::Damaged => {}
+            }
+        }
+        Err(CacheError::Verify("the file keeps changing on disk".into()))
+    }
+
+    async fn try_save(&self, go_on: &(impl Fn() -> bool + Send + Sync)) -> Result<Try, CacheError> {
         let n = self.state.lock().await.meta.done.len();
         for i in 0..n {
             // The list can shrink when the source changes: `ensure_chunk` says so.
             let here = self.state.lock().await.meta.done.get(i).copied() == Some(true);
             if !here && !go_on() {
-                return Ok(None);
+                return Ok(Try::Stopped);
             }
             self.ensure_chunk(i).await?;
         }
         let fin = final_path(&self.cfg);
-        let (published, chunk_bytes, len) = {
+        let (published, chunk_bytes, len, epoch) = {
             let s = self.state.lock().await;
             (
                 s.meta.published,
                 s.meta.chunk_bytes,
                 s.meta.identity.content_length,
+                s.epoch,
             )
         };
+        let part = part_path(&self.cfg);
+        let on_disk = file_len(if published { &fin } else { &part }).await;
+        if on_disk != Some(len) {
+            self.recheck(published).await?;
+            return Ok(Try::Damaged);
+        }
         if published {
-            return Ok(Some(fin));
+            return Ok(Try::Saved(fin));
         }
         // Every chunk is on disk, so nothing writes the part file any more: hash it in
         // bounded reads without holding the state lock, so playback keeps reading.
-        let part = part_path(&self.cfg);
-        let on_disk = file_len(&part).await.unwrap_or(0);
-        if on_disk != len {
-            return Err(CacheError::Verify(format!(
-                "length {on_disk} != expected {len}"
-            )));
-        }
-        let (sha, first) = file_digest(&part, chunk_bytes.min(len)).await?;
+        let (sha, chunks) = file_digest(&part, chunk_bytes).await?;
 
         let mut s = self.state.lock().await;
         if s.meta.published {
-            return Ok(Some(fin));
+            return Ok(Try::Saved(fin));
         }
-        if s.meta.done.iter().any(|d| !d) || s.meta.identity.content_length != len {
+        if s.epoch != epoch || s.meta.done.iter().any(|d| !d) {
             return Err(CacheError::IdentityChanged);
         }
-        if s.meta
-            .first_chunk_sha256
-            .as_ref()
-            .is_some_and(|f| *f != first)
-        {
-            return Err(CacheError::Verify("first chunk changed on disk".into()));
+        // What is on disk must be what was fetched: the storage may have been full, or the
+        // file changed. The checksum of the whole file would only confirm the damage.
+        let mut damaged = false;
+        for (i, want) in s.meta.chunk_sha256.clone().into_iter().enumerate() {
+            if want.is_none() || want.as_ref() != chunks.get(i) {
+                tracing::warn!(asset = %self.cfg.id, chunk = i, "damaged on disk; fetching it again");
+                s.meta.done[i] = false;
+                s.intact.remove(&i);
+                damaged = true;
+            }
+        }
+        if damaged {
+            write_meta(&self.cfg, &s.meta).await?;
+            return Ok(Try::Damaged);
         }
         // Record the checksum before the file appears under its final name, so a crash
         // at any point leaves either an unpublished part file or a verifiable one.
@@ -431,7 +557,7 @@ impl Asset {
         tokio::fs::rename(&part, &fin).await?;
         s.meta.published = true;
         write_meta(&self.cfg, &s.meta).await?;
-        Ok(Some(fin))
+        Ok(Try::Saved(fin))
     }
 
     async fn ensure_chunk(&self, i: usize) -> Result<(), CacheError> {
@@ -526,6 +652,9 @@ impl Asset {
             .await?;
         f.seek(SeekFrom::Start(start)).await?;
         f.write_all(&bytes).await?;
+        // The write runs in the background, and only `flush` reports that it failed (the
+        // storage is full, say). `sync_data` alone would not.
+        f.flush().await?;
         f.sync_data().await?;
         if digest.is_some() {
             s.meta.first_chunk_sha256 = digest;
@@ -563,6 +692,7 @@ impl Asset {
         {
             let mut s = self.state.lock().await;
             if identity != s.meta.identity {
+                chunk_count(identity.content_length, s.meta.chunk_bytes)?;
                 // The source now serves a different file. Adopt it, so the next attempt
                 // fetches the new file instead of failing against the old identity
                 // forever; this attempt still fails, because a player may hold bytes
@@ -614,27 +744,35 @@ fn recorded_digest(sidecar: &str, identity: &AssetIdentity) -> Option<String> {
     }
 }
 
-/// SHA-256 of the whole file and of its first `first_len` bytes, read 1 MiB at a time.
-async fn file_digest(path: &PathBuf, first_len: u64) -> Result<(String, String), CacheError> {
+/// SHA-256 of the whole file and of each of its chunks, read 1 MiB at a time.
+async fn file_digest(
+    path: &PathBuf,
+    chunk_bytes: u64,
+) -> Result<(String, Vec<String>), CacheError> {
     let mut f = tokio::fs::File::open(path).await?;
     let mut all = Sha256::new();
-    let mut first = Sha256::new();
-    let mut seen: u64 = 0;
+    let mut chunk = Sha256::new();
+    let mut chunks = Vec::new();
+    let mut left = chunk_bytes;
     let mut buf = vec![0u8; 1 << 20];
     loop {
-        let n = f.read(&mut buf).await?;
+        let want = left.min(buf.len() as u64) as usize;
+        let n = f.read(&mut buf[..want]).await?;
         if n == 0 {
             break;
         }
-        let chunk = &buf[..n];
-        all.update(chunk);
-        if seen < first_len {
-            let take = ((first_len - seen) as usize).min(n);
-            first.update(&chunk[..take]);
+        all.update(&buf[..n]);
+        chunk.update(&buf[..n]);
+        left -= n as u64;
+        if left == 0 {
+            chunks.push(hex(&chunk.finalize_reset()));
+            left = chunk_bytes;
         }
-        seen += n as u64;
     }
-    Ok((hex(&all.finalize()), hex(&first.finalize())))
+    if left < chunk_bytes {
+        chunks.push(hex(&chunk.finalize()));
+    }
+    Ok((hex(&all.finalize()), chunks))
 }
 
 fn final_path(cfg: &AssetConfig) -> PathBuf {
