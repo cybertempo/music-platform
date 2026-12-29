@@ -1057,6 +1057,7 @@ async fn hold_retry(a: &mut App) -> tokio::task::JoinHandle<()> {
 
 #[tokio::test]
 async fn aborted_recovery_does_not_stay_buffering() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut app) = app();
     let job = hold_retry(&mut app).await;
     let entry = app.current();
@@ -1070,6 +1071,7 @@ async fn aborted_recovery_does_not_stay_buffering() {
 
 #[tokio::test]
 async fn end_while_retry_waits_is_not_lost_when_retry_is_cancelled_by_progress() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut app) = app();
     app.play(&["a", "b"]).await;
     app.settle().await;
@@ -1125,6 +1127,7 @@ async fn end_while_retry_waits_is_not_lost_when_retry_is_cancelled_by_progress()
 
 #[tokio::test]
 async fn a_slow_moment_cannot_replace_a_newer_song_choice() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut app) = app();
     app.play(&["a", "b"]).await;
     let b = app.entry("b");
@@ -1185,6 +1188,7 @@ async fn work_dropped_at_any_point_leaves_nothing_waiting() {
 /// An error that doesn't stop the music is only watched. That can be dropped too.
 #[tokio::test]
 async fn an_error_after_a_dropped_watch_is_still_handled() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.play(&["a", "b"]).await;
     a.settle().await;
@@ -1217,6 +1221,7 @@ async fn an_error_after_a_dropped_watch_is_still_handled() {
 /// The song ends while it is loaded again. Where the player was tells which end it was.
 #[tokio::test]
 async fn an_end_during_a_retry_counts_only_at_the_end_of_the_song() {
+    let _alone = ALONE.lock().await;
     for (place, late, next) in [
         // The buffer lasted to the end.
         (235_000, None, true),
@@ -1280,6 +1285,7 @@ async fn an_end_during_a_retry_counts_only_at_the_end_of_the_song() {
 /// back and ends. Then the listener's own queue goes on where it was.
 #[tokio::test]
 async fn a_moment_with_a_stop_a_timer_and_a_broken_song_ends_in_order() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.play(&["a", "b"]).await;
     let own = a.current();
