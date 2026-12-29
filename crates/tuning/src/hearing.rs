@@ -22,7 +22,12 @@ use crate::tune::Ears;
 pub const PITCHES: [f64; 4] = [1000.0, 2000.0, 4000.0, 8000.0];
 
 /// Levels are in dB below the loudest the player can go.
-const LOUDEST: f64 = -5.0;
+///
+/// Nothing makes a beep louder than this, because the check ignores the app's own volume
+/// and the phone may be turned all the way up. By the estimate of [`crate::safety`],
+/// loud music (about -10 dB on average) then reaches 100 dB at the ear. A tone that peaks
+/// at -22 averages -25, so it reaches about 85 dB, for less than a second.
+const LOUDEST: f64 = -22.0;
 const QUIETEST: f64 = -95.0;
 const FIRST: f64 = -45.0;
 /// The beep the listener sets the phone's volume with, until it is soft but clear. That
@@ -34,7 +39,7 @@ const MAX_TRIES: usize = 14;
 const MAX_FALSE: usize = 3;
 /// Bluetooth can drop sounds quieter than this, and near the top there is no room left
 /// for the harder pitches. A first threshold outside means the volume is wrong.
-const GOOD_START: std::ops::RangeInclusive<f64> = -75.0..=-25.0;
+const GOOD_START: std::ops::RangeInclusive<f64> = -75.0..=-35.0;
 
 /// Differences smaller than this are within what repeating the check gives.
 const SURE_DB: f64 = 10.0;
@@ -346,7 +351,9 @@ pub fn wav(beep: &Beep) -> Vec<u8> {
     const FRAME: u16 = 8;
     let frames = LEAD + 3 * (ON + GAP);
     let size = (frames * usize::from(FRAME)) as u32;
-    let peak = beep.level_db.map_or(0.0, |db| 10f64.powf(db / 20.0));
+    let peak = beep
+        .level_db
+        .map_or(0.0, |db| 10f64.powf(db.min(LOUDEST) / 20.0));
     let mut out = Vec::with_capacity(44 + size as usize);
     out.extend(b"RIFF");
     out.extend((36 + size).to_le_bytes());
@@ -417,7 +424,7 @@ mod tests {
 
     #[test]
     fn finds_what_someone_can_hear_in_few_beeps() {
-        let (l, r) = ([-58.0, -61.0, -57.0, -44.0], [-60.0, -55.0, -31.0, -20.0]);
+        let (l, r) = ([-58.0, -61.0, -57.0, -44.0], [-60.0, -55.0, -33.0, -28.0]);
         for seed in 0..20 {
             let (o, n) = take(seed, l, r);
             let Outcome::Done(h) = o else { panic!("{o:?}") };
@@ -555,11 +562,37 @@ mod tests {
     }
 
     #[test]
+    fn no_beep_is_louder_than_the_limit() {
+        let average = LOUDEST - 3.0;
+        let at_the_ear = crate::safety::FULL_VOLUME_DB + 10.0 + average;
+        assert!(at_the_ear <= crate::safety::DEFAULT_LIMIT_DB);
+        for bits in 0..1u32 << 10 {
+            let mut c = started(3);
+            for n in 0..200 {
+                let Some(b) = c.beep() else { break };
+                assert!(b.level_db.is_none_or(|l| l <= LOUDEST));
+                c.answer(bits >> (n % 10) & 1 == 1);
+            }
+        }
+        // Whatever is asked for.
+        let w = wav(&Beep {
+            ear: None,
+            hz: 1000.0,
+            level_db: Some(0.0),
+        });
+        let peak = w[44..]
+            .chunks(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]).abs())
+            .fold(0.0, f32::max);
+        assert!(20.0 * peak.log10() <= LOUDEST as f32 + 0.01);
+    }
+
+    #[test]
     fn a_beep_is_in_one_ear_at_its_level() {
         let w = wav(&Beep {
             ear: Some(Ear::Right),
             hz: 1000.0,
-            level_db: Some(-20.0),
+            level_db: Some(-30.0),
         });
         assert_eq!(&w[..4], b"RIFF");
         assert_eq!(
@@ -575,7 +608,7 @@ mod tests {
         }
         assert_eq!(left, 0.0);
         let db = 20.0 * f64::from(right).log10();
-        assert!((db + 20.0).abs() < 0.1, "{db}");
+        assert!((db + 30.0).abs() < 0.1, "{db}");
         // Half a second for Bluetooth to wake up.
         assert!(w[44..44 + 24_000 * 8].iter().all(|b| *b == 0));
         let silent = wav(&Beep {

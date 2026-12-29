@@ -1771,6 +1771,29 @@ void main() {
     expect(log.last, 'phone 5');
   });
 
+  test('a volume turned down during a check is never turned up', () async {
+    final phone = FakePhone();
+    final check = CheckVolume(
+      phone,
+      mute: () async {},
+      unmute: () async {},
+      onRead: (_, {required moved}) {},
+      onFailed: () {},
+    );
+    await check.begin();
+    phone.step = 2;
+    await check.end();
+    expect(phone.step, 2);
+    await check.begin();
+    phone.output = 'speaker';
+    await check.end();
+    phone
+      ..output = 'buds'
+      ..step = 1;
+    await check.outputChanged();
+    expect(phone.step, 1);
+  });
+
   test("an app closed during a check puts the volume back later", () async {
     final dir = Directory.systemTemp.createTempSync('check');
     addTearDown(() => dir.deleteSync(recursive: true));

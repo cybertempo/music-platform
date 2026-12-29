@@ -41,7 +41,7 @@ class CheckVolume {
   VolumeStep? _before;
   VolumeStep? _last;
 
-  /// What to put back, by output, and what the check has left it at.
+  /// The most each output may be at after the check: what it was before.
   late final _owed = _load();
 
   /// One thing at a time: a new check must not start while the last one is cleaned up.
@@ -60,7 +60,7 @@ class CheckVolume {
     await mute();
     final v = _before = _last = await _read();
     if (v == null) return;
-    _owe(v.output, (before: v.step, left: v.step));
+    _owe(v.output, v.step);
     onRead(v.step / v.top, moved: false);
     _timer = Timer.periodic(every, (_) => unawaited(_next(_look)));
   });
@@ -71,7 +71,7 @@ class CheckVolume {
     final before = _before;
     final now = await _read();
     if (before != null && now?.output == before.output) {
-      if (now!.step != before.step) await _put(before.step);
+      await _lower(now!, before.step);
       _owe(before.output, null);
     }
     _before = _last = null;
@@ -85,10 +85,7 @@ class CheckVolume {
     final now = await _read();
     final owed = _owed[now?.output];
     if (now == null || owed == null) return;
-    // Lower and not where the check left it: the listener chose that since.
-    if (now.step == owed.left || now.step > owed.before) {
-      await _put(owed.before);
-    }
+    await _lower(now, owed);
     _owe(now.output, null);
   });
 
@@ -108,44 +105,29 @@ class CheckVolume {
     if (v.output != before.output) return false;
     final moved = v.step != _last?.step;
     _last = v;
-    if (moved) _owe(v.output, (before: before.step, left: v.step));
     onRead(v.step / v.top, moved: moved);
     return true;
   }
 
-  void _owe(String output, ({int before, int left})? owed) {
+  void _owe(String output, int? owed) {
     if (owed == null) {
       if (_owed.remove(output) == null) return;
     } else {
       _owed[output] = owed;
     }
     try {
-      file?.writeAsStringSync(
-        jsonEncode({
-          for (final MapEntry(:key, :value) in _owed.entries)
-            key: [value.before, value.left],
-        }),
-        flush: true,
-      );
+      file?.writeAsStringSync(jsonEncode(_owed), flush: true);
     } on FileSystemException {
       // Still remembered until the app closes.
     }
   }
 
-  Map<String, ({int before, int left})> _load() {
+  Map<String, int> _load() {
     try {
-      if (jsonDecode(file!.readAsStringSync())
-          case final Map<String, Object?> m) {
-        return {
-          for (final MapEntry(:key, :value) in m.entries)
-            if (value case [final int before, final int left])
-              key: (before: before, left: left),
-        };
-      }
+      return Map<String, int>.from(jsonDecode(file!.readAsStringSync()) as Map);
     } on Object {
-      // Nothing to put back.
+      return {}; // Nothing to put back.
     }
-    return {};
   }
 
   Future<VolumeStep?> _read() async {
@@ -156,7 +138,9 @@ class CheckVolume {
     }
   }
 
-  Future<void> _put(int step) async {
+  /// Never the other way: if the listener turned it down, that is what they want.
+  Future<void> _lower(VolumeStep now, int step) async {
+    if (now.step <= step) return;
     try {
       await _phone?.set(step);
     } on Object {
