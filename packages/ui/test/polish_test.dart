@@ -153,6 +153,54 @@ void main() {
     await back(t);
     expect(canPop(t), isTrue);
   });
+  // The list's scroll offset and a fold's open state must not share one storage slot.
+  testWidgets('Settings survives inner pages, scrolling and open folds', (
+    t,
+  ) async {
+    await mount(t);
+    f.setCrashes(['Closed unexpectedly']);
+    f.setAppUpdate('available', version: '9.9.9', notes: 'Fixes');
+    final list = find.byType(Scrollable).first;
+    Future<void> toTop() async {
+      await t.drag(list, const Offset(0, 4000));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(find.text('App updates').hitTestable(), findsOneWidget);
+      expect(find.text('Crash reports').hitTestable(), findsOneWidget);
+    }
+
+    Future<void> visit(String page) async {
+      await t.scrollUntilVisible(find.text(page), 260, scrollable: list);
+      await tap(t, find.text(page));
+      await back(t);
+      expect(t.takeException(), isNull);
+      await toTop();
+    }
+
+    await tap(t, find.byTooltip('Settings'));
+    for (final page in ['Appearance', 'Equalizer', 'Source status']) {
+      await visit(page);
+    }
+    // Opened folds, then leaving at once: the page must still come back.
+    await tap(t, find.text('Release notes'));
+    await tap(t, find.text('Crash reports'));
+    await tap(t, find.byTooltip('Home'));
+    await tap(t, find.byTooltip('Settings'));
+    expect(t.takeException(), isNull);
+    await toTop();
+    await f.commands.setUiPref(
+      commandId: 'hex',
+      key: customColourKey,
+      value: '#9489D1',
+    );
+    await f.commands.setUiPref(
+      commandId: 'custom',
+      key: colourProfileKey,
+      value: 'custom',
+    );
+    await t.pumpAndSettle();
+    await visit('Appearance');
+  });
   testWidgets('Queue returns to player and a sheet closes first', (t) async {
     await mount(t, motion: false);
     await open(t);
