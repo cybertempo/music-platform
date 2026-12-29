@@ -7,7 +7,7 @@
 - **Engine ready:** merged, but there are no screens for it, so nobody can use it yet.
 - **In review:** built, with an open pull request. It can still change.
 - **Being built:** not in the repository yet.
-- **Planned:** has a place in the [UI contract](ui-contract.md) and no working version.
+- **Planned:** agreed on, with no working version. Most have a place in the [UI contract](ui-contract.md).
 
 ## Playing
 
@@ -37,6 +37,8 @@
 | First-launch setup: languages and favourite artists | Engine ready |
 | [Moment mode](https://github.com/cybertempo/music-platform/pull/66): play for a mood or from a few songs | In review |
 | Learning from skips, reasons for each pick | Planned |
+| Finding a song's best part, mainly from YouTube's "most replayed" data | Planned |
+| "More like this part": songs like the part you love, and why you love it | Planned |
 | Importing listening history | Planned |
 
 ## Library and offline
@@ -63,7 +65,7 @@
 | Hearing check | Released, with known faults: it can close early, and it doesn't stop for calls |
 | [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69) | In review |
 | [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) | In review |
-| Waves: slowly raises and lowers the music, never above your own volume | Planned. The contract calls it `pulse`. |
+| Waves (working name): slowly raises and lowers the music, never above your own volume | Planned. The contract calls it `pulse`. |
 | Matching songs to your step pace | Planned |
 | Interval training | Planned |
 
@@ -111,6 +113,18 @@ written but not in the pull request yet.
 
 Also after 0.1.1 comes an audit of the app on Android, on an emulator and with a short manual checklist
 on a phone.
+
+## Planned next
+
+Agreed for after 0.1.1, in this order:
+
+1. **Find a song's best part**, mainly from YouTube's "most replayed" data.
+2. **Use it for Waves**, and possibly for the seek bar, crossfades and a short preview.
+3. **"More like this part"**: recommendations based on the part a listener loves, and why.
+
+Before Waves is built, a limiter has to be tested on Android, so that the swells can't get too loud. The
+candidates are tried in this order: Android's own DynamicsProcessing with the current player, then
+Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 
 ## Known problems in 0.1.0
 
