@@ -33,6 +33,8 @@ TrackDto t(String id, {String source = 'ytmusic'}) => TrackDto(
 );
 
 class FakePort implements EnginePort {
+  Completer<void>? albumDelay, likeDelay, playDelay;
+  Completer<HomeDto>? homeDelay;
   var features = {'lyrics', 'downloads'};
   var lyricsOn = true;
   @override
@@ -224,6 +226,7 @@ class FakePort implements EnginePort {
   @override
   Future<AlbumDto> album(String id) async {
     check('album $id');
+    if (albumDelay != null) await albumDelay!.future;
     return AlbumDto(
       id: id,
       title: 'Premam',
@@ -267,6 +270,7 @@ class FakePort implements EnginePort {
   @override
   Future<HomeDto> home() async {
     check('home');
+    if (homeDelay != null) return homeDelay!.future;
     return HomeDto(
       shelves: [
         ShelfDto(
@@ -365,8 +369,11 @@ class FakePort implements EnginePort {
   }
 
   @override
-  Future<void> playTracks(List<String> ids, int start) async =>
-      check('playTracks ${ids.join(',')} $start');
+  Future<void> playTracks(List<String> ids, int start) async {
+    check('playTracks ${ids.join(',')} $start');
+    if (playDelay != null) await playDelay!.future;
+  }
+
   @override
   Future<void> playEntry(BigInt entryId) async => check('playEntry $entryId');
   @override
@@ -418,7 +425,11 @@ class FakePort implements EnginePort {
   @override
   void queueSetEndBehaviour(EndBehaviourDto end, int r) => check('end $end');
   @override
-  Future<void> like(String trackId) async => check('like $trackId');
+  Future<void> like(String trackId) async {
+    check('like $trackId');
+    if (likeDelay != null) await likeDelay!.future;
+  }
+
   @override
   void unlike(String trackId) => check('unlike $trackId');
   @override
@@ -458,7 +469,12 @@ class FakeBackend implements PlayerBackend {
     completed: false,
   );
   @override
-  Future<void> setVolume(double v) async => volume = v;
+  Future<void> setVolume(double v) async {
+    volume = v;
+    if (delay != null) await delay!.future;
+  }
+
+  Completer<void>? delay;
   @override
   Future<void> open(
     String url, {
@@ -517,6 +533,33 @@ void main() {
   });
 
   Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+  test(
+    'results of old searches are forgotten, songs in a list are not',
+    () async {
+      await settle();
+      await api.commands.like(commandId: 'l', trackId: 'ytmusic:liked');
+      final kept = {...api.liked, ...api.saved};
+      await api.loadTrackDetails(kept);
+      api.refreshQueue();
+      for (var q = 0; q < 200; q++) {
+        api.applySearch(
+          [
+            page('ytmusic', [
+              for (var i = 0; i < 50; i++) SearchItemDto.track(t('page$q-$i')),
+            ]),
+          ],
+          query: 'page$q',
+          kind: SearchKind.songs,
+          append: false,
+        );
+      }
+      expect(api.tracks.length, lessThan(4 * EngineAppApi.spareTracks));
+      expect(api.tracks.keys, containsAll(api.searchTrackIds));
+      expect(kept, isNotEmpty);
+      expect(api.tracks.keys, containsAll(kept));
+    },
+  );
 
   test(
     'search shows songs and albums, then plays the results in order',
@@ -648,11 +691,8 @@ void main() {
         page('ytmusic', [SearchItemDto.track(t('old'))]),
       ],
     };
-    Future<Reply> search(String q) => api.commands.search(
-      commandId: q,
-      query: q,
-      kind: SearchKind.songs,
-    );
+    Future<Reply> search(String q) =>
+        api.commands.search(commandId: q, query: q, kind: SearchKind.songs);
     final first = search('old');
     await settle();
     await search('');
@@ -993,6 +1033,100 @@ void main() {
     expect((r as Rejected).reason, ErrorCode.not_found);
   });
 
+  test('a slow album does not replace a song chosen after it', () async {
+    final gate = port.albumDelay = Completer<void>();
+    final old = api.commands.playCollection(
+      commandId: '1',
+      kind: 'album',
+      id: 'ytmusic:al',
+      startIndex: 0,
+      shuffle: false,
+    );
+    await settle();
+    await api.commands.play(commandId: '2', trackId: 'ytmusic:new');
+    gate.complete();
+    await old;
+    expect(
+      port.calls.where((c) => c.startsWith('playTracks')).last,
+      'playTracks ytmusic:new 0',
+    );
+  });
+  test('a late shuffle leaves a newer queue alone', () async {
+    final gate = port.playDelay = Completer<void>();
+    final old = api.commands.playCollection(
+      commandId: '1',
+      kind: 'album',
+      id: 'ytmusic:al',
+      startIndex: 0,
+      shuffle: true,
+    );
+    await settle();
+    port.playDelay = null;
+    await api.commands.play(commandId: '2', trackId: 'ytmusic:new');
+    gate.complete();
+    await old;
+    expect(port.calls.last, 'playTracks ytmusic:new 0');
+  });
+  test('an older home page does not replace a newer one', () async {
+    final gate = port.homeDelay = Completer<HomeDto>();
+    final old = api.commands.loadHome(commandId: '1');
+    await settle();
+    port.homeDelay = null;
+    await api.commands.refreshHome(commandId: '2');
+    expect(api.home.current, isNotEmpty);
+    gate.complete(const HomeDto(shelves: [], failures: []));
+    await old;
+    expect(api.home.current, isNotEmpty);
+  });
+  test('the last of like and unlike is what stays', () async {
+    final gate = port.likeDelay = Completer<void>();
+    final old = api.commands.like(commandId: '1', trackId: 'ytmusic:z');
+    await settle();
+    await api.commands.unlike(commandId: '2', trackId: 'ytmusic:z');
+    gate.complete();
+    await old;
+    expect(api.liked.contains('ytmusic:z'), isFalse);
+    expect(port.calls.last, 'unlike ytmusic:z', reason: 'stored last too');
+  });
+  test('the volume shown is the one set last', () async {
+    final gate = backend.delay = Completer<void>();
+    final old = api.commands.setVolume(commandId: '1', volume: 80);
+    await settle();
+    backend.delay = null;
+    await api.commands.setVolume(commandId: '2', volume: 8);
+    gate.complete();
+    await old;
+    expect(api.playback.current.volume, 8);
+    expect(backend.volume, 0.08);
+  });
+  for (final after in ['pause', 'next', 'clear']) {
+    test('a slow album is given up after $after', () async {
+      final gate = port.albumDelay = Completer<void>();
+      final old = api.commands.playCollection(
+        commandId: '1',
+        kind: 'album',
+        id: 'ytmusic:al',
+        startIndex: 0,
+        shuffle: false,
+      );
+      await settle();
+      await switch (after) {
+        'pause' => api.commands.pause(commandId: '2'),
+        'next' => api.commands.next(commandId: '2'),
+        _ => api.commands.clearQueue(commandId: '2', expectedRevision: 1),
+      };
+      gate.complete();
+      expect(await old, isA<Ack>());
+      expect(port.calls.where((c) => c.startsWith('playTracks')), isEmpty);
+    });
+  }
+  test('a home page that fails to load stops loading', () async {
+    await api.commands.loadHome(commandId: '1');
+    port.fail = blocked;
+    expect(await api.commands.refreshHome(commandId: '2'), isA<Rejected>());
+    expect(api.home.current, isNotEmpty);
+    expect(api.home.current.any((s) => s.loading), isFalse);
+  });
   test('adding a folder needs a picker; cancelling is not an error', () async {
     // No picker (Android today): unsupported.
     final none = await api.commands.addLocalFolder(commandId: '1');
@@ -1085,12 +1219,8 @@ void main() {
   });
 
   test('lyrics from before they were turned off and on are dropped', () async {
-    LyricsDto words(String s) => LyricsDto(
-      plain: s,
-      lines: [],
-      sourceLabel: '',
-      instrumental: false,
-    );
+    LyricsDto words(String s) =>
+        LyricsDto(plain: s, lines: [], sourceLabel: '', instrumental: false);
     for (final fails in [false, true]) {
       final id = 'ytmusic:$fails';
       final gate = port.lyricsGate = Completer<LyricsDto>();

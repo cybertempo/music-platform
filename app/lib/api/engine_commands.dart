@@ -3,10 +3,12 @@ import 'dart:convert';
 
 import 'package:app_api/app_api.dart';
 
+import '../platform/audio_focus.dart';
 import '../platform/beep_player.dart';
 import '../platform/crash_log.dart';
 import 'engine_app_api.dart';
 import 'engine_port.dart';
+import 'latest_write.dart';
 import 'unsupported_commands.dart';
 
 /// The commands the engine supports today. Everything else falls through to
@@ -31,6 +33,18 @@ class EngineCommands extends UnsupportedCommands {
   }
 
   static BigInt _entry(String id) => BigInt.parse(id);
+
+  /// Goes up with everything the listener does that decides what plays. Something slow
+  /// from before that has nothing to play any more.
+  int _intent = 0;
+
+  Future<Reply> _decide(FutureOr<void> Function() f) {
+    _intent++;
+    return _run(f);
+  }
+
+  final _volume = LatestWrite<int>();
+  final _likes = <String, LatestWrite<bool>>{};
 
   // ---- diagnostics -----------------------------------------------------------------
 
@@ -293,6 +307,8 @@ class EngineCommands extends UnsupportedCommands {
     if (beeps == null) return unsupported;
     return _run(() async {
       _e.hearingStart();
+      _intent++;
+      api.listenerPauses.add(null);
       await api.player.pause();
       await _beep(beeps);
     });
@@ -354,7 +370,7 @@ class EngineCommands extends UnsupportedCommands {
     required String commandId,
     String? trackId,
     String? entryId,
-  }) => _run(() async {
+  }) => _decide(() async {
     if (entryId != null) return _e.playEntry(_entry(entryId));
     if (trackId == null) throw const FormatException('trackId or entryId');
     final results = api.searchTrackIds;
@@ -364,10 +380,21 @@ class EngineCommands extends UnsupportedCommands {
 
   // ---- home ----------------------------------------------------------------------
 
+  int _homeSeq = 0;
+
+  /// Only the newest request says what Home shows.
   @override
   Future<Reply> loadHome({required String commandId}) => _run(() async {
-    api.setHomeLoading();
-    api.applyHome(await _e.home());
+    final seq = ++_homeSeq;
+    api.setHomeLoading(true);
+    try {
+      final home = await _e.home();
+      if (seq == _homeSeq) api.applyHome(home);
+    } on Object {
+      if (seq != _homeSeq) return;
+      api.setHomeLoading(false);
+      rethrow;
+    }
   });
 
   @override
@@ -475,18 +502,37 @@ class EngineCommands extends UnsupportedCommands {
     if (known == null && kind != 'playlist' && kind != 'album') {
       return unsupported;
     }
+    final intent = ++_intent;
     return _run(() async {
       // Play an album or playlist that hasn't been opened yet: open it first.
-      final ids = known ?? await _load(kind, id);
+      List<String> ids;
+      try {
+        ids = known ?? await _load(kind, id);
+      } on Object {
+        if (intent != _intent) return; // Nobody waits for it any more.
+        rethrow;
+      }
+      if (intent != _intent) return;
       await _e.playTracks(ids, startIndex);
-      if (shuffle) _e.queueSetShuffle(true, api.revision);
+      // Another queue may be there by now.
+      if (shuffle && intent == _intent) _e.queueSetShuffle(true, api.revision);
     });
   }
 
   @override
-  Future<Reply> pause({required String commandId}) => _run(_e.pause);
+  Future<Reply> pause({required String commandId}) {
+    if (!commandId.startsWith(AudioFocus.idPrefix)) {
+      api.listenerPauses.add(null);
+    }
+    return _decide(_e.pause);
+  }
+
   @override
-  Future<Reply> resume({required String commandId}) => _run(_e.resume);
+  Future<Reply> resume({required String commandId}) =>
+      // After a call the music goes on, unless the listener chose something meanwhile.
+      commandId.startsWith(AudioFocus.idPrefix)
+      ? _run(_e.resume)
+      : _decide(_e.resume);
   @override
   Future<Reply> seek({required String commandId, required int ms}) =>
       _run(() => _e.seek(ms < 0 ? 0 : ms));
@@ -501,19 +547,23 @@ class EngineCommands extends UnsupportedCommands {
   }
 
   @override
-  Future<Reply> next({required String commandId}) => _run(_e.next);
+  Future<Reply> next({required String commandId}) => _decide(_e.next);
   @override
-  Future<Reply> previous({required String commandId}) => _run(_e.previous);
+  Future<Reply> previous({required String commandId}) => _decide(_e.previous);
 
   /// Contract volume is 0–100; the player takes 0.0–1.0.
   @override
   Future<Reply> setVolume({required String commandId, required int volume}) =>
-      _run(() async {
-        final v = volume.clamp(0, 100);
-        await api.player.setVolume(v / 100);
-        api.volume = v;
-        api.publishPlayback();
-      });
+      _run(
+        () => _volume.write(
+          volume.clamp(0, 100),
+          (v) => api.player.setVolume(v / 100),
+          done: (v) {
+            api.volume = v;
+            api.publishPlayback();
+          },
+        ),
+      );
 
   // ---- queue ---------------------------------------------------------------------
 
@@ -593,7 +643,7 @@ class EngineCommands extends UnsupportedCommands {
   Future<Reply> clearQueue({
     required String commandId,
     required int expectedRevision,
-  }) => _run(() => _e.queueClear(expectedRevision));
+  }) => _decide(() => _e.queueClear(expectedRevision));
 
   // ---- search --------------------------------------------------------------------
 
@@ -700,18 +750,32 @@ class EngineCommands extends UnsupportedCommands {
   @override
   Future<Reply> like({required String commandId, required String trackId}) =>
       _run(() async {
-        await _e.like(trackId);
-        api.liked.add(trackId);
+        await _setLiked(trackId, true);
+        if (!api.liked.contains(trackId)) return;
         await _know(trackId);
         api.republishTracks();
       });
   @override
   Future<Reply> unlike({required String commandId, required String trackId}) =>
-      _run(() {
-        _e.unlike(trackId);
-        api.liked.remove(trackId);
-        api.republishTracks();
-      });
+      _run(() => _setLiked(trackId, false));
+
+  /// One at a time for each song, so the last tap is what is stored.
+  Future<void> _setLiked(String trackId, bool on) async {
+    final writes = _likes.putIfAbsent(trackId, LatestWrite<bool>.new);
+    try {
+      await writes.write(
+        on,
+        (on) async => on ? await _e.like(trackId) : _e.unlike(trackId),
+        done: (on) {
+          on ? api.liked.add(trackId) : api.liked.remove(trackId);
+          api.republishTracks();
+        },
+      );
+    } finally {
+      if (!writes.busy) _likes.remove(trackId);
+    }
+  }
+
   @override
   Future<Reply> blockTrack({
     required String commandId,
@@ -752,7 +816,7 @@ class EngineCommands extends UnsupportedCommands {
 
   Future<void> _know(String trackId) async {
     if (!api.tracks.containsKey(trackId)) {
-      api.tracks[trackId] = await _e.track(trackId);
+      api.remember([await _e.track(trackId)]);
     }
   }
 

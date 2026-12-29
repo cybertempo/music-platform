@@ -74,8 +74,43 @@ class EngineAppApi implements AppApi {
   // ---- state the adapter keeps ---------------------------------------------------
 
   /// Every track the adapter has seen, by ID, so views can be built without
-  /// asking the engine again.
+  /// asking the engine again. The oldest that nothing shows are forgotten, see
+  /// [remember].
   final tracks = <String, TrackDto>{};
+
+  /// How many tracks are kept beyond the ones a list needs.
+  static const spareTracks = 1000;
+
+  void remember(Iterable<TrackDto> list) {
+    for (final t in list) {
+      // Taken out first, so the newest are last.
+      tracks.remove(t.id);
+      tracks[t.id] = t;
+    }
+  }
+
+  /// Called after a list was replaced.
+  void _forgetTracks() {
+    // Not on every call: this looks at all of them.
+    final lists = liked.length + saved.length + localTrackIds.length;
+    if (tracks.length < lists + searchTrackIds.length + 2 * spareTracks) return;
+    final shown = {
+      ...liked,
+      ...saved,
+      ...localTrackIds,
+      ...searchTrackIds,
+      for (final e in queueDto?.entries ?? const <QueueEntryDto>[]) e.track.id,
+    };
+    final spare = [
+      for (final id in tracks.keys)
+        if (!shown.contains(id)) id,
+    ];
+    if (spare.length <= spareTracks) return;
+    spare.take(spare.length - spareTracks).forEach(tracks.remove);
+  }
+
+  /// The listener paused, also when the music was silent already.
+  final listenerPauses = StreamController<void>.broadcast();
   final liked = <String>{};
   final saved = <String>{};
 
@@ -179,9 +214,7 @@ class EngineAppApi implements AppApi {
     _localSeen = seen;
     try {
       final list = port.localTracks();
-      for (final t in list) {
-        tracks[t.id] = t;
-      }
+      remember(list);
       localTrackIds = [for (final t in list) t.id];
     } on Object catch (e) {
       noticeWarning('Couldn\'t list your music files: $e');
@@ -197,7 +230,7 @@ class EngineAppApi implements AppApi {
     for (final id in ids.toSet()) {
       if (tracks.containsKey(id)) continue;
       try {
-        tracks[id] = await port.track(id);
+        remember([await port.track(id)]);
         found = true;
       } on Object catch (_) {
         // Shown once details arrive another way; an unknown ID isn't an error.
@@ -281,9 +314,8 @@ class EngineAppApi implements AppApi {
     try {
       final q = port.queueSnapshot();
       queueDto = q;
-      for (final e in q.entries) {
-        tracks[e.track.id] = e.track;
-      }
+      remember([for (final e in q.entries) e.track]);
+      _forgetTracks();
     } on Object {
       // Engine not started: keep the empty queue.
     }
@@ -364,8 +396,17 @@ class EngineAppApi implements AppApi {
 
   // ---- albums, artists, playlists -------------------------------------------------
 
-  final _albums = <String, Value<Album?>>{};
-  final _lyrics = <String, Value<Lyrics>>{};
+  late final _albums = ValueCache<Album?>(
+    () => null,
+    onForget: (id) => _collectionTrackIds.remove('album:$id'),
+  );
+  late final _lyrics = ValueCache<Lyrics>(
+    () => noLyrics,
+    onForget: (id) {
+      _lyricsAsked.remove(id);
+      _lyricsFailed.remove(id);
+    },
+  );
   final _lyricsAsked = <String>{};
 
   /// Goes up when lyrics are turned on or off. A lookup from before that has nothing to
@@ -378,10 +419,16 @@ class EngineAppApi implements AppApi {
   /// wait a failing lookup would repeat on every rebuild.
   Duration lyricsRetryBase = const Duration(seconds: 30);
   static const lyricsRetryMax = Duration(minutes: 30);
-  final _details = <String, Value<Details?>>{};
+  late final _details = ValueCache<Details?>(
+    () => null,
+    onForget: (id) => _detailsAsked.remove(id),
+  );
   final _detailsAsked = <String>{};
-  final _artists = <String, Value<Artist?>>{};
-  final _playlists = <String, Value<Playlist?>>{};
+  final _artists = ValueCache<Artist?>(() => null);
+  late final _playlists = ValueCache<Playlist?>(
+    () => null,
+    onForget: (id) => _collectionTrackIds.remove('playlist:$id'),
+  );
   final _collectionTrackIds = <String, List<String>>{};
 
   /// The track IDs of an album or playlist that was opened, in order, for
@@ -603,11 +650,12 @@ class EngineAppApi implements AppApi {
   /// Shows the home rows. A source that failed keeps an empty row with its
   /// error, so the page can say why (offline, network blocked).
   void applyHome(HomeDto h) {
-    for (final s in h.shelves) {
-      for (final i in s.items) {
-        if (i case SearchItemDto_Track(field0: final t)) tracks[t.id] = t;
-      }
-    }
+    remember([
+      for (final s in h.shelves)
+        for (final i in s.items)
+          if (i case SearchItemDto_Track(field0: final t)) t,
+    ]);
+    _forgetTracks();
     homeValue.set([
       for (final s in h.shelves)
         (
@@ -630,7 +678,7 @@ class EngineAppApi implements AppApi {
     ]);
   }
 
-  void setHomeLoading() {
+  void setHomeLoading(bool loading) {
     homeValue.set([
       for (final s in homeValue.current)
         (
@@ -638,7 +686,7 @@ class EngineAppApi implements AppApi {
           kind: s.kind,
           title: s.title,
           items: s.items,
-          loading: true,
+          loading: loading,
           error: s.error,
         ),
     ]);
@@ -746,7 +794,7 @@ class EngineAppApi implements AppApi {
       }
       for (final i in r.items) {
         if (i case SearchItemDto_Track(:final field0)) {
-          tracks[field0.id] = field0;
+          remember([field0]);
           if (!ids.contains(field0.id)) ids.add(field0.id);
         } else if (mediaItem(i) case final m?) {
           if (!items.any((x) => x.kind == m.kind && x.id == m.id)) items.add(m);
@@ -754,6 +802,7 @@ class EngineAppApi implements AppApi {
       }
     }
     searchTrackIds = List.unmodifiable(ids);
+    _forgetTracks();
     sourcesValue.set(statuses.values.toList());
     publishSearch((
       query: query,
@@ -1130,17 +1179,14 @@ class EngineAppApi implements AppApi {
   @override
   late final Read<List<Shelf>> explore = fixed(const []);
   @override
-  Read<Artist?> artist(String artistId) =>
-      _artists.putIfAbsent(artistId, () => Value<Artist?>(null));
+  Read<Artist?> artist(String artistId) => _artists.of(artistId);
   @override
-  Read<Album?> album(String albumId) =>
-      _albums.putIfAbsent(albumId, () => Value<Album?>(null));
+  Read<Album?> album(String albumId) => _albums.of(albumId);
   @override
-  Read<Playlist?> playlist(String playlistId) =>
-      _playlists.putIfAbsent(playlistId, () => Value<Playlist?>(null));
+  Read<Playlist?> playlist(String playlistId) => _playlists.of(playlistId);
   @override
   Read<Details?> trackDetails(String trackId) {
-    final v = _details.putIfAbsent(trackId, () => Value<Details?>(null));
+    final v = _details.of(trackId);
     if (_detailsAsked.add(trackId)) unawaited(_loadDetails(trackId, v));
     return v;
   }
@@ -1285,10 +1331,10 @@ class EngineAppApi implements AppApi {
     _lyricsRound++;
     _lyricsAsked.clear();
     _lyricsFailed.clear();
-    for (final MapEntry(key: id, value: v) in _lyrics.entries) {
-      if (on) {
-        lyrics(id);
-      } else {
+    if (on) {
+      _lyrics.ids.forEach(lyrics);
+    } else {
+      for (final v in _lyrics.values) {
         v.set(noLyrics);
       }
     }
@@ -1596,7 +1642,7 @@ class EngineAppApi implements AppApi {
   /// grows with each failure (see [lyricsRetryBase]).
   @override
   Read<Lyrics> lyrics(String trackId) {
-    final v = _lyrics.putIfAbsent(trackId, () => Value<Lyrics>(noLyrics));
+    final v = _lyrics.of(trackId);
     final failed = _lyricsFailed[trackId];
     if (failed != null && DateTime.now().isBefore(failed.retryAt)) return v;
     if (_lyricsAsked.add(trackId)) {
