@@ -46,6 +46,14 @@ features! {
     YtDlp = "ytdlp": on,
     /// Keeps playing similar songs when the queue runs low.
     Radio = "radio": on,
+    /// The listener's own playlists, and online ones kept in the library.
+    Playlists = "playlists": on,
+    /// Playlists that play one after another behind the queue.
+    LinkedPlaylists = "linked_playlists": on,
+    /// Stopping the queue after a song, or looping it up to one.
+    QueuePoints = "queue_points": on,
+    /// Disliking a song: less like it, and never suggested again.
+    Dislikes = "dislikes": on,
     /// Rows from online sources on the home page. Recent and liked songs stay.
     HomeSuggestions = "home_suggestions": on,
     /// First-launch questions about languages and artists, editable later.

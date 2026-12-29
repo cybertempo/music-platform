@@ -361,8 +361,18 @@ impl Engine {
         Err(last_err)
     }
 
+    /// What must not be suggested. Only automatic suggestions are filtered, never what the
+    /// listener queues. If it can't be read they go on unfiltered rather than stopping.
     pub(crate) fn blocked(&self) -> BlockFilter {
-        self.library().block_filter().unwrap_or_else(|e| {
+        let filter = if self.has(Feature::Dislikes) {
+            self.library().block_and_dislike_filter().map(|mut f| {
+                f.add_tracks(self.moment_dislikes());
+                f
+            })
+        } else {
+            self.library().block_filter()
+        };
+        filter.unwrap_or_else(|e| {
             tracing::warn!(error = %e, "couldn't read the blocks");
             BlockFilter::default()
         })
@@ -405,7 +415,8 @@ impl Engine {
         );
         let similar: Vec<Artist> = similar_to(&pages)
             .into_iter()
-            .filter(|a| !signals.knows_artist(&a.id) && !blocked.blocks_artist(&a.id))
+            .filter(|a| !signals.knows_artist(&a.id) && !signals.turned_down(&a.id))
+            .filter(|a| !blocked.blocks_artist(&a.id))
             .collect();
         let new_pages = self
             .artist_pages(
@@ -508,6 +519,16 @@ impl Engine {
             if let Ok(Some(t)) = self.library().track(&id) {
                 s.liked(&t);
                 own.push(t);
+            }
+        }
+        let disliked = if self.has(Feature::Dislikes) {
+            self.library().disliked().unwrap_or_default()
+        } else {
+            vec![]
+        };
+        for id in disliked {
+            if let Ok(Some(t)) = self.library().track(&id) {
+                s.disliked(&t);
             }
         }
         let now = now_unix_ms();

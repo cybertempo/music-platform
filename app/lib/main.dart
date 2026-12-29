@@ -218,6 +218,7 @@ Set<UiCapability> capabilities(bool Function(String feature) has) => {
   if (has('headphone_tuning')) UiCapability.headphoneTuning,
   if (has('loudness_warning')) UiCapability.loudnessWarning,
   if (has('recommendations')) UiCapability.mixRatio,
+  if (has('playlists')) UiCapability.createPlaylist,
 };
 
 class MusicApp extends StatefulWidget {

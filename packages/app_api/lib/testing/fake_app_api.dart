@@ -314,6 +314,7 @@ class FakeAppApi implements AppApi {
     if (moment.current.status == MomentStatus.off) {
       _beforeMoment = [for (final e in queue.current.entries) e.track];
     }
+    _forgetMomentDislikes();
     _moment.emit(started);
     if (songs.isEmpty) return ack;
     _edit([for (final t in songs) _make(t)]);
@@ -1347,6 +1348,8 @@ class FakeAppApi implements AppApi {
     playlistId: null,
     temporary: false,
     endBehaviour: EndBehaviour.continueRadio,
+    point: null,
+    linkedPlaylists: const [],
   ));
   @override
   Read<QueueView> get queue => _queue;
@@ -1411,6 +1414,7 @@ class FakeAppApi implements AppApi {
     List<TrackView> tracks, {
     String? id,
     String owner = 'you',
+    bool editable = true,
   }) => (
     playlistId: id ?? 'p${_serial++}',
     revision: 0,
@@ -1423,6 +1427,7 @@ class FakeAppApi implements AppApi {
     offlineState: null,
     smart: false,
     folderId: null,
+    editable: editable,
   );
   late final _library = _value<Library>((
     playlists: [
@@ -1438,6 +1443,20 @@ class FakeAppApi implements AppApi {
   ));
   @override
   Read<Library> get library => _library;
+  late final _disliked = _value<Set<String>>(const {});
+
+  /// Disliked in the moment that is on, which counts only there.
+  final _momentDislikes = <String>{};
+  void _forgetMomentDislikes() {
+    if (_momentDislikes.isEmpty) return;
+    _disliked.emit(dislikedTracks.current.difference(_momentDislikes));
+    _momentDislikes.clear();
+  }
+
+  @override
+  Read<Set<String>> get dislikedTracks => _disliked;
+  final _blockedTracks = <String>{};
+  final _deleted = <String, Playlist>{};
   final _pinned = {'drive'};
   final _manual = {'t2'};
   final _missing = {'t7', 't39'};
@@ -1983,8 +2002,11 @@ class FakeAppApi implements AppApi {
     Shuffle? shuffle,
     String? playlistId,
     EndBehaviour? end,
+    QueuePoint? Function()? point,
+    List<LinkedPlaylist>? linked,
   }) {
     final q = queue.current;
+    final at = point == null ? q.point : point();
     _queue.emit((
       revision: q.revision + 1,
       entries: List.unmodifiable(rows),
@@ -1996,8 +2018,86 @@ class FakeAppApi implements AppApi {
       playlistId: end == null ? q.playlistId : playlistId,
       temporary: false,
       endBehaviour: end ?? q.endBehaviour,
+      point: rows.any((e) => e.entryId == at?.entryId) ? at : null,
+      linkedPlaylists: List.unmodifiable(linked ?? q.linkedPlaylists),
     ));
   }
+
+  /// Drops upcoming suggestions of a song that must not be suggested.
+  void _unsuggest(String trackId) {
+    final q = queue.current;
+    _edit([
+      for (final (i, e) in q.entries.indexed)
+        if (i <= q.currentIndex ||
+            e.track.trackId != trackId ||
+            e.origin != Origin.radio ||
+            e.pinned)
+          e,
+    ]);
+  }
+
+  void _setPlaylists(List<Playlist> all) {
+    final v = library.current;
+    _library.emit((
+      playlists: List.unmodifiable(all),
+      folders: v.folders,
+      likedSongs: v.likedSongs,
+      localFiles: v.localFiles,
+      serverLibraries: v.serverLibraries,
+      listenLater: v.listenLater,
+      tags: v.tags,
+    ));
+    _downloads.emit(_tiles());
+  }
+
+  /// One edit of a playlist the listener made; [change] returns null when it can't be.
+  Reply _editPlaylist(
+    String id,
+    int revision,
+    Playlist? Function(Playlist p) change,
+  ) {
+    final all = library.current.playlists;
+    final i = all.indexWhere((p) => p.playlistId == id);
+    if (i < 0) return const Rejected(ErrorCode.not_found);
+    if (!all[i].editable) return invalid;
+    if (all[i].revision != revision) {
+      return const Rejected(ErrorCode.stale_revision);
+    }
+    final p = change(all[i]);
+    if (p == null) return invalid;
+    _setPlaylists([...all]..[i] = p);
+    _playlist[id]?.emit(p);
+    return ack;
+  }
+
+  static Playlist _changed(
+    Playlist p, {
+    String? title,
+    String? description,
+    List<({String entryId, TrackView track})>? entries,
+  }) {
+    final rows = entries ?? p.entries;
+    return (
+      playlistId: p.playlistId,
+      revision: p.revision + 1,
+      title: title ?? p.title,
+      description: description ?? p.description,
+      artwork: rows.firstOrNull?.track.artwork,
+      owner: p.owner,
+      entries: List.unmodifiable(rows),
+      totalDuration: rows.fold<int>(0, (n, e) => n + e.track.durationMs),
+      offlineState: p.offlineState,
+      smart: p.smart,
+      folderId: p.folderId,
+      editable: p.editable,
+    );
+  }
+
+  List<TrackView>? _collection(String kind, String id) => switch (kind) {
+    'album' => album(id).current?.tracks,
+    'playlist' => playlist(id).current?.entries.map((e) => e.track).toList(),
+    _ => null,
+  };
 
   Reply _check(int revision, Reply Function(List<Entry>) fn) {
     final q = queue.current;
@@ -2183,6 +2283,9 @@ class _Commands implements Commands {
 
   @override
   Future<Reply> next({required String commandId}) async {
+    final here = q.point?.entryId == f.playback.current.entryId;
+    if (here && q.point?.kind == QueuePointKind.loopTo) return f._play(0);
+    if (here) f._edit([...q.entries], point: () => null);
     return f._play(q.currentIndex + 1);
   }
 
@@ -2250,6 +2353,121 @@ class _Commands implements Commands {
         rows.add(f._make(t));
       }
       f._edit(rows);
+      return ack;
+    });
+  }
+
+  Reply _insert(List<Entry> rows, String? after, List<TrackView> songs) {
+    final radio = rows.indexWhere(
+      (e) => e.origin == Origin.radio && !e.pinned,
+      q.currentIndex + 1,
+    );
+    var at = radio < 0 ? rows.length : radio;
+    if (after != null) {
+      at = rows.indexWhere((e) => e.entryId == after) + 1;
+      if (at == 0) return const Rejected(ErrorCode.not_found);
+    }
+    rows.insertAll(at, [for (final t in songs) f._make(t)]);
+    f._edit(rows);
+    return ack;
+  }
+
+  @override
+  Future<Reply> insertAfter({
+    required String commandId,
+    required int expectedRevision,
+    required String entryId,
+    required List<String> trackIds,
+  }) async {
+    return f._check(expectedRevision, (rows) {
+      final songs = [for (final id in trackIds) ?track(id)];
+      if (songs.length != trackIds.length) return invalid;
+      return _insert(rows, entryId, songs);
+    });
+  }
+
+  @override
+  Future<Reply> addCollectionToQueue({
+    required String commandId,
+    required String kind,
+    required String id,
+    String? afterEntryId,
+  }) async {
+    final songs = f._collection(kind, id);
+    if (songs == null || songs.isEmpty) {
+      return const Rejected(ErrorCode.not_found);
+    }
+    return _insert([...q.entries], afterEntryId, songs);
+  }
+
+  @override
+  Future<Reply> setQueuePoint({
+    required String commandId,
+    required int expectedRevision,
+    required QueuePoint? point,
+  }) async {
+    return f._check(expectedRevision, (rows) {
+      final i = rows.indexWhere((e) => e.entryId == point?.entryId);
+      if (point != null && i < 0) return const Rejected(ErrorCode.not_found);
+      if (point != null && i < q.currentIndex) return invalid;
+      f._edit(rows, point: () => point);
+      return ack;
+    });
+  }
+
+  @override
+  Future<Reply> linkPlaylist({
+    required String commandId,
+    required String playlistId,
+  }) async {
+    final p = f.playlist(playlistId).current;
+    if (p == null) return const Rejected(ErrorCode.not_found);
+    final linkId = 'link-${f._serial++}';
+    f._edit(
+      [...q.entries],
+      linked: [
+        ...q.linkedPlaylists,
+        (
+          linkId: linkId,
+          playlistId: p.playlistId,
+          title: p.title,
+          artwork: p.artwork,
+          trackCount: p.entries.length,
+        ),
+      ],
+    );
+    return Ack(createdId: linkId);
+  }
+
+  @override
+  Future<Reply> unlinkPlaylist({
+    required String commandId,
+    required int expectedRevision,
+    required String linkId,
+  }) async {
+    return f._check(expectedRevision, (rows) {
+      final all = [...q.linkedPlaylists];
+      final i = all.indexWhere((l) => l.linkId == linkId);
+      if (i < 0) return const Rejected(ErrorCode.not_found);
+      f._edit(rows, linked: all..removeAt(i));
+      return ack;
+    });
+  }
+
+  @override
+  Future<Reply> moveLinkedPlaylist({
+    required String commandId,
+    required int expectedRevision,
+    required String linkId,
+    required int toIndex,
+  }) async {
+    return f._check(expectedRevision, (rows) {
+      final all = [...q.linkedPlaylists];
+      final i = all.indexWhere((l) => l.linkId == linkId);
+      if (i < 0) return const Rejected(ErrorCode.not_found);
+      if (toIndex < 0 || toIndex >= all.length) return invalid;
+      final l = all.removeAt(i);
+      f._edit(rows, linked: all..insert(toIndex, l));
       return ack;
     });
   }
@@ -2387,7 +2605,7 @@ class _Commands implements Commands {
   }) async {
     return f._check(expectedRevision, (rows) {
       rows.removeWhere((e) => e.entryId != f.playback.current.entryId);
-      f._edit(rows);
+      f._edit(rows, point: () => null, linked: const []);
       return ack;
     });
   }
@@ -2649,6 +2867,7 @@ class _Commands implements Commands {
       if (at >= 0 && at < q.entries.length) q.entries[at],
       for (final t in f._beforeMoment) f._make(t),
     ]);
+    f._forgetMomentDislikes();
     f._moment.emit(f._newMoment(MomentStatus.off));
     return ack;
   }
@@ -2782,7 +3001,13 @@ class _Commands implements Commands {
     required int expectedRevision,
   }) async {
     if (id == offlineLibraryId) return invalid;
-    return unsupported;
+    return f._editPlaylist(
+      id,
+      expectedRevision,
+      (p) => name.trim().isEmpty
+          ? null
+          : FakeAppApi._changed(p, title: name.trim()),
+    );
   }
 
   @override
@@ -2793,7 +3018,11 @@ class _Commands implements Commands {
     required int expectedRevision,
   }) async {
     if (id == offlineLibraryId) return invalid;
-    return unsupported;
+    return f._editPlaylist(
+      id,
+      expectedRevision,
+      (p) => FakeAppApi._changed(p, description: text.trim()),
+    );
   }
 
   @override
@@ -2803,7 +3032,28 @@ class _Commands implements Commands {
     required int expectedRevision,
   }) async {
     if (id == offlineLibraryId) return invalid;
-    return unsupported;
+    Playlist? gone;
+    final r = f._editPlaylist(id, expectedRevision, (p) => gone = p);
+    if (gone case final p?) {
+      f._setPlaylists([
+        for (final x in f.library.current.playlists)
+          if (x.playlistId != id) x,
+      ]);
+      f._playlist[id]?.emit(null);
+      final noticeId = 'deleted-${f._serial++}';
+      f._deleted[noticeId] = p;
+      f._notices.emit([
+        ...f.notices.current,
+        (
+          noticeId: noticeId,
+          kind: 'undo',
+          textCode: 'Deleted “${p.title}”',
+          relatedIds: [id],
+          expiresAt: DateTime.now().millisecondsSinceEpoch + 10000,
+        ),
+      ]);
+    }
+    return r;
   }
 
   @override
@@ -2814,7 +3064,20 @@ class _Commands implements Commands {
     required int expectedRevision,
   }) async {
     if (id == offlineLibraryId) return invalid;
-    return unsupported;
+    final songs = [for (final t in trackIds) ?track(t)];
+    return f._editPlaylist(
+      id,
+      expectedRevision,
+      (p) => songs.length != trackIds.length
+          ? null
+          : FakeAppApi._changed(
+              p,
+              entries: [
+                ...p.entries,
+                for (final t in songs) (entryId: 'pe${f._serial++}', track: t),
+              ],
+            ),
+    );
   }
 
   @override
@@ -2825,7 +3088,17 @@ class _Commands implements Commands {
     required int expectedRevision,
   }) async {
     if (id == offlineLibraryId) return invalid;
-    return unsupported;
+    return f._editPlaylist(
+      id,
+      expectedRevision,
+      (p) => FakeAppApi._changed(
+        p,
+        entries: [
+          for (final e in p.entries)
+            if (!entryIds.contains(e.entryId)) e,
+        ],
+      ),
+    );
   }
 
   @override
@@ -2837,7 +3110,13 @@ class _Commands implements Commands {
     required int expectedRevision,
   }) async {
     if (id == offlineLibraryId) return invalid;
-    return unsupported;
+    return f._editPlaylist(id, expectedRevision, (p) {
+      final rows = [...p.entries];
+      final i = rows.indexWhere((e) => e.entryId == entryId);
+      if (i < 0 || toIndex < 0 || toIndex >= rows.length) return null;
+      final e = rows.removeAt(i);
+      return FakeAppApi._changed(p, entries: rows..insert(toIndex, e));
+    });
   }
 
   @override
@@ -2846,7 +3125,43 @@ class _Commands implements Commands {
     required String id,
     required int expectedRevision,
   }) async {
-    return unsupported;
+    final p = f.playlist(id).current;
+    if (p == null) return const Rejected(ErrorCode.not_found);
+    final copy = f.makeList(p.editable ? '${p.title} (copy)' : p.title, [
+      for (final e in p.entries) e.track,
+    ]);
+    f.insert(copy);
+    return Ack(createdId: copy.playlistId);
+  }
+
+  /// The fake has no online playlists to open, so only previews that publish one
+  /// through [FakeAppApi.playlist] can keep it.
+  @override
+  Future<Reply> addPlaylistToLibrary({
+    required String commandId,
+    required String playlistId,
+  }) async {
+    final p = f.playlist(playlistId).current;
+    if (p == null) return const Rejected(ErrorCode.not_found);
+    if (p.editable) return invalid;
+    if (!f.library.current.playlists.contains(p)) f.insert(p);
+    return ack;
+  }
+
+  @override
+  Future<Reply> removePlaylistFromLibrary({
+    required String commandId,
+    required String playlistId,
+  }) async {
+    final all = f.library.current.playlists;
+    final p = all.where((p) => p.playlistId == playlistId).firstOrNull;
+    if (p == null) return const Rejected(ErrorCode.not_found);
+    if (p.editable) return invalid;
+    f._setPlaylists([
+      for (final x in all)
+        if (x != p) x,
+    ]);
+    return ack;
   }
 
   @override
@@ -3924,6 +4239,7 @@ class _Commands implements Commands {
   }) async {
     final t = track(trackId);
     if (t == null) return invalid;
+    f._disliked.emit({...f.dislikedTracks.current}..remove(trackId));
     return f._like(t, true);
   }
 
@@ -3935,6 +4251,32 @@ class _Commands implements Commands {
     final t = track(trackId);
     if (t == null) return invalid;
     return f._like(t, false);
+  }
+
+  @override
+  Future<Reply> dislike({
+    required String commandId,
+    required String trackId,
+  }) async {
+    final t = track(trackId);
+    if (t == null) return invalid;
+    if (f.moment.current.status == MomentStatus.on) {
+      f._momentDislikes.add(trackId);
+    } else if (t.liked) {
+      f._like(t, false);
+    }
+    f._disliked.emit({...f.dislikedTracks.current, trackId});
+    f._unsuggest(trackId);
+    return ack;
+  }
+
+  @override
+  Future<Reply> undislike({
+    required String commandId,
+    required String trackId,
+  }) async {
+    f._disliked.emit({...f.dislikedTracks.current}..remove(trackId));
+    return ack;
   }
 
   @override
@@ -3968,7 +4310,10 @@ class _Commands implements Commands {
     required String commandId,
     required String trackId,
   }) async {
-    return unsupported;
+    if (track(trackId) == null) return invalid;
+    f._blockedTracks.add(trackId);
+    f._unsuggest(trackId);
+    return Ack(createdId: 'block-$trackId');
   }
 
   @override
@@ -3976,7 +4321,9 @@ class _Commands implements Commands {
     required String commandId,
     required String blockId,
   }) async {
-    return unsupported;
+    return f._blockedTracks.remove(blockId.replaceFirst('block-', ''))
+        ? ack
+        : const Rejected(ErrorCode.not_found);
   }
 
   @override
@@ -4083,7 +4430,10 @@ class _Commands implements Commands {
     required String commandId,
     required String noticeId,
   }) async {
-    return unsupported;
+    final p = f._deleted.remove(noticeId);
+    if (p == null) return const Rejected(ErrorCode.not_found);
+    f.insert(p);
+    return dismiss(commandId: commandId, noticeId: noticeId);
   }
 
   @override
@@ -4091,7 +4441,11 @@ class _Commands implements Commands {
     required String commandId,
     required String noticeId,
   }) async {
-    return unsupported;
+    f._notices.emit([
+      for (final n in f.notices.current)
+        if (n.noticeId != noticeId) n,
+    ]);
+    return ack;
   }
 
   @override
