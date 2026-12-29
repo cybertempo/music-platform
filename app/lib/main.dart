@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:math';
 
+import 'package:app_api/brand.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -22,6 +23,7 @@ import 'platform/beep_player.dart';
 import 'platform/media_session.dart';
 import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
+import 'platform/system_back.dart';
 import 'update/updater.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
@@ -29,7 +31,9 @@ import 'src/rust/api/dto.dart';
 import 'src/rust/api/engine.dart' show engineVersion, startEngine;
 import 'src/rust/frb_generated.dart';
 
-const appName = 'MusicPlatform';
+/// The folder in Music for saved songs. Not [appName]: renaming the app must not
+/// lose the songs already there.
+const musicFolderName = 'Xendale';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -116,7 +120,7 @@ Future<bool> exportText(String text) async {
     await Clipboard.setData(ClipboardData(text: text));
     return true;
   }
-  final to = await getSaveLocation(suggestedName: 'xendale-crash-report.txt');
+  final to = await getSaveLocation(suggestedName: 'crash-report.txt');
   if (to == null) return false;
   await File(to.path).writeAsString(text);
   return true;
@@ -152,8 +156,8 @@ Future<EngineConfig> engineConfig() async {
   final cache = await getApplicationCacheDirectory();
   // Android: shared Music/<App>; desktop: ~/Music/<App>. The listener can change it.
   final musicRoot = Platform.isAndroid
-      ? '/storage/emulated/0/Music/$appName'
-      : '${(await getDownloadsDirectory())?.parent.path ?? data.path}/Music/$appName';
+      ? '/storage/emulated/0/Music/$musicFolderName'
+      : '${(await getDownloadsDirectory())?.parent.path ?? data.path}/Music/$musicFolderName';
   return EngineConfig(
     os: currentOs(),
     deviceId: installId(data),
@@ -203,18 +207,42 @@ Set<UiCapability> capabilities(bool Function(String feature) has) => {
   if (has('playlists')) UiCapability.createPlaylist,
 };
 
-class MusicApp extends StatelessWidget {
-  MusicApp({super.key, required this.api});
+class MusicApp extends StatefulWidget {
+  const MusicApp({super.key, required this.api});
   final EngineAppApi api;
-  late final _covers = Covers(() => api.dataSaver.current.active);
+
+  @override
+  State<MusicApp> createState() => _MusicAppState();
+}
+
+class _MusicAppState extends State<MusicApp> {
+  final back = SystemBack();
+  late final _covers = Covers(() => widget.api.dataSaver.current.active);
+
+  @override
+  void initState() {
+    super.initState();
+    back.attach();
+  }
+
+  @override
+  void dispose() {
+    back.detach();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: appName,
     debugShowCheckedModeBanner: false,
     theme: skin(Brightness.dark),
+    onNavigationNotification: back.onNavigation,
     home: LumaShell(
-      Luma(api, _covers.draw, capabilities: capabilities(api.has)),
+      Luma(
+        widget.api,
+        _covers.draw,
+        capabilities: capabilities(widget.api.has),
+      ),
     ),
   );
 }

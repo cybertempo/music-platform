@@ -605,6 +605,20 @@ async fn a_moment_that_ends_meanwhile_takes_its_late_steps_with_it() {
     a.gate.open();
     a.settle().await;
     assert_eq!(a.heard(), Some((a.current(), true)), "{}", a.now());
+
+    // The same after Next, while its song still plays: that one isn't skipped.
+    let (_dir, mut a) = app();
+    a.play(&["a", "b"]).await;
+    a.gate.close(&["radio"]);
+    a.e.start_moment_from_songs(&ids(&["m1"])).await.unwrap();
+    let e = a.e.clone();
+    tokio::spawn(async move { e.next().await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    a.e.stop_moment().unwrap();
+    a.gate.open();
+    a.settle().await;
+    assert_eq!(a.now(), "m1");
+    assert_eq!(a.heard(), Some((a.current(), true)));
 }
 
 #[tokio::test]

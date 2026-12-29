@@ -1,4 +1,5 @@
 import 'package:app_api/app_api.dart';
+import 'package:app_api/brand.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:flutter/services.dart';
 import 'package:flutter/scheduler.dart';
@@ -13,6 +14,8 @@ part 'components/song_row.dart';
 part 'blocks/play_button.dart';
 part 'blocks/mini.dart';
 part 'blocks/player.dart';
+part 'blocks/phone_player.dart';
+part 'blocks/custom_colour.dart';
 part 'blocks/song_details.dart';
 part 'blocks/position.dart';
 part 'blocks/transport.dart';

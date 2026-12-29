@@ -9,6 +9,52 @@ double contrast(Color a, Color b) {
 }
 
 void main() {
+  test('custom profiles retain contrast across 8712 HSL samples', () {
+    for (var hue = 0; hue < 360; hue += 5) {
+      for (var sat = 0; sat <= 10; sat++) {
+        for (var level = 0; level <= 10; level++) {
+          final picked = HSLColor.fromAHSL(
+            1,
+            hue.toDouble(),
+            sat / 10,
+            level / 10,
+          ).toColor();
+          final c = readableAccent(picked);
+          final selected = Color.alphaBlend(
+            c.withValues(alpha: .10),
+            const Color(0xff1c1e20),
+          );
+          expect(contrast(c, selected), greaterThanOrEqualTo(4.5));
+          expect(
+            contrast(c, const Color(0xff101112)),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+      }
+    }
+    for (final picked in [
+      const Color(0xff000000),
+      const Color(0xff0000ff),
+      const Color(0xffff0000),
+      ...ColourProfile.values.map((p) => p.accent),
+    ]) {
+      final scheme = skin(Brightness.light, accent: picked).colorScheme;
+      expect(
+        contrast(scheme.primary, scheme.surfaceContainer),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+    for (final code in [null, '#xyz', '000000', 42]) {
+      expect(
+        customAccent({
+          colourProfileKey: 'custom',
+          if (code != null) customColourKey: code,
+        }),
+        isNull,
+      );
+    }
+  });
+
   test('palette IDs are unique and missing or invalid values select Lime', () {
     expect(ColourProfile.values.map((p) => p.name).toSet(), hasLength(20));
     for (final prefs in <Map<String, Object>>[
