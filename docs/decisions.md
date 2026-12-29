@@ -88,8 +88,12 @@ get a fixed limit of their own, about 85 dB by estimate.
 *December 2026. Being built.* Saved songs will go to `Music/Xendale`, a folder other apps can write to.
 An earlier design kept working on the files there, and every audit found another way that could damage
 or delete a file that wasn't the app's. So a song is now finished in private storage and copied out
-once. After that the app touches it only when the listener asks. The cost is that an interrupted copy
-may leave an incomplete file behind.
+once. After that the app touches it only when the listener asks.
+
+This has costs. A crash in the middle of the copy may leave an incomplete file behind, because the app
+doesn't delete a file it can't prove it made. A save can take up to 10 seconds longer while it waits for
+the cover or lyrics. Lyrics found later show in the app, and go into the file only if the listener
+chooses to change songs they already have.
 
 ## The app ID and music folder never change
 

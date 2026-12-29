@@ -47,7 +47,7 @@
 | Saving single songs for offline | Released, with a known fault when storage is nearly full |
 | Your own music folders | Released |
 | Lyrics and song credits | Released |
-| Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built |
+| Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. Written, not in the repository yet. |
 | Removing saved songs | Being built |
 | Sharper covers and a data saver | Being built |
 | Making and editing playlists | Being built |
