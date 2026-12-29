@@ -900,10 +900,10 @@ return filterCommand(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( BigInt entryId,  MediaSourceDto source,  BigInt startMs,  bool autoplay)?  load,TResult Function( BigInt entryId,  MediaSourceDto source)?  preload,TResult Function()?  clearPreload,TResult Function()?  play,TResult Function()?  pause,TResult Function( BigInt positionMs)?  seek,TResult Function()?  stop,TResult Function( double volume)?  setVolume,TResult Function( String af)?  setFilters,TResult Function( String label,  String param,  String value)?  filterCommand,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( int load,  BigInt entryId,  MediaSourceDto source,  BigInt startMs,  bool autoplay)?  load,TResult Function( BigInt entryId,  MediaSourceDto source)?  preload,TResult Function()?  clearPreload,TResult Function()?  play,TResult Function()?  pause,TResult Function( BigInt positionMs)?  seek,TResult Function()?  stop,TResult Function( double volume)?  setVolume,TResult Function( String af)?  setFilters,TResult Function( String label,  String param,  String value)?  filterCommand,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case PlayerCommandDto_Load() when load != null:
-return load(_that.entryId,_that.source,_that.startMs,_that.autoplay);case PlayerCommandDto_Preload() when preload != null:
+return load(_that.load,_that.entryId,_that.source,_that.startMs,_that.autoplay);case PlayerCommandDto_Preload() when preload != null:
 return preload(_that.entryId,_that.source);case PlayerCommandDto_ClearPreload() when clearPreload != null:
 return clearPreload();case PlayerCommandDto_Play() when play != null:
 return play();case PlayerCommandDto_Pause() when pause != null:
@@ -930,10 +930,10 @@ return filterCommand(_that.label,_that.param,_that.value);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( BigInt entryId,  MediaSourceDto source,  BigInt startMs,  bool autoplay)  load,required TResult Function( BigInt entryId,  MediaSourceDto source)  preload,required TResult Function()  clearPreload,required TResult Function()  play,required TResult Function()  pause,required TResult Function( BigInt positionMs)  seek,required TResult Function()  stop,required TResult Function( double volume)  setVolume,required TResult Function( String af)  setFilters,required TResult Function( String label,  String param,  String value)  filterCommand,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( int load,  BigInt entryId,  MediaSourceDto source,  BigInt startMs,  bool autoplay)  load,required TResult Function( BigInt entryId,  MediaSourceDto source)  preload,required TResult Function()  clearPreload,required TResult Function()  play,required TResult Function()  pause,required TResult Function( BigInt positionMs)  seek,required TResult Function()  stop,required TResult Function( double volume)  setVolume,required TResult Function( String af)  setFilters,required TResult Function( String label,  String param,  String value)  filterCommand,}) {final _that = this;
 switch (_that) {
 case PlayerCommandDto_Load():
-return load(_that.entryId,_that.source,_that.startMs,_that.autoplay);case PlayerCommandDto_Preload():
+return load(_that.load,_that.entryId,_that.source,_that.startMs,_that.autoplay);case PlayerCommandDto_Preload():
 return preload(_that.entryId,_that.source);case PlayerCommandDto_ClearPreload():
 return clearPreload();case PlayerCommandDto_Play():
 return play();case PlayerCommandDto_Pause():
@@ -956,10 +956,10 @@ return filterCommand(_that.label,_that.param,_that.value);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( BigInt entryId,  MediaSourceDto source,  BigInt startMs,  bool autoplay)?  load,TResult? Function( BigInt entryId,  MediaSourceDto source)?  preload,TResult? Function()?  clearPreload,TResult? Function()?  play,TResult? Function()?  pause,TResult? Function( BigInt positionMs)?  seek,TResult? Function()?  stop,TResult? Function( double volume)?  setVolume,TResult? Function( String af)?  setFilters,TResult? Function( String label,  String param,  String value)?  filterCommand,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( int load,  BigInt entryId,  MediaSourceDto source,  BigInt startMs,  bool autoplay)?  load,TResult? Function( BigInt entryId,  MediaSourceDto source)?  preload,TResult? Function()?  clearPreload,TResult? Function()?  play,TResult? Function()?  pause,TResult? Function( BigInt positionMs)?  seek,TResult? Function()?  stop,TResult? Function( double volume)?  setVolume,TResult? Function( String af)?  setFilters,TResult? Function( String label,  String param,  String value)?  filterCommand,}) {final _that = this;
 switch (_that) {
 case PlayerCommandDto_Load() when load != null:
-return load(_that.entryId,_that.source,_that.startMs,_that.autoplay);case PlayerCommandDto_Preload() when preload != null:
+return load(_that.load,_that.entryId,_that.source,_that.startMs,_that.autoplay);case PlayerCommandDto_Preload() when preload != null:
 return preload(_that.entryId,_that.source);case PlayerCommandDto_ClearPreload() when clearPreload != null:
 return clearPreload();case PlayerCommandDto_Play() when play != null:
 return play();case PlayerCommandDto_Pause() when pause != null:
@@ -980,9 +980,10 @@ return filterCommand(_that.label,_that.param,_that.value);case _:
 
 
 class PlayerCommandDto_Load extends PlayerCommandDto {
-  const PlayerCommandDto_Load({required this.entryId, required this.source, required this.startMs, required this.autoplay}): super._();
+  const PlayerCommandDto_Load({required this.load, required this.entryId, required this.source, required this.startMs, required this.autoplay}): super._();
   
 
+ final  int load;
  final  BigInt entryId;
  final  MediaSourceDto source;
  final  BigInt startMs;
@@ -998,18 +999,18 @@ $PlayerCommandDto_LoadCopyWith<PlayerCommandDto_Load> get copyWith => _$PlayerCo
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is PlayerCommandDto_Load&&(identical(other.entryId, entryId) || other.entryId == entryId)&&(identical(other.source, source) || other.source == source)&&(identical(other.startMs, startMs) || other.startMs == startMs)&&(identical(other.autoplay, autoplay) || other.autoplay == autoplay));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is PlayerCommandDto_Load&&(identical(other.load, load) || other.load == load)&&(identical(other.entryId, entryId) || other.entryId == entryId)&&(identical(other.source, source) || other.source == source)&&(identical(other.startMs, startMs) || other.startMs == startMs)&&(identical(other.autoplay, autoplay) || other.autoplay == autoplay));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,entryId,source,startMs,autoplay);
+    return Object.hash(runtimeType,load,entryId,source,startMs,autoplay);
 }
 
 @override
 String toString() {
-    return 'PlayerCommandDto.load(entryId: $entryId, source: $source, startMs: $startMs, autoplay: $autoplay)';
+    return 'PlayerCommandDto.load(load: $load, entryId: $entryId, source: $source, startMs: $startMs, autoplay: $autoplay)';
 }
 
 
@@ -1020,7 +1021,7 @@ abstract mixin class $PlayerCommandDto_LoadCopyWith<$Res> implements $PlayerComm
   factory $PlayerCommandDto_LoadCopyWith(PlayerCommandDto_Load value, $Res Function(PlayerCommandDto_Load) _then) = _$PlayerCommandDto_LoadCopyWithImpl;
 @useResult
 $Res call({
- BigInt entryId, MediaSourceDto source, BigInt startMs, bool autoplay
+ int load, BigInt entryId, MediaSourceDto source, BigInt startMs, bool autoplay
 });
 
 
@@ -1037,9 +1038,10 @@ class _$PlayerCommandDto_LoadCopyWithImpl<$Res>
 
 /// Create a copy of PlayerCommandDto
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? entryId = null,Object? source = null,Object? startMs = null,Object? autoplay = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? load = null,Object? entryId = null,Object? source = null,Object? startMs = null,Object? autoplay = null,}) {
   return _then(PlayerCommandDto_Load(
-entryId: null == entryId ? _self.entryId : entryId // ignore: cast_nullable_to_non_nullable
+load: null == load ? _self.load : load // ignore: cast_nullable_to_non_nullable
+as int,entryId: null == entryId ? _self.entryId : entryId // ignore: cast_nullable_to_non_nullable
 as BigInt,source: null == source ? _self.source : source // ignore: cast_nullable_to_non_nullable
 as MediaSourceDto,startMs: null == startMs ? _self.startMs : startMs // ignore: cast_nullable_to_non_nullable
 as BigInt,autoplay: null == autoplay ? _self.autoplay : autoplay // ignore: cast_nullable_to_non_nullable

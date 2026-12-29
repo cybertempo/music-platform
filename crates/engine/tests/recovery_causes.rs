@@ -459,6 +459,33 @@ async fn the_next_song_waits_for_the_network_too() {
     assert_eq!(rig.loads(), [(c, 0)]);
 }
 
+/// A player can say more than once that a song ended. While its repeat waits for the
+/// network, that is still about the time before.
+#[tokio::test(start_paused = true)]
+async fn a_repeated_song_that_waits_is_not_skipped_by_an_old_end() {
+    let mut rig = Rig::new().await;
+    rig.engine
+        .edit_queue(|q| q.set_repeat(None, music_engine::RepeatMode::One))
+        .unwrap();
+    let entry = rig.ids[0];
+    rig.say(PlayerEvent::Duration {
+        entry,
+        duration_ms: MINUTE,
+    })
+    .await;
+    rig.network(Some(false), "none");
+    rig.lookups_fail_with(vec![Error::Offline; 3]);
+    let engine = rig.engine.clone();
+    tokio::spawn(async move { engine.on_player_event(PlayerEvent::Ended { entry }).await });
+    wait(5_000).await;
+    assert_eq!(rig.shown().unwrap().0, TroubleState::WaitingForConnection);
+    rig.say(PlayerEvent::Ended { entry }).await;
+    assert_eq!(rig.shown().unwrap().0, TroubleState::WaitingForConnection);
+    rig.network(Some(true), "Wi-Fi");
+    wait(5_000).await;
+    assert_eq!(rig.loads(), [(entry, 0)]);
+}
+
 /// Somebody is looking at the screen: they are told, not kept waiting.
 #[tokio::test(start_paused = true)]
 async fn a_song_chosen_without_a_network_fails_soon() {

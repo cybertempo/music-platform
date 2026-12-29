@@ -18,6 +18,13 @@ class PlayerBridge {
   final Future<void> Function()? onError;
   BigInt? _entry;
 
+  /// The engine's number for the Load that [_entry] came with; 0 while nothing is
+  /// loaded. The same entry can be loaded again, and reports can arrive late.
+  int _number = 0;
+
+  /// Counts the reports, for the engine to tell which is newer.
+  int _reports = 0;
+
   /// Goes up with every Load and Stop, so an open that finishes late knows it.
   int _load = 0;
   bool _opening = false;
@@ -36,7 +43,7 @@ class PlayerBridge {
 
   Future<void> _run(PlayerCommandDto c) async {
     switch (c) {
-      case PlayerCommandDto_Load(:final entryId, :final source, :final startMs, :final autoplay):
+      case PlayerCommandDto_Load(load: final number, :final entryId, :final source, :final startMs, :final autoplay):
         final load = ++_load;
         _opening = true;
         Object? failed;
@@ -51,6 +58,7 @@ class PlayerBridge {
         if (load != _load) return; // Something newer was asked for meanwhile.
         _opening = false;
         _entry = entryId;
+        _number = number;
         _endedFor = null;
         _lastReported = null;
         await _report(failed == null ? backend.state : BackendError('$failed'));
@@ -68,6 +76,7 @@ class PlayerBridge {
         _load++;
         _opening = false;
         _entry = null;
+        _number = 0;
         await backend.stop();
       case PlayerCommandDto_SetVolume(:final volume):
         await backend.setVolume(volume);
@@ -80,11 +89,13 @@ class PlayerBridge {
 
   Future<void> _report(BackendEvent e) async {
     if (_opening) return;
-    final entry = _entry;
+    // Taken now: by the time the report is ready, another load may have begun.
+    final entry = _entry, load = _number, seq = ++_reports;
+    Future<void> send(PlayerEventDto e) => reportPlayerEvent(load: load, seq: seq, event: e);
     if (e is BackendStateChanged && e.completed) {
       if (entry == null || _endedFor == entry) return;
       _endedFor = entry;
-      await reportPlayerEvent(event: PlayerEventDto.ended(entryId: entry));
+      await send(PlayerEventDto.ended(entryId: entry));
       return;
     }
     final PlayerEventDto? dto = switch (e) {
@@ -119,7 +130,7 @@ class PlayerBridge {
       _ => null,
     };
     if (e is BackendError) await onError?.call();
-    if (dto != null) await reportPlayerEvent(event: dto);
+    if (dto != null) await send(dto);
   }
 
   bool _isNews(Duration position) {

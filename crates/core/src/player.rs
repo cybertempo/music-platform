@@ -4,7 +4,8 @@
 //! media_kit player and is the source of truth for *where* playback is (position).
 //! Rust sends [`PlayerCommand`]s; Dart reports [`PlayerEvent`]s. Every command and
 //! event that concerns a track carries the [`QueueEntryId`], so late events from a
-//! previous track are recognised and dropped.
+//! previous track are recognised and dropped. The same entry can be loaded more than
+//! once, so each Load has a number too, and what Dart says comes as a [`PlayerReport`].
 
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +17,8 @@ use crate::stream::StreamLocation;
 pub enum PlayerCommand {
     /// Replaces what the player holds, including any preload.
     Load {
+        /// Counts up from 1. Reports about this load carry it.
+        load: u32,
         entry: QueueEntryId,
         location: StreamLocation,
         start_ms: u64,
@@ -73,6 +76,17 @@ pub enum PlayerErrorKind {
     /// The data isn't playable (bad file, unsupported codec).
     Decode,
     Other,
+}
+
+/// A [`PlayerEvent`] on its way from the player. Reports may arrive late and in another
+/// order.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayerReport {
+    /// The number of the Load it is about. 0 before the first one and after Stop.
+    pub load: u32,
+    /// Counts up with every report.
+    pub seq: u32,
+    pub event: PlayerEvent,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

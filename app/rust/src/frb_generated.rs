@@ -1809,12 +1809,16 @@ fn wire__crate__api__engine__report_player_event_impl(
             };
             let mut deserializer =
                 flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_load = <u32>::sse_decode(&mut deserializer);
+            let api_seq = <u32>::sse_decode(&mut deserializer);
             let api_event = <crate::api::dto::PlayerEventDto>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::dto::BridgeError>(
                     (move || async move {
-                        let output_ok = crate::api::engine::report_player_event(api_event).await?;
+                        let output_ok =
+                            crate::api::engine::report_player_event(api_load, api_seq, api_event)
+                                .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -4643,11 +4647,13 @@ impl SseDecode for crate::api::dto::PlayerCommandDto {
         let mut tag_ = <i32>::sse_decode(deserializer);
         match tag_ {
             0 => {
+                let mut var_load = <u32>::sse_decode(deserializer);
                 let mut var_entryId = <u64>::sse_decode(deserializer);
                 let mut var_source = <crate::api::dto::MediaSourceDto>::sse_decode(deserializer);
                 let mut var_startMs = <u64>::sse_decode(deserializer);
                 let mut var_autoplay = <bool>::sse_decode(deserializer);
                 return crate::api::dto::PlayerCommandDto::Load {
+                    load: var_load,
                     entry_id: var_entryId,
                     source: var_source,
                     start_ms: var_startMs,
@@ -6303,12 +6309,14 @@ impl flutter_rust_bridge::IntoDart for crate::api::dto::PlayerCommandDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
             crate::api::dto::PlayerCommandDto::Load {
+                load,
                 entry_id,
                 source,
                 start_ms,
                 autoplay,
             } => [
                 0.into_dart(),
+                load.into_into_dart().into_dart(),
                 entry_id.into_into_dart().into_dart(),
                 source.into_into_dart().into_dart(),
                 start_ms.into_into_dart().into_dart(),
@@ -8104,12 +8112,14 @@ impl SseEncode for crate::api::dto::PlayerCommandDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         match self {
             crate::api::dto::PlayerCommandDto::Load {
+                load,
                 entry_id,
                 source,
                 start_ms,
                 autoplay,
             } => {
                 <i32>::sse_encode(0, serializer);
+                <u32>::sse_encode(load, serializer);
                 <u64>::sse_encode(entry_id, serializer);
                 <crate::api::dto::MediaSourceDto>::sse_encode(source, serializer);
                 <u64>::sse_encode(start_ms, serializer);

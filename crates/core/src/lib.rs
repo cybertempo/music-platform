@@ -45,7 +45,7 @@ pub use filter::{AudioFilter, FilterContext, FilterSegment, compose_af};
 pub use host::{HostEnv, Os};
 pub use ids::{AlbumId, ArtistId, DeviceId, PlaylistId, QueueEntryId, SourceId, TrackId};
 pub use model::*;
-pub use player::{PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent};
+pub use player::{PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent, PlayerReport};
 pub use playlist::{PlaylistEntry, PlaylistProvider, TrackQuery};
 pub use source::{MusicSource, SourceCapabilities};
 pub use stream::{
