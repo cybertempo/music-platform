@@ -204,3 +204,34 @@ async fn saving_twice_keeps_one_copy() {
         .count();
     assert_eq!(files, 1, "no leftover partial copies");
 }
+
+#[tokio::test]
+async fn a_song_damaged_in_the_cache_is_not_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = origin().await;
+    let online = Arc::new(AtomicBool::new(true));
+    let (engine, _cmds) = engine(dir.path(), &url, &online);
+    engine.remember(&[track("a")]);
+    let saved = engine.save(&track("a").id).await.unwrap();
+    std::fs::remove_file(&saved).unwrap();
+
+    // Changed in place, with the same length, while the app is running.
+    let mut damaged = 0;
+    let mut dirs = vec![dir.path().join("cache")];
+    while let Some(d) = dirs.pop() {
+        for f in std::fs::read_dir(d).unwrap() {
+            let p = f.unwrap().path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if std::fs::read(&p).unwrap() == audio() {
+                let mut data = audio();
+                data[audio().len() / 2] ^= 1;
+                std::fs::write(&p, data).unwrap();
+                damaged += 1;
+            }
+        }
+    }
+    assert_eq!(damaged, 1);
+    let saved = engine.save(&track("a").id).await.unwrap();
+    assert!(std::fs::read(saved).unwrap() == audio());
+}

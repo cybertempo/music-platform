@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
-use music_core::{DeviceId, Feature, HostEnv, Os};
+use music_core::{DeviceId, Feature, HostEnv, Os, PlayerReport};
 use music_engine::bus::Received;
 use music_engine::{
     EndBehaviour, Engine, EntryOrigin, PlayerCommands, Registry, RepeatMode, runtime,
@@ -145,9 +145,20 @@ pub fn engine_events(sink: StreamSink<EngineEventDto>) {
     });
 }
 
-pub async fn report_player_event(event: PlayerEventDto) -> Result<(), BridgeError> {
+/// `load` is the number of the Load the event is about (0: none), and `seq` counts the
+/// reports: these calls run side by side, so they can overtake each other.
+pub async fn report_player_event(
+    load: u32,
+    seq: u32,
+    event: PlayerEventDto,
+) -> Result<(), BridgeError> {
     let engine = engine()?.clone();
-    runtime::spawn(async move { engine.on_player_event(event.into()).await })
+    let report = PlayerReport {
+        load,
+        seq,
+        event: event.into(),
+    };
+    runtime::spawn(async move { engine.on_player_report(report).await })
         .await
         .map_err(|e| BridgeError {
             kind: "internal".into(),

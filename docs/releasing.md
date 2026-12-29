@@ -77,7 +77,8 @@ commit the key or paste it anywhere else.
 
 1. **Actions → release → Run workflow** on `main`, enter the version (e.g. `1.0.0`, or
    `1.1.0-beta.1` for beta testers only) and run it.
-2. It runs the tests, builds Android, macOS and Windows without the key, then
+2. It runs the tests, builds Android (plus macOS and Windows if you tick
+   **desktop**) without the key, then
    waits for your approval in the `release` environment. After you approve, a
    small separate job signs the Android app and checks the certificate, and the
    release `v<version>` is created with each file, its `.sha256` and a build
