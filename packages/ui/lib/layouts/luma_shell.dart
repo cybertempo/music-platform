@@ -172,6 +172,8 @@ class _ShellState extends State<LumaShell> {
   Widget _layout(BuildContext context) {
     final l = widget.luma;
     final setup = page == Slot.tasteSetup;
+    // Scaffold consumes the keyboard inset before building its body.
+    final keyboardOpen = setup && MediaQuery.viewInsetsOf(context).bottom > 0;
     final inner = setup && (steps[page]?.isNotEmpty ?? false);
     return PopScope<Object?>(
       canPop: history.length == 1 && !inner,
@@ -251,7 +253,11 @@ class _ShellState extends State<LumaShell> {
                 l,
                 LayoutBuilder(
                   builder: (c, d) {
-                    if (setup) return content(page);
+                    if (setup)
+                      return _SetupKeyboard(
+                        open: keyboardOpen,
+                        child: content(page),
+                      );
                     if (d.maxWidth >= c.tokens.desktop)
                       return _desktop(c, l, page, open);
                     final playing = page == Slot.player;

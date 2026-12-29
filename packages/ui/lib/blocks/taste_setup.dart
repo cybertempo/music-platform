@@ -16,6 +16,13 @@ const _labelFonts = <String, String>{
 Widget tasteSetup(BuildContext c, Luma l) =>
     _TasteSetup(l, key: ObjectKey(l.api));
 
+class _SetupKeyboard extends InheritedWidget {
+  const _SetupKeyboard({required this.open, required super.child});
+  final bool open;
+  @override
+  bool updateShouldNotify(_SetupKeyboard oldWidget) => oldWidget.open != open;
+}
+
 class _TasteSetup extends StatefulWidget {
   const _TasteSetup(this.l, {super.key});
   final Luma l;
@@ -138,6 +145,10 @@ class _TasteSetupState extends State<_TasteSetup> {
 
   @override
   Widget build(BuildContext c) => watch(l.api.taste, (t) {
+    final compact =
+        artists &&
+        (c.dependOnInheritedWidgetOfExactType<_SetupKeyboard>()?.open ??
+            (MediaQuery.viewInsetsOf(c).bottom > 0));
     if (t.status == TasteStatus.unavailable) return const SizedBox.shrink();
     if (finishing)
       return Center(
@@ -173,6 +184,7 @@ class _TasteSetupState extends State<_TasteSetup> {
                 c,
                 'Your music taste',
                 back: artists || !first,
+                singleLine: compact,
                 trailing: TextButton(
                   onPressed: closing ? null : skip,
                   child: Text(first ? 'Skip' : 'Close'),
@@ -196,19 +208,23 @@ class _TasteSetupState extends State<_TasteSetup> {
                     ),
                 ],
               ),
-              Expanded(child: artists ? artistPage(c, t) : languages(c, t)),
-              const SizedBox(height: LumaTokens.headingGap),
-              SizedBox(
-                height: LumaTokens.singleRowHeight,
-                child: FilledButton(
-                  onPressed: closing
-                      ? null
-                      : artists
-                      ? finish
-                      : next,
-                  child: Text(artists ? 'Done' : 'Next'),
-                ),
+              Expanded(
+                child: artists ? artistPage(c, t, compact) : languages(c, t),
               ),
+              if (!compact) ...[
+                const SizedBox(height: LumaTokens.headingGap),
+                SizedBox(
+                  height: LumaTokens.singleRowHeight,
+                  child: FilledButton(
+                    onPressed: closing
+                        ? null
+                        : artists
+                        ? finish
+                        : next,
+                    child: Text(artists ? 'Done' : 'Next'),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -261,6 +277,7 @@ class _TasteSetupState extends State<_TasteSetup> {
                                   Expanded(
                                     child: Text(
                                       lang.nativeName,
+                                      textAlign: TextAlign.left,
                                       textDirection:
                                           lang.code == 'ar' || lang.code == 'ur'
                                           ? TextDirection.rtl
@@ -306,25 +323,26 @@ class _TasteSetupState extends State<_TasteSetup> {
     ],
   );
 
-  Widget artistPage(BuildContext c, Taste t) {
+  Widget artistPage(BuildContext c, Taste t, bool compact) {
     final error = t.error ?? failure;
     final indices = {for (final (i, a) in t.artists.indexed) a.artistId: i};
     return CustomScrollView(
       controller: scroll,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
-        SliverToBoxAdapter(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: LumaTokens.sectionGap),
-              _sectionHeading(c, 'Which artists do you like?'),
-              SizedBox(height: c.tokens.spaceS),
-              Text('Pick 3 or more for better picks', style: c.detail),
-              const SizedBox(height: LumaTokens.headingGap),
-            ],
+        if (!compact)
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: LumaTokens.sectionGap),
+                _sectionHeading(c, 'Which artists do you like?'),
+                SizedBox(height: c.tokens.spaceS),
+                Text('Pick 3 or more for better picks', style: c.detail),
+                const SizedBox(height: LumaTokens.headingGap),
+              ],
+            ),
           ),
-        ),
         PinnedHeaderSliver(
           child: ColoredBox(
             color: c.colors.surface,

@@ -104,6 +104,58 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('artist search stays visible above keyboard at scale $scale', (
+      t,
+    ) async {
+      await launch(
+        t,
+        FakeAppApi()..startTasteSetup(),
+        width: 360,
+        height: 640,
+        scale: scale,
+      );
+      await tap(t, 'Next');
+      final field = find.byType(TextField);
+      await t.scrollUntilVisible(
+        field,
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await t.pumpAndSettle();
+      await t.showKeyboard(field);
+      final editable = t.state<EditableTextState>(find.byType(EditableText));
+      t.testTextInput.enterText('Mi');
+      await t.pumpAndSettle();
+      addTearDown(t.view.resetViewInsets);
+      t.view.viewInsets = const FakeViewPadding(bottom: 290);
+      await t.pumpAndSettle();
+      void visible(Finder target) {
+        final rect = t.getRect(target);
+        expect(rect.top, greaterThanOrEqualTo(0));
+        expect(rect.bottom, lessThanOrEqualTo(350));
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(360));
+      }
+
+      visible(field);
+      expect(
+        t.state<EditableTextState>(find.byType(EditableText)),
+        same(editable),
+      );
+      expect(editable.widget.focusNode.hasFocus, isTrue);
+      expect(editable.widget.controller.text, 'Mi');
+      expect(find.text('Done'), findsNothing);
+      expect(find.text('Which artists do you like?'), findsNothing);
+      if (scale == 1) visible(find.byType(ClipOval).first);
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      expect(find.text('Done'), findsOneWidget);
+      expect(editable.widget.focusNode.hasFocus, isTrue);
+      expect(editable.widget.controller.text, 'Mi');
+    });
+  }
+
   testWidgets(
     'first launch, selection, artist search, clearing, inner Back and done',
     (t) async {
