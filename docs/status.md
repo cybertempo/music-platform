@@ -63,7 +63,9 @@
 | Hearing check | Released, with known faults: it can close early, and it doesn't stop for calls |
 | [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69) | In review |
 | [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) | In review |
-| Running and workout modes | Planned |
+| Waves: slowly raises and lowers the music, never above your own volume | Planned. The contract calls it `pulse`. |
+| Matching songs to your step pace | Planned |
+| Interval training | Planned |
 
 ## The app
 
@@ -97,6 +99,7 @@ After 0.1.1:
 - Saved songs as normal files in `Music/Xendale`.
 - [Moment mode](https://github.com/cybertempo/music-platform/pull/66). It is ready, and waits so that
   0.1.1 can go out first. It has no screens yet.
+- [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/music-platform/pull/75).
 
 The new hearing check comes after 0.1.1. It will limit how loud its beeps can be, and both headphone
 tests will stop for calls, alarms and unplugged headphones until the listener continues. That part is
