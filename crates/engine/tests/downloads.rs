@@ -1352,6 +1352,56 @@ async fn a_start_leaves_what_it_cant_be_sure_of_and_saves_the_song_elsewhere() {
     }
 }
 
+/// An unfinished copy goes only if it holds nothing but the beginning of the app's own
+/// private file, whatever its name.
+#[tokio::test]
+async fn a_start_takes_an_unfinished_copy_only_if_all_of_it_is_the_apps() {
+    let mut app = App::started().await;
+    let t = app.track("a", "Song");
+    let whole = std::fs::read(app.save(&t).await).unwrap();
+    let half = &whole[..whole.len() / 2];
+    let edited = [half, b"edited"].concat();
+    let longer = [&whole[..], b"more"].concat();
+    let work = app.dir.path().join("data/saving/half.opus");
+    let temp = app.music().join("xendale-0123.opus");
+    for (there, has_work, goes) in [
+        (half, true, true),
+        (&whole[..], true, true),
+        (b"", true, true),
+        (MINE, true, false),
+        (&edited, true, false),
+        (&longer, true, false),
+        // Nothing to compare it with.
+        (half, false, false),
+        (&whole[..], false, false),
+    ] {
+        for does in ["Publish", "Try"] {
+            if has_work {
+                std::fs::write(&work, &whole).unwrap();
+            }
+            std::fs::write(&temp, there).unwrap();
+            let to = app.music().join("Singer - Song (3).opus");
+            leave_job(
+                &app,
+                serde_json::json!({ does: {
+                    "temp": temp, "to": to, "work": work, "track": t, "audio": original(),
+                    "save": "opus",
+                }}),
+            );
+            app.reopen();
+            no_jobs(&app).await;
+            until(|| !work.exists()).await;
+            let about = format!("{does}, {} bytes, {has_work}", there.len());
+            assert_eq!(!temp.exists(), goes, "{about}");
+            if !goes {
+                assert_eq!(std::fs::read(&temp).unwrap(), there, "{about}");
+                std::fs::remove_file(&temp).unwrap();
+            }
+            assert_eq!(files(&app.music()), ["Singer - Song.opus"], "{about}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_strangers_file_under_a_moved_files_name_goes_back() {
     let mut app = App::started().await;
@@ -1448,13 +1498,11 @@ async fn kill_and_plant(job: &str, strict: bool, n: usize, plant: Planted) -> bo
     let Some((step, path)) = killed() else {
         return false;
     };
-    let name = path.file_name().unwrap().to_string_lossy();
-    // Only the app knows its random names, so nobody else has a file there.
-    if name.contains("xendale-") {
-        return true;
-    }
+    let random = path.to_string_lossy().contains("xendale-");
     let about = format!("{job}, {strict}, {step:?} of {path:?}, {plant:?}");
     let data = match plant {
+        // A name proves nothing either. The file may be moved, but it is never deleted.
+        _ if random => MINE,
         Planted::Empty => &[],
         Planted::SameStart => &whole[..4],
         Planted::Half => &whole[..whole.len() / 2],
@@ -1468,7 +1516,10 @@ async fn kill_and_plant(job: &str, strict: bool, n: usize, plant: Planted) -> bo
     app.rewritten().await;
     until(|| app.engine.downloads_status().moving.is_none()).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    if let Planted::WholeCopy = plant {
+    if random {
+        let kept = mine_in(&app.music()) + if other.exists() { mine_in(&other) } else { 0 };
+        assert_eq!(kept, 1, "{about}");
+    } else if let Planted::WholeCopy = plant {
         // The very song, at the song's own place, so it is taken for it: what the listener
         // asked for the song happens to it, and nothing else.
         match (job, step) {

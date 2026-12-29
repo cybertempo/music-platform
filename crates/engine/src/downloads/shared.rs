@@ -13,6 +13,8 @@
 //!   delete or replace a file it is first moved aside, to a new random name and without
 //!   replacing. Then the moved file is checked. If it is the song, it goes. If not, it is
 //!   put back without replacing; where that can't be done it stays beside it.
+//! * An unfinished copy under a random name goes after an interruption only if it holds
+//!   nothing but the beginning of the private file it was made from.
 //! * When unsure, the file stays. If the app is killed while it writes a song under its own
 //!   name, the unfinished file stays too, and the song is put under the next free name.
 //! * What is about to happen is written down first ([`Job`]), so after an interruption the
@@ -20,7 +22,7 @@
 //!   is settled: a folder that can't be read now is asked again later.
 
 use std::fs::File;
-use std::io::{Error as IoError, ErrorKind, Write};
+use std::io::{BufRead, BufReader, Error as IoError, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
@@ -109,7 +111,7 @@ pub(super) struct Job {
 enum Does {
     /// `work` (private) is copied to `to`, by way of `temp` if there is one.
     Publish {
-        /// A random name only the app knows. Whatever has it is the app's.
+        /// A random name only the app knows. That alone doesn't show whose file has it.
         temp: Option<PathBuf>,
         to: PathBuf,
         work: PathBuf,
@@ -131,8 +133,12 @@ enum Does {
         aside: PathBuf,
         audio: Audio,
     },
-    /// A file is made under this random name, and deleted.
-    Try { temp: PathBuf },
+    /// `work` is copied to this random name, and that is deleted.
+    Try {
+        temp: PathBuf,
+        #[serde(default)]
+        work: Option<PathBuf>,
+    },
 }
 
 /// Why a file is put somewhere.
@@ -266,7 +272,10 @@ impl Engine {
     /// Whether an open job may still need `work`.
     pub(super) fn needs_work(&self, work: &Path) -> bool {
         let jobs = self.jobs();
-        let needs = |j: &Job| matches!(&j.does, Does::Publish { work: w, .. } if w == work);
+        let needs = |j: &Job| match &j.does {
+            Does::Publish { work: w, .. } | Does::Try { work: Some(w), .. } => w == work,
+            _ => false,
+        };
         jobs.iter().any(needs)
     }
 
@@ -440,18 +449,39 @@ impl Engine {
         }
     }
 
-    /// After an interruption: deletes what is under a random name only the app knew.
-    /// Returns whether nothing is there any more.
-    fn clear_temp(&self, temp: &Path) -> bool {
+    /// After an interruption: deletes the copy of `work` under a random name, finished or
+    /// not. Anyone can have put another file there since, or changed it, so it goes only if
+    /// it holds nothing but the beginning of `work`. Then nothing is lost, whoever made it.
+    /// Returns whether this is settled.
+    fn clear_temp(&self, temp: &Path, work: Option<&Path>) -> bool {
         match std::fs::symlink_metadata(temp) {
-            Ok(m) if m.is_file() => {
-                self.step(FileStep::Delete, temp);
-                patiently(|| std::fs::remove_file(temp)).is_ok()
-            }
+            Ok(m) if m.is_file() => {}
             // Not a file the app made.
-            Ok(_) => true,
-            Err(e) => gone(temp, &e) == Look::Gone,
+            Ok(_) => return true,
+            Err(e) => return gone(temp, &e) == Look::Gone,
         }
+        let checked = Handle::from_path(temp);
+        let ours = match work.map(File::open) {
+            Some(Ok(work)) => File::open(temp).and_then(|t| is_start_of(t, work)),
+            Some(Err(e)) if e.kind() != ErrorKind::NotFound => Err(e),
+            // Nothing is left to compare it with.
+            _ => Ok(false),
+        };
+        match ours {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::info!("left a file that may not be the app's");
+                return true;
+            }
+            Err(_) => return false,
+        }
+        self.step(FileStep::Delete, temp);
+        match (checked, Handle::from_path(temp)) {
+            (Ok(a), Ok(b)) if a == b => {}
+            // Another file by now, or none: looked at again later.
+            _ => return false,
+        }
+        patiently(|| std::fs::remove_file(temp)).is_ok()
     }
 
     // ---- files that go ------------------------------------------------------------
@@ -715,7 +745,7 @@ impl Engine {
                 audio,
                 why,
             } => {
-                if !temp.is_none_or(|t| self.clear_temp(&t)) {
+                if !temp.is_none_or(|t| self.clear_temp(&t, Some(&work))) {
                     return Ok(false);
                 }
                 let is = look(&to, audio);
@@ -760,7 +790,7 @@ impl Engine {
                 }
                 Ok(true)
             }
-            Does::Try { temp } => Ok(self.clear_temp(&temp)),
+            Does::Try { temp, work } => Ok(self.clear_temp(&temp, work.as_deref())),
             Does::Replace {
                 id,
                 path,
@@ -814,11 +844,19 @@ impl Engine {
     /// be read now, must not bring it back.
     pub(super) fn give_up_saves(&self, id: &TrackId) -> Result<()> {
         for job in self.jobs() {
-            if let Does::Publish { temp, track, .. } = job.does
+            if let Does::Publish {
+                temp, track, work, ..
+            } = job.does
                 && track.id == *id
             {
                 match temp {
-                    Some(temp) => self.note_job(&job.id, Does::Try { temp })?,
+                    Some(temp) => self.note_job(
+                        &job.id,
+                        Does::Try {
+                            temp,
+                            work: Some(work),
+                        },
+                    )?,
                     None => self.close_job(&job.id)?,
                 }
             }
@@ -836,6 +874,7 @@ impl Engine {
         let probe = folder.join(temp_name("opus")?);
         let job = self.open_job(Does::Try {
             temp: probe.clone(),
+            work: Some(work.path().to_owned()),
         })?;
         let done = match self.write_new(work.path(), &probe) {
             Err((e, made)) => {
@@ -883,6 +922,31 @@ impl Song<'_> {
             audio: self.audio,
             stamp,
         })
+    }
+}
+
+/// Whether `part` holds nothing but the beginning of `whole`, or all of it.
+fn is_start_of(part: File, whole: File) -> std::io::Result<bool> {
+    let left = part.metadata()?.len();
+    if left > whole.metadata()?.len() {
+        return Ok(false);
+    }
+    let mut whole = BufReader::new(whole);
+    let mut part = BufReader::new(part);
+    let mut read = 0;
+    loop {
+        let a = part.fill_buf()?;
+        if a.is_empty() {
+            return Ok(read == left);
+        }
+        let b = whole.fill_buf()?;
+        let n = a.len().min(b.len());
+        if n == 0 || a[..n] != b[..n] {
+            return Ok(false);
+        }
+        read += n as u64;
+        part.consume(n);
+        whole.consume(n);
     }
 }
 
