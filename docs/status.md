@@ -21,7 +21,8 @@
 | Pausing for calls and unplugged headphones | Released |
 | Reopening where you left off | Released |
 | Swipe to open and close the song screen, song menu | Next update |
-| Recovery when a stream breaks | Being built |
+| [Recovery when a stream breaks](https://github.com/cybertempo/music-platform/pull/73): up to four tries, from the same place in the song | In review |
+| Volume that never goes up by itself | Being built |
 | Queue song menu, linked playlists, stop and loop points | Being built |
 | Sleep timer | Being built |
 | Playing without a gap between songs | Planned. The engine already looks up the next song early. |
@@ -43,7 +44,7 @@
 | Feature | Status |
 |---|---|
 | Likes | Released |
-| Saving single songs for offline | Released |
+| Saving single songs for offline | Released, with a known fault when storage is nearly full |
 | Your own music folders | Released |
 | Lyrics and song credits | Released |
 | Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built |
@@ -59,7 +60,7 @@
 |---|---|
 | Headphone tuning and blind listening test | Released |
 | Loud-volume warning | Released |
-| Hearing check | Released, with a known fault: it can close early |
+| Hearing check | Released, with known faults: it can close early, and it doesn't stop for calls |
 | [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69) | In review |
 | [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) | In review |
 | Running and workout modes | Planned |
@@ -74,9 +75,22 @@
 | Your own colour | Next update |
 | App icon | Next update |
 | Crash reports that name the part that failed | Next update |
-| Diagnostics and automatic recovery | Being built |
+| Diagnostics, and recovery that fits the cause | Being built. The engine part is written, the screens aren't. |
 | macOS and Windows | Builds exist, but YouTube audio needs tools set up by hand |
 | Android Auto, your own music server, several devices, casting | Planned |
+
+## Before 0.1.1
+
+The next version waits for three things:
+
+1. [Recovery when a stream breaks](https://github.com/cybertempo/music-platform/pull/73).
+2. Fixes from the 29 December audits, including songs saved damaged when storage is nearly full. Most
+   are written, but not in the repository yet.
+3. The volume rule: nothing automatic may play louder than the volume the listener last chose. That
+   includes muting, and holds after a restart.
+
+The new hearing check comes after 0.1.1. So does an audit of the app on Android, on an emulator and
+with a short manual checklist on a phone.
 
 ## Known problems in 0.1.0
 
@@ -85,4 +99,11 @@
 - A song can stop with "Something went wrong" when the connection drops for a moment. Tapping Retry
   continues it.
 - When the app skips a song that can't be played, it doesn't say so on the screen.
+- The volume set in the app can jump up by itself. It goes back to full when the app restarts. If you
+  turn it down while a navigation prompt plays, it returns to the earlier level afterwards.
+- Music paused by a call can start again after the call, even if headphones were unplugged meanwhile.
+- A song saved while storage is nearly full can be damaged and still be shown as saved.
+- The hearing check doesn't stop for calls, alarms or unplugged headphones, so a beep can still play.
+  The listening test pauses for a call, but goes on while a navigation prompt lowers the sound, which
+  can spoil an answer.
 - The hearing check can seem stuck on "Step 1 of 8" and then close.

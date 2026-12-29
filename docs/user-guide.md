@@ -80,6 +80,11 @@ notification and on the lock screen. Headset buttons work too. Playback pauses w
 unplugged or a call comes in, and gets quieter while a navigation app speaks. When you reopen the
 app, it shows the queue and song you left, paused.
 
+> **Check the volume after a restart or a call.** In 0.1.0 the volume set in the app goes back to full
+> when the app restarts, and can rise again after a navigation prompt. Music can also start again
+> after a call, even if you unplugged your headphones meanwhile. Use your phone's volume buttons to
+> turn the music down. A fix is being prepared.
+
 ## The queue
 
 Open **Queue** to see what plays next. The menu beside each song can pin it, move it up or down, or
@@ -106,6 +111,8 @@ In this version:
 - Songs are kept in the app's private storage, so other music players can't see them.
 - Songs are saved one at a time. There is no button for a whole playlist or album yet.
 - A saved song can't be removed yet.
+- Keep some storage free. A song saved while the phone is nearly full can be damaged, and the app
+  still shows it as saved. A fix is being prepared.
 
 Songs you stream are kept for a while as well, so playing them again starts faster. That space never
 goes over about 2 GB, and the oldest go first. Saved songs don't count towards it.
@@ -152,6 +159,10 @@ Tips:
 Tuning changes the balance of bass, voices and treble. It can't change how wide the sound feels or
 how well noise is blocked.
 
+**Interruptions.** In 0.1.0 the hearing check doesn't stop for calls, alarms or unplugged headphones. If
+one happens during it, cancel the check and start again. In the listening test, wait until a
+navigation prompt has ended before you answer.
+
 **Hearing check.** This optional check plays quiet beeps and gives a clearly weaker ear a little
 help. It is not a medical test. In 0.1.0 it can seem stuck on "Step 1 of 8" and then close. That is
 a fault in the app, not your hearing. A corrected version is being prepared.
@@ -175,7 +186,7 @@ it would make text hard to read, the app lightens it slightly.
 | What you see | What to do |
 |---|---|
 | "YouTube is blocking this network for now" | YouTube is asking this internet connection to prove it isn't a bot. Switch to mobile data or another Wi-Fi, or turn a VPN off. Saved songs and your own files still play. |
-| "Something went wrong" while a song plays | Tap **Retry**. Recovery without a tap is being prepared. |
+| "Something went wrong" while a song plays | Tap **Retry**. Recovery without a tap is [in review](status.md#playing). |
 | "Offline. Choose a saved track." | There is no connection. Play something from **Downloads** or **Local files**. |
 | "This version is unavailable" | YouTube Music doesn't offer that recording here. Try another version from **Search**. |
 | "This file was moved or deleted" | Rescan the folder in **Local files**. |

@@ -28,6 +28,8 @@ Reference for specific jobs:
   [Feature status](status.md).
 - A new outside service, permission or kind of stored data updates [Privacy](privacy.md).
 - A new crate or a change in who owns what updates [Architecture](architecture.md).
+- A fault found in a released version goes under *Known problems* in [Feature status](status.md), and
+  in the user guide if people can work around it. It leaves both when the fix is released.
 - A choice that would puzzle the next reader gets an entry in [Decisions](decisions.md).
 - On release, *Unreleased* in the changelog becomes that version, and the "next update" notes in
   the user guide lose their label.

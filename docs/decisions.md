@@ -73,6 +73,21 @@ curves are downloaded when needed and not stored in this repository.
 *December 2026.* A phone can't know how loud a headphone is at the ear. The app may say "this may be
 too loud", but it never says that a level is safe.
 
+## Nothing automatic raises the volume
+
+*December 2026. Being built, and 0.1.1 waits for it.* Nothing the app does by itself may play louder
+than the volume the listener last chose. Muting counts as a choice, and the rule holds after a
+restart. A sudden jump can hurt, so a prompt may lower the music for a moment, but ending it must not
+bring back an older, louder level.
+
+## A saved song is shared once, when it is finished
+
+*December 2026. Being built.* Saved songs will go to `Music/Xendale`, a folder other apps can write to.
+An earlier design kept working on the files there, and every audit found another way that could damage
+or delete a file that wasn't the app's. So a song is now finished in private storage and copied out
+once. After that the app touches it only when the listener asks. The cost is that an interrupted copy
+may leave an incomplete file behind.
+
 ## The app ID and music folder never change
 
 *December 2026.* The name and icon can change at any time from `branding/`. The Android app ID
