@@ -47,7 +47,7 @@
 | Saving single songs for offline | Released, with a known fault when storage is nearly full |
 | Your own music folders | Released |
 | Lyrics and song credits | Released |
-| Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. On hold: a review found a case where it could delete a file that isn't the app's. |
+| Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. A case where it could delete a file that isn't the app's has been fixed, and another review is under way. |
 | Removing saved songs | Being built |
 | Sharper covers and a data saver | Being built |
 | Making and editing playlists | Being built |
@@ -92,13 +92,14 @@ been tried on a phone either.
 
 The same pull request keeps one damaged crash record from hiding the others.
 
-A third review of the newer code has found more faults. The pull request waits until it's clear whether
-any of them affect 0.1.1.
+A third review of the newer code found more faults. None of them holds up 0.1.1, but four are
+[known problems](#known-problems-that-011-will-still-have) in it.
 
 After 0.1.1:
 
 - Late "song ended", repeated "next song" and out-of-order position reports from the player are ignored.
   This is written too.
+- The fixes from the third review.
 - Saved songs as normal files in `Music/Xendale`.
 - [Moment mode](https://github.com/cybertempo/music-platform/pull/66). It is ready, and waits so that
   0.1.1 can go out first. It has no screens yet.
@@ -126,3 +127,15 @@ on a phone.
   The listening test pauses for a call, but goes on while a navigation prompt lowers the sound, which
   can spoil an answer.
 - The hearing check can seem stuck on "Step 1 of 8" and then close.
+
+## Known problems that 0.1.1 will still have
+
+These need rare timing or a damaged file. Fixes are written for the update after 0.1.1.
+
+- If the file of a streamed song is damaged while the app has it open, the damage can be played, and
+  copied when the song is saved.
+- If a song reaches its real end while the app is trying to recover its stream, the queue can stay on
+  the finished song.
+- A recovery that is dropped partway can leave the song on "buffering". Pressing Play starts it again.
+- If the same song is started again right after an error, the old error can be counted against the new
+  start.
