@@ -1,5 +1,28 @@
 part of '../ui.dart';
 
+// Only letters determine the paragraph direction. Ignore punctuation, marks,
+// symbols and numbers even when they belong to an RTL script block.
+final _firstLetter = RegExp(r'\p{L}', unicode: true);
+final _rtlLetter = RegExp(
+  r'[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{10800}-\u{10fff}\u{1e800}-\u{1edff}\u{1ee00}-\u{1eeff}]',
+  unicode: true,
+);
+
+Text _lyricText(BuildContext c, String text, {TextStyle? style}) {
+  final first = _firstLetter.firstMatch(text)?.group(0);
+  final direction = first == null
+      ? Directionality.of(c)
+      : _rtlLetter.hasMatch(first)
+      ? TextDirection.rtl
+      : TextDirection.ltr;
+  return Text(
+    text,
+    style: style,
+    textDirection: direction,
+    textAlign: TextAlign.start,
+  );
+}
+
 Widget _withLyrics(Luma l, Widget Function(Feature?) draw) => watch(
   l.api.features,
   (features) => draw(features.where((f) => f.id == 'lyrics').firstOrNull),
@@ -141,16 +164,19 @@ class _LyricsPanelState extends State<_LyricsPanel>
           Expanded(
             child: SingleChildScrollView(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   top(c, 'Lyrics'),
                   c.gap,
-                  Text(t.title, style: c.headline),
+                  _lyricText(c, t.title, style: c.headline),
                   if (t.romanizedTitle != null)
-                    Text(t.romanizedTitle!, style: c.detail),
+                    _lyricText(c, t.romanizedTitle!, style: c.detail),
                   c.gap,
                   if (v.lines.isEmpty)
-                    Text(v.plain ?? 'Lyrics unavailable for this recording.'),
+                    for (final line
+                        in (v.plain ?? 'Lyrics unavailable for this recording.')
+                            .split(RegExp(r'\r\n?|\n')))
+                      _lyricText(c, line),
                   for (final (i, line) in v.lines.indexed)
                     Semantics(
                       key: i == active ? currentLine : null,
@@ -161,7 +187,8 @@ class _LyricsPanelState extends State<_LyricsPanel>
                       child: ListTile(
                         selected: i == active,
                         selectedTileColor: c.colors.surfaceContainer,
-                        title: Text(
+                        title: _lyricText(
+                          c,
                           line.text,
                           style: TextStyle(
                             color: i == active
