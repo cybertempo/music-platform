@@ -35,7 +35,7 @@
 | Home with recent songs, likes and charts | Released |
 | Home rows picked for the listener, familiar and new slider | Released |
 | First-launch setup: languages and favourite artists | Next update |
-| [Moment mode](https://github.com/cybertempo/music-platform/pull/66): play for a mood or from a few songs | In review |
+| [Moment mode](https://github.com/cybertempo/music-platform/pull/66): play for a mood or from a few songs | Engine ready. Merged, but the screens aren't built yet. |
 | Learning from skips, reasons for each pick | Planned |
 | Finding a song's best part, mainly from YouTube's "most replayed" data | Planned |
 | "More like this part": songs like the part you love, and why you love it | Planned |
@@ -96,9 +96,12 @@ In review, for 0.1.3:
 - [Play after Android restarts the app](https://github.com/cybertempo/music-platform/pull/82): fixes a song that shows 0:00 and Play says "Coming later" after the app is swiped away and reopened.
 - [Real playback device name](https://github.com/cybertempo/music-platform/pull/83): the player shows "This device" instead of the output's name.
 
+Merged, but no screens yet:
+
+- [Moment mode](https://github.com/cybertempo/music-platform/pull/66): the engine is on main. Codex is building the screens.
+
 In review, not released:
 
-- [Moment mode](https://github.com/cybertempo/music-platform/pull/66). It has no screens yet.
 - [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/music-platform/pull/75).
 - [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69). The new hearing check
   also limits how loud its beeps can be, and both headphone tests stop for calls, alarms and unplugged
