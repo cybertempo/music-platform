@@ -116,6 +116,11 @@ Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 
 ## Known problems in 0.1.1
 
+- Settings can go blank below a section after you come back from an inner page or another tab, if you
+  scrolled first. Closing and reopening the app brings it back. A fix is ready, not released.
+- The app can close by itself when an old music player is left behind after Android turns the screen
+  off. Seen on a computer; the exact trigger on a phone is a best guess. A fix is ready, not released.
+- Crash reports show the wrong app version. A fix is ready, not released.
 - The app has closed by itself at least once, in native code, on 0.1.0. The cause isn't known yet. The
   crash report in 0.1.1 names the part that failed, so a new report should say more.
 - When the app skips a song that can't be played, it doesn't say so on the screen.
