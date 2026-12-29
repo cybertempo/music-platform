@@ -63,14 +63,18 @@ Widget settingsPage(BuildContext c, Luma l) => watch(l.api.appUpdate, (u) {
       if (l.supports(UiCapability.headphoneTuning)) _tuningLink(c, l),
       if (l.supports(UiCapability.loudnessWarning)) l.block(Slot.loudness),
 
-      _withLyrics(
-        l,
-        (f) =>
-            f != null ||
-                l.supports(UiCapability.privateMode) ||
-                l.supports(UiCapability.mixRatio)
-            ? heading('Playback')
-            : const SizedBox.shrink(),
+      watch(
+        l.api.taste,
+        (t) => _withLyrics(
+          l,
+          (f) =>
+              t.status != TasteStatus.unavailable ||
+                  f != null ||
+                  l.supports(UiCapability.privateMode) ||
+                  l.supports(UiCapability.mixRatio)
+              ? heading('Playback')
+              : const SizedBox.shrink(),
+        ),
       ),
       _withLyrics(
         l,
@@ -85,6 +89,18 @@ Widget settingsPage(BuildContext c, Luma l) => watch(l.api.appUpdate, (u) {
                   c,
                   l.cmd.setFeature(commandId: l.id, id: 'lyrics', on: on),
                 ),
+              ),
+      ),
+      watch(
+        l.api.taste,
+        (t) => t.status == TasteStatus.unavailable
+            ? const SizedBox.shrink()
+            : ListTile(
+                leading: const Icon(Icons.favorite_outline),
+                title: const Text('Your music taste'),
+                subtitle: const Text('Languages and artists'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _open(c, Slot.tasteSetup),
               ),
       ),
       watch(

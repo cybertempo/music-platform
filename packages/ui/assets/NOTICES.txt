@@ -135,3 +135,5 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+
+Native language names use Noto Sans subsets from Google Fonts (https://fonts.google.com), weight 700, restricted to the characters in the language labels. The corresponding SIL Open Font License notices are bundled alongside each font as *Label-OFL.txt.
