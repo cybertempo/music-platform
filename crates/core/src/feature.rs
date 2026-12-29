@@ -68,6 +68,8 @@ features! {
     LoudnessWarning = "loudness_warning": on,
     /// Checks GitHub for a newer version.
     AppUpdates = "app_updates": on,
+    /// Smaller streams and covers on mobile data. The listener turns it on.
+    DataSaver = "data_saver": on,
 }
 
 /// Which features are on. [`Features::default`] is what this build ships; tests turn

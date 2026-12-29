@@ -16,5 +16,6 @@ class XendaleApp : Application(), EngineHookPlugin.Host {
         PlaybackLocks.register(this, messenger)
         CrashChannel.register(this, messenger)
         OutputChannel.register(this, messenger)
+        ConnectionChannel.register(this, messenger)
     }
 }

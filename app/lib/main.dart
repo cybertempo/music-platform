@@ -19,6 +19,7 @@ import 'api/engine_port.dart' show FrbEnginePort;
 import 'artwork.dart';
 import 'platform/audio_focus.dart';
 import 'platform/audio_output.dart';
+import 'platform/connection.dart';
 import 'platform/beep_player.dart';
 import 'platform/media_session.dart';
 import 'platform/crash_log.dart';
@@ -68,6 +69,10 @@ Future<void> main() async {
     pickFolder: pickFolder,
     openSetting: Platform.isAndroid ? (_) => openAppSettings() : null,
   )..start();
+  // Data saver's "on mobile data". Desktop systems don't say, so there it isn't offered.
+  if (Platform.isAndroid) {
+    unawaited(api.dataSaverControl.follow(SystemConnectionEvents()));
+  }
   // Notification, lock screen and background playback (Android). Playback
   // still works in the app if the system refuses the service.
   await MediaSession.start(api.playback, api.commands).catchError((Object e) {
@@ -226,6 +231,7 @@ class MusicApp extends StatefulWidget {
 class _MusicAppState extends State<MusicApp> {
   final back = SystemBack();
   late final AppLifecycleListener _window;
+  late final _covers = Covers(() => widget.api.dataSaver.current.active);
 
   @override
   void initState() {
@@ -248,7 +254,11 @@ class _MusicAppState extends State<MusicApp> {
     theme: skin(Brightness.dark),
     onNavigationNotification: back.onNavigation,
     home: LumaShell(
-      Luma(widget.api, artwork, capabilities: capabilities(widget.api.has)),
+      Luma(
+        widget.api,
+        _covers.draw,
+        capabilities: capabilities(widget.api.has),
+      ),
     ),
   );
 }

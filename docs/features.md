@@ -35,5 +35,6 @@ Only a real personal choice gets a setting in the app, next to the thing it chan
 | Familiar or new songs in "Made for you" | `session` | `setMixRatio` |
 | Headphone tuning, per device | `tuning` | `setTuningEnabled` |
 | Loud-volume warning | `loudness` | `setLoudnessWarnings` |
+| Data saver | `dataSaver` | `setDataSaver` |
 
 If the feature is off in the build, its setting does nothing and shouldn't be shown.

@@ -12,6 +12,7 @@
 pub mod bus;
 pub mod cadence;
 mod commands;
+mod data_saver;
 mod media;
 pub mod moment;
 pub mod queue;
@@ -36,6 +37,7 @@ pub use commands::{
     BROWSE_TIMEOUT, COLLECTION_TIMEOUT, HomeView, MAX_COLLECTION_TRACKS, PERSONAL_SHELF_LEN,
     PlaylistView, RESTART_THRESHOLD_MS, SEARCH_TIMEOUT, SourceResults,
 };
+pub use data_saver::{DataSaver, DataSaverMode, LATE_PRELOAD_MS, SAVER_MAX_KBPS};
 pub use media::HandleRole;
 pub use moment::{ActiveMoment, MomentKind};
 pub use music_library::Library;
@@ -182,6 +184,7 @@ struct Inner {
     /// Held while the taste settings are read, changed and written back.
     taste: Mutex<()>,
     moment: moment::Runtime,
+    data_saver: data_saver::Runtime,
 }
 
 /// Cheap to clone; all clones share state.
@@ -286,8 +289,10 @@ impl Engine {
                 radio: tokio::sync::Mutex::new(RadioCursor::default()),
                 taste: Mutex::new(()),
                 moment: Default::default(),
+                data_saver: Default::default(),
             }),
         };
+        engine.load_data_saver();
         let warm = engine.clone();
         runtime::spawn(async move { warm.inner.registry.warm_up_resolvers().await });
         (engine, PlayerCommands(rx))
@@ -565,7 +570,10 @@ impl Engine {
         if let Some(path) = self.saved_file(id) {
             return Ok(Prepared::Saved(path));
         }
-        let pref = lock(&self.inner.pref).clone();
+        if let Some(path) = self.copy_without_network(id).await {
+            return Ok(Prepared::Saved(path));
+        }
+        let pref = self.streaming_preference();
         let stream = match self.inner.registry.resolve(id, &pref).await {
             // Playing isn't a missing feature: something that finds songs is out of order.
             Err(Error::Unsupported { operation }) => Err(Error::internal(operation)),
@@ -984,8 +992,12 @@ impl Engine {
                     .map(|e| (id, e.track.id.clone()))
             })
         };
-        let generation = {
+        let position_ms = lock(&self.inner.play).position_ms;
+        let early = !self.may_preload(position_ms);
+        let (generation, want) = {
             let mut p = lock(&self.inner.preload);
+            // Too early for a new preload; one already made stays if it still fits.
+            let want = want.filter(|w| !early || p.entry == Some(w.0));
             if p.entry == want.as_ref().map(|w| w.0) {
                 return;
             }
@@ -996,7 +1008,7 @@ impl Engine {
             p.ready = None;
             p.generation += 1;
             p.entry = want.as_ref().map(|w| w.0);
-            p.generation
+            (p.generation, want)
         };
         let Some((entry, track)) = want else { return };
         let me = self.clone();
@@ -1036,6 +1048,15 @@ impl Engine {
                 }
             }
         });
+    }
+
+    /// Clears the preload, here and in the player.
+    fn drop_preload(&self) {
+        let made = lock(&self.inner.preload).entry.is_some();
+        self.forget_preload();
+        if made {
+            self.send(PlayerCommand::ClearPreload);
+        }
     }
 
     /// Forgets the preload without telling the player, for commands that already
@@ -1092,11 +1113,18 @@ impl Engine {
                 position_ms,
                 sampled_at_unix_ms,
             } => {
-                let Some(Sampled { heard, save, ended }) =
-                    self.listen(about, entry, position_ms, sampled_at_unix_ms)
+                let Some(Sampled {
+                    before,
+                    heard,
+                    save,
+                    ended,
+                }) = self.listen(about, entry, position_ms, sampled_at_unix_ms)
                 else {
                     return Ok(());
                 };
+                if !self.may_preload(before) && self.may_preload(position_ms) {
+                    self.sync_preload();
+                }
                 if let Some((entry, played_ms, in_moment)) = heard {
                     self.record_listen(entry, played_ms, in_moment);
                 }
@@ -1287,6 +1315,8 @@ type Listen = (QueueEntry, u64, bool);
 
 /// What follows from a position report.
 struct Sampled {
+    /// Where the song was before this.
+    before: u64,
     /// What to pass to [`Engine::record_listen`], once the song counts as heard.
     heard: Option<Listen>,
     /// The session should be saved.
@@ -1318,7 +1348,7 @@ impl Engine {
         if p.loading {
             return None;
         }
-        p.position_ms = position_ms;
+        let before = std::mem::replace(&mut p.position_ms, position_ms);
         if p.retries > 0 && position_ms >= p.recovering_from + trouble::RECOVERED_AFTER_MS {
             p.retries = 0;
         }
@@ -1327,7 +1357,12 @@ impl Engine {
         let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
         drop(p);
         let heard = heard_ms.map(|ms| (current.clone(), ms, self.heard_in_moment(&q)));
-        Some(Sampled { heard, save, ended })
+        Some(Sampled {
+            before,
+            heard,
+            save,
+            ended,
+        })
     }
 
     fn record_listen(&self, entry: QueueEntry, played_ms: u64, in_moment: bool) {

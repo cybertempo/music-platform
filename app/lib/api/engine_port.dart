@@ -12,6 +12,8 @@ import '../src/rust/api/info.dart' as rust_info;
 import '../src/rust/api/info.dart' show CreditsDto, LyricsDto;
 import '../src/rust/api/local.dart' as rust_local;
 import '../src/rust/api/local.dart' show LocalFolderDto;
+import '../src/rust/api/data_saver.dart' as rust_saver;
+import '../src/rust/api/data_saver.dart' show DataSaverDto, DataSaverModeDto;
 import '../src/rust/api/moment.dart' as rust_moment;
 import '../src/rust/api/moment.dart' show MomentDto;
 import '../src/rust/api/taste.dart' as rust_taste;
@@ -49,6 +51,7 @@ export '../src/rust/api/commands.dart'
 export '../src/rust/api/dto.dart';
 export '../src/rust/api/info.dart' show CreditsDto, LyricLineDto, LyricsDto;
 export '../src/rust/api/local.dart' show LocalFolderDto;
+export '../src/rust/api/data_saver.dart' show DataSaverDto, DataSaverModeDto;
 export '../src/rust/api/moment.dart' show MomentDto;
 export '../src/rust/api/taste.dart'
     show TasteArtistDto, TasteDto, TasteLanguageDto, TasteStatusDto;
@@ -116,6 +119,11 @@ abstract interface class EnginePort {
   Future<void> startMomentFromWords(String text);
   Future<void> startMomentFromSongs(List<String> ids);
   void stopMoment();
+
+  DataSaverDto dataSaver();
+  Future<void> setDataSaver(DataSaverModeDto mode);
+  Future<void> setWifiOnlySaves(bool on);
+  Future<void> setOnMobileData(bool on);
 
   Future<void> playTracks(List<String> ids, int start);
   Future<void> playEntry(BigInt entryId);
@@ -286,6 +294,17 @@ class FrbEnginePort implements EnginePort {
       rust_moment.startMomentFromSongs(trackIds: ids);
   @override
   void stopMoment() => rust_moment.stopMoment();
+
+  @override
+  DataSaverDto dataSaver() => rust_saver.dataSaver();
+  @override
+  Future<void> setDataSaver(DataSaverModeDto mode) =>
+      rust_saver.setDataSaver(mode: mode);
+  @override
+  Future<void> setWifiOnlySaves(bool on) =>
+      rust_saver.setWifiOnlySaves(on_: on);
+  @override
+  Future<void> setOnMobileData(bool on) => rust_saver.setOnMobileData(on_: on);
 
   @override
   Future<void> playTracks(List<String> ids, int start) =>

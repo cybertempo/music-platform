@@ -459,6 +459,22 @@ class EngineCommands extends UnsupportedCommands {
       ? _run(() => api.momentMode.preview(text))
       : unsupported;
 
+  @override
+  Future<Reply> setDataSaver({
+    required String commandId,
+    required DataSaverMode mode,
+  }) async => api.has('data_saver')
+      ? _run(() => api.dataSaverControl.setMode(mode))
+      : unsupported;
+
+  @override
+  Future<Reply> setWifiOnly({
+    required String commandId,
+    required bool on,
+  }) async => api.has('data_saver')
+      ? _run(() => api.dataSaverControl.setWifiOnly(on))
+      : unsupported;
+
   /// Home's first row is the moment's while it is on, so home follows.
   Future<Reply> _moment(FutureOr<void> Function() change) async {
     if (!api.has('moment_mode')) return unsupported;
