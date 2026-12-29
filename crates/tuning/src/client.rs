@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use sha2::{Digest, Sha256};
+use tokio::io::AsyncReadExt;
 use tokio::sync::Mutex;
 
 use crate::curve::Curve;
@@ -180,21 +181,29 @@ impl Client {
 
     async fn stored(&self, path: &str) -> Option<(String, SystemTime)> {
         let f = self.file(path);
-        let text = tokio::fs::read_to_string(&f).await.ok()?;
-        let at = tokio::fs::metadata(&f).await.ok()?.modified().ok()?;
-        Some((text, at))
+        let file = tokio::fs::File::open(&f).await.ok()?;
+        let at = file.metadata().await.ok()?.modified().ok()?;
+        let mut text = String::new();
+        // As little is believed of the disk as of the network.
+        let mut file = file.take(MAX_BYTES as u64 + 1);
+        file.read_to_string(&mut text).await.ok()?;
+        (text.len() <= MAX_BYTES).then_some((text, at))
     }
 
     /// Best effort: without a copy it is downloaded again next time.
     async fn store(&self, path: &str, text: &str) {
         let f = self.file(path);
-        let part = f.with_extension("part");
+        // Its own name each time: the same file may be fetched twice at once.
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let part = f.with_extension(format!("{n}.part"));
         let done = async {
             tokio::fs::create_dir_all(&self.dir).await?;
             tokio::fs::write(&part, text).await?;
             tokio::fs::rename(&part, &f).await
         };
         if let Err(e) = done.await {
+            let _ = tokio::fs::remove_file(&part).await;
             tracing::warn!("headphone data not kept: {e}");
         }
     }

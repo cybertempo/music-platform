@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:app_api/app_api.dart';
 import 'package:audio_session/audio_session.dart';
 
+import '../player/master_volume.dart';
+
 /// What the system tells a music app about other sounds and outputs.
 abstract interface class FocusEvents {
   /// Headphones unplugged or a Bluetooth headset disconnected.
@@ -41,9 +43,18 @@ class SystemFocusEvents implements FocusEvents {
 /// - a navigation prompt lowers the volume briefly instead of pausing;
 /// - audio focus is requested whenever playback starts, so other players pause.
 class AudioFocus {
-  AudioFocus(this._events, this._playback, this._commands) {
+  /// [listenerPauses] fires when the listener pauses, also when the music is silent
+  /// already.
+  AudioFocus(
+    this._events,
+    this._playback,
+    this._commands,
+    this._volume, {
+    Stream<void> listenerPauses = const Stream.empty(),
+  }) {
     _subs
-      ..add(_events.becomingNoisy.listen((_) => _pause()))
+      ..add(_events.becomingNoisy.listen((_) => _pauseForGood()))
+      ..add(listenerPauses.listen((_) => _pausesBefore = 0))
       ..add(_events.interruptions.listen(_onInterruption))
       ..add(_playback.changes.listen(_onPlayback));
     _onPlayback(_playback.current);
@@ -52,20 +63,24 @@ class AudioFocus {
   final FocusEvents _events;
   final Read<Playback> _playback;
   final Commands _commands;
+  final MasterVolume _volume;
   final _subs = <StreamSubscription<Object?>>[];
   var _n = 0;
 
-  /// Paused by an interruption (not by the listener), so it may resume after.
-  bool _pausedByInterruption = false;
+  /// The interruptions that must end before the music goes on. Above 0 only while an
+  /// interruption, and nothing else since, keeps it silent.
+  int _pausesBefore = 0;
 
-  /// Volume before ducking, restored when the interruption ends.
-  int? _duckedFrom;
   bool _active = false;
+  bool _wasPlaying = false;
 
   /// The ducked volume, as a share of the listener's volume.
   static const duckShare = 0.3;
 
-  String get _id => 'focus-${_n++}';
+  /// The start of every command ID used here, to tell them from the listener's.
+  static const idPrefix = 'focus-';
+
+  String get _id => '$idPrefix${_n++}';
 
   bool get _playing => switch (_playback.current.status) {
     Status.playing || Status.loading || Status.buffering => true,
@@ -78,10 +93,17 @@ class AudioFocus {
       _active = true;
       unawaited(_events.setActive(true));
     }
-    if (playing) _pausedByInterruption = false;
+    // Only when it starts: the news that it still plays may be from before the pause.
+    if (playing && !_wasPlaying) {
+      _pausesBefore = 0;
+      unawaited(_duck(1)); // The end of a prompt from before may never be told.
+    }
+    _wasPlaying = playing;
   }
 
-  Future<void> _pause() async {
+  /// The music doesn't come back by itself, whatever interrupted it before.
+  Future<void> _pauseForGood() async {
+    _pausesBefore = 0;
     if (_playing) await _commands.pause(commandId: _id);
   }
 
@@ -89,34 +111,34 @@ class AudioFocus {
     if (e.begin) {
       switch (e.type) {
         case AudioInterruptionType.duck:
-          if (_playing && _duckedFrom == null) {
-            final v = _playback.current.volume;
-            _duckedFrom = v;
-            await _commands.setVolume(
-              commandId: _id,
-              volume: (v * duckShare).round(),
-            );
-          }
+          if (_playing) await _duck(duckShare);
         case AudioInterruptionType.pause:
-          if (_playing) {
+          if (_pausesBefore > 0) {
+            _pausesBefore++;
+          } else if (_playing) {
+            _pausesBefore = 1;
             await _commands.pause(commandId: _id);
-            _pausedByInterruption = true;
           }
         case AudioInterruptionType.unknown:
           // Another player took over for good: pause, and don't come back.
           _active = false;
-          await _pause();
+          await _pauseForGood();
       }
     } else {
-      final v = _duckedFrom;
-      if (v != null) {
-        _duckedFrom = null;
-        await _commands.setVolume(commandId: _id, volume: v);
-      }
-      if (e.type == AudioInterruptionType.pause && _pausedByInterruption) {
-        _pausedByInterruption = false;
-        await _commands.resume(commandId: _id);
-      }
+      final goOn =
+          e.type == AudioInterruptionType.pause &&
+          _pausesBefore > 0 &&
+          --_pausesBefore == 0;
+      await _duck(1);
+      if (goOn) await _commands.resume(commandId: _id);
+    }
+  }
+
+  Future<void> _duck(double share) async {
+    try {
+      await _volume.setShare(Quieter.prompt, share);
+    } on Object {
+      // The player sets it again before it plays anything.
     }
   }
 
