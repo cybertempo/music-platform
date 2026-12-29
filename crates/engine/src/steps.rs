@@ -65,6 +65,32 @@ pub(crate) enum Decision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) struct Request(u64);
 
+/// Held while a song is looked up. Whoever waits for that may stop waiting, which ends the
+/// work half-way; then nothing is loading any more, and Play starts it again.
+#[must_use]
+pub(crate) struct Unfinished<'a> {
+    engine: &'a Engine,
+    token: Token,
+}
+
+impl Drop for Unfinished<'_> {
+    fn drop(&mut self) {
+        let mut p = lock(&self.engine.inner.play);
+        // Work that got to its end has cleared `loading`, or was replaced.
+        if p.generation != self.token.generation || !p.loading {
+            return;
+        }
+        p.generation += 1;
+        p.loading = false;
+        p.wants_playing = false;
+        p.resume_at = Some(p.position_ms);
+        p.state = PlaybackState::Paused;
+        self.engine.emit(EngineEvent::PlaybackStateChanged {
+            state: PlaybackState::Paused,
+        });
+    }
+}
+
 impl PlayState {
     pub(crate) fn request(&mut self) -> Request {
         self.asked += 1;
@@ -237,6 +263,14 @@ impl Engine {
         self.emit(EngineEvent::TrackChanged { track: None });
     }
 
+    /// Notices when the work for `token` is dropped before it is done.
+    pub(crate) fn unfinished(&self, token: Token) -> Unfinished<'_> {
+        Unfinished {
+            engine: self,
+            token,
+        }
+    }
+
     /// Whether `token` is still the latest decision.
     pub(crate) fn still(&self, token: Token) -> bool {
         lock(&self.inner.play).generation == token.generation
@@ -256,6 +290,7 @@ impl Engine {
                 }
                 Decision::Fetch(what, token) => (what, token),
             };
+            let _unfinished = self.unfinished(token);
             let name = match &what {
                 Refill::Radio => "Radio",
                 Refill::Fallback(_) => "The fallback playlist",

@@ -393,6 +393,7 @@ impl Engine {
             track,
             start_ms,
         } = turn;
+        let _unfinished = self.unfinished(token);
         // Saved before the lookup, which can take a while: an app closed meanwhile comes
         // back with this song, not the one before.
         self.save_session();
