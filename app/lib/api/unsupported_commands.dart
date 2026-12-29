@@ -559,6 +559,12 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
+  Future<Reply> setDataSaver({
+    required String commandId,
+    required DataSaverMode mode,
+  }) async => unsupported;
+
+  @override
   Future<Reply> setStorageLimit({
     required String commandId,
     required int bytes,

@@ -137,12 +137,7 @@ pub async fn search(
         .collect())
 }
 
-/// The artwork closest to 544 px wide (the UI's largest tile).
-pub(crate) fn art(a: &[music_core::Artwork]) -> Option<String> {
-    a.iter()
-        .min_by_key(|x| x.width.unwrap_or(0).abs_diff(544))
-        .map(|x| x.url.clone())
-}
+pub(crate) use music_core::artwork::cover_url as art;
 
 pub(crate) fn item_dto(i: &SearchItem) -> SearchItemDto {
     match i {

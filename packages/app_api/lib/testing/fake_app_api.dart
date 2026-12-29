@@ -514,6 +514,33 @@ class FakeAppApi implements AppApi {
   ));
   @override
   Read<DownloadSettings> get downloadSettings => _downloadSettings;
+  late final _dataSaver = _value<DataSaver>((
+    available: true,
+    mode: DataSaverMode.off,
+    active: false,
+    knowsConnection: true,
+  ));
+  @override
+  Read<DataSaver> get dataSaver => _dataSaver;
+
+  bool _onMobileData = false;
+
+  /// For demos and tests: the device moves to mobile data or back to Wi-Fi.
+  void setOnMobileData(bool on) {
+    _onMobileData = on;
+    _emitDataSaver(dataSaver.current.mode);
+  }
+
+  void _emitDataSaver(DataSaverMode mode) => _dataSaver.emit((
+    available: true,
+    mode: mode,
+    active: switch (mode) {
+      DataSaverMode.off => false,
+      DataSaverMode.mobileData => _onMobileData,
+      DataSaverMode.always => true,
+    },
+    knowsConnection: true,
+  ));
   late final _storage =
       _value<({Map<String, int> totals, Map<String, List<String>> reasons})>((
         totals: <String, int>{},
@@ -3140,6 +3167,15 @@ class _Commands implements Commands {
       extras: d.extras,
     ));
     f._downloads.emit(f._tiles());
+    return ack;
+  }
+
+  @override
+  Future<Reply> setDataSaver({
+    required String commandId,
+    required DataSaverMode mode,
+  }) async {
+    f._emitDataSaver(mode);
     return ack;
   }
 

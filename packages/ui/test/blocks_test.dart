@@ -349,6 +349,16 @@ void main() {
               'goldens/$name-${wide ? 'desktop' : 'phone'}-${brightness.name}.png',
             ),
           );
+          if (name == 'queue' && !wide) {
+            tester.view.physicalSize = const Size(360, 640);
+            await paint(2);
+            await expectLater(
+              find.byType(Scaffold),
+              matchesGoldenFile(
+                'goldens/queue-compact-large-${brightness.name}.png',
+              ),
+            );
+          }
           if (name == 'mini') tester.view.physicalSize = const Size(360, 260);
           await paint(2);
           if (name == 'listeningTest')

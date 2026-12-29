@@ -364,6 +364,19 @@ void main() {
     expect(await f.commands.loadTasteArtists(commandId: '6'), isA<Rejected>());
     expect(f.taste.current.error, ErrorCode.offline);
   });
+  test('data saver follows the connection when asked to', () async {
+    final f = FakeAppApi();
+    f.setOnMobileData(true);
+    expect(f.dataSaver.current.active, isFalse);
+    await f.commands.setDataSaver(
+      commandId: '1',
+      mode: DataSaverMode.mobileData,
+    );
+    expect(f.dataSaver.current.active, isTrue);
+    f.setOnMobileData(false);
+    expect(f.dataSaver.current.active, isFalse);
+  });
+
   test('a moment plays, follows picks, and gives the queue back', () async {
     List<String> queue() => [
       for (final e in f.queue.current.entries) e.track.trackId,
