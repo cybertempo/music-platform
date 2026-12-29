@@ -177,6 +177,7 @@ impl From<core::StreamLocation> for MediaSourceDto {
 #[derive(Debug, Clone)]
 pub enum PlayerCommandDto {
     Load {
+        load: u32,
         entry_id: u64,
         source: MediaSourceDto,
         start_ms: u64,
@@ -211,11 +212,13 @@ impl From<core::PlayerCommand> for PlayerCommandDto {
         use core::PlayerCommand as C;
         match c {
             C::Load {
+                load,
                 entry,
                 location,
                 start_ms,
                 autoplay,
             } => Self::Load {
+                load,
                 entry_id: entry.0,
                 source: location.into(),
                 start_ms,

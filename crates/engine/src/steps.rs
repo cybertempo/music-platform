@@ -115,9 +115,9 @@ impl Drop for Unfinished<'_> {
     fn drop(&mut self) {
         let q = lock(&self.engine.inner.queue);
         let mut p = lock(&self.engine.inner.play);
-        // Work that got to its end has cleared `loading`, or was replaced. A song that broke
-        // right after it was loaded is loading again, but not for this.
-        if p.generation != self.token.generation || !p.loading || p.recovery.is_some() {
+        // Work that got to its end has cleared `loading`, or was replaced. A song the player
+        // has already is none of its business, whatever happens to that since.
+        if p.generation != self.token.generation || !p.loading || p.loaded {
             return;
         }
         p.generation += 1;
@@ -307,6 +307,7 @@ impl Engine {
         self.unload(p);
         self.forget_preload();
         p.generation += 1;
+        p.load = 0;
         p.state = PlaybackState::Idle;
         p.loading = false;
         p.wants_playing = false;

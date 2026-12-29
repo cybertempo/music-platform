@@ -17,7 +17,7 @@ use music_core::{
 use tokio::time::Instant;
 
 use crate::steps::Token;
-use crate::{Engine, PlayState, lock, now_unix_ms, player_error, worth_retrying};
+use crate::{About, Engine, PlayState, lock, now_unix_ms, player_error, worth_retrying};
 
 /// The waits before each try. The first is only long enough for the rest of the
 /// player's messages about the same failure to arrive; the later ones outlast a short
@@ -160,6 +160,7 @@ impl Engine {
     /// ends in `Error` when that keeps failing.
     pub(crate) async fn recover(
         &self,
+        about: About,
         entry: QueueEntryId,
         kind: PlayerErrorKind,
         message: String,
@@ -167,7 +168,10 @@ impl Engine {
         let first = {
             let q = lock(&self.inner.queue);
             let mut p = lock(&self.inner.play);
-            let Some(e) = q.current().filter(|e| e.id == entry && p.loaded) else {
+            let Some(e) = q
+                .current()
+                .filter(|e| e.id == entry && p.loaded && about.holds(&p))
+            else {
                 return Ok(());
             };
             let track = e.track.id.clone();
@@ -239,15 +243,23 @@ impl Engine {
     }
 
     /// The stream ended long before the song does, see [`Self::cut_off`].
-    pub(crate) async fn recover_cut_off(&self, entry: QueueEntryId) -> Result<()> {
+    pub(crate) async fn recover_cut_off(&self, about: About, entry: QueueEntryId) -> Result<()> {
         {
             // Whatever was being watched has stopped now.
             let mut p = lock(&self.inner.play);
+            if !about.holds(&p) {
+                return Ok(());
+            }
             self.settle(&mut p, Outcome::CutOff);
             p.pace = Pace::default();
         }
-        self.recover(entry, PlayerErrorKind::Network, "stream cut off".into())
-            .await
+        self.recover(
+            about,
+            entry,
+            PlayerErrorKind::Network,
+            "stream cut off".into(),
+        )
+        .await
     }
 
     async fn reload(&self, entry: QueueEntryId, mut attempt: Attempt) -> Result<()> {
@@ -348,10 +360,10 @@ impl Engine {
 
     /// Whether the player's "ended" really is a stream cut off long before its end. The
     /// player can't tell the two apart, and going on would skip the rest of the song.
-    pub(crate) fn cut_off(&self, entry: QueueEntryId) -> bool {
+    pub(crate) fn cut_off(&self, about: About, entry: QueueEntryId) -> bool {
         let q = lock(&self.inner.queue);
         let p = lock(&self.inner.play);
-        if !p.loaded || p.loading || q.current().map(|e| e.id) != Some(entry) {
+        if !about.holds(&p) || !p.loaded || p.loading || q.current().map(|e| e.id) != Some(entry) {
             return false;
         }
         let short = p

@@ -33,7 +33,16 @@ Stream<PlayerCommandDto> playerCommands() =>
 Stream<EngineEventDto> engineEvents() =>
     RustLib.instance.api.crateApiEngineEngineEvents();
 
-Future<void> reportPlayerEvent({required PlayerEventDto event}) =>
-    RustLib.instance.api.crateApiEngineReportPlayerEvent(event: event);
+/// `load` is the number of the Load the event is about (0: none), and `seq` counts the
+/// reports: these calls run side by side, so they can overtake each other.
+Future<void> reportPlayerEvent({
+  required int load,
+  required int seq,
+  required PlayerEventDto event,
+}) => RustLib.instance.api.crateApiEngineReportPlayerEvent(
+  load: load,
+  seq: seq,
+  event: event,
+);
 
 QueueDto queueSnapshot() => RustLib.instance.api.crateApiEngineQueueSnapshot();

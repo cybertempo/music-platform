@@ -9,12 +9,18 @@ import 'package:music_app/src/rust/frb_generated.dart';
 class FakeEngine implements RustLibApi {
   final commands = StreamController<PlayerCommandDto>.broadcast();
   final heard = <PlayerEventDto>[];
+  final numbers = <(int, int)>[];
   @override
   Stream<PlayerCommandDto> crateApiEnginePlayerCommands() => commands.stream;
   @override
   Future<void> crateApiEngineReportPlayerEvent({
+    required int load,
+    required int seq,
     required PlayerEventDto event,
-  }) async => heard.add(event);
+  }) async {
+    heard.add(event);
+    numbers.add((load, seq));
+  }
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -53,9 +59,12 @@ void main() {
   late FakePlayer player;
   late PlayerBridge bridge;
   final a = BigInt.one, b = BigInt.two;
+  var loads = 0;
 
   setUp(() async {
     engine.heard.clear();
+    engine.numbers.clear();
+    loads = 0;
     player = FakePlayer();
     bridge = PlayerBridge(player);
     await bridge.start();
@@ -72,6 +81,7 @@ void main() {
 
   Future<void> load(BigInt entry) => send(
     PlayerCommandDto.load(
+      load: ++loads,
       entryId: entry,
       source: const MediaSourceDto(
         url: 'https://example.invalid/x',
@@ -118,6 +128,22 @@ void main() {
     expect(engine.heard, hasLength(2));
     expect(engine.heard.first, isA<PlayerEventDto_Position>());
     expect(engine.heard.last, PlayerEventDto.ended(entryId: b));
+  });
+
+  test('every report says which load it is about, and which is newer', () async {
+    await says(const BackendStateChanged(playing: false, buffering: false, completed: false));
+    await load(a);
+    player.opens[0].complete();
+    await pumpEventQueue();
+    await says(at200);
+    await load(a); // The same song from the start.
+    player.opens[1].complete();
+    await pumpEventQueue();
+    await says(over);
+    await send(const PlayerCommandDto.stop());
+    await says(const BackendStateChanged(playing: false, buffering: false, completed: false));
+    expect([for (final (l, _) in engine.numbers) l], [0, 1, 1, 2, 2, 0]);
+    expect([for (final (_, s) in engine.numbers) s], [1, 2, 3, 4, 5, 6]);
   });
 
   test('only the newest of several quick loads speaks', () async {

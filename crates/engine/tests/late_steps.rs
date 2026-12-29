@@ -886,3 +886,149 @@ async fn a_dropped_look_for_what_comes_next_does_not_repeat_the_song() {
     assert_eq!(a.now(), "L1");
     assert_eq!(a.heard(), Some((a.current(), true)));
 }
+
+/// What a late or repeated report can say about an earlier Load.
+#[tokio::test]
+async fn reports_about_an_earlier_load_change_nothing() {
+    let (_dir, mut a) = app();
+    a.play(&["a", "b", "c"]).await;
+    let (first, b, c) = (a.current(), a.entry("b"), a.entry("c"));
+    a.settle().await;
+    let old = a.load();
+    // The same song from the start: only the number tells the two apart.
+    a.e.play_entry(first, 0).await.unwrap();
+    a.settle().await;
+    let now = a.load();
+    assert!(now > old && old > 0);
+    a.report(now, 10, at(first, 3_000)).await;
+    for (seq, event) in [
+        PlayerEvent::Ended { entry: first },
+        PlayerEvent::AdvancedTo { entry: b },
+        at(first, 200_000),
+        PlayerEvent::Duration {
+            entry: first,
+            duration_ms: 1,
+        },
+        PlayerEvent::State {
+            entry: Some(first),
+            state: PlaybackState::Paused,
+        },
+        broken(first),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        a.sent.clear();
+        a.report(old, 20 + seq as u32, event.clone()).await;
+        a.settle().await;
+        assert_eq!(a.current(), first, "{event:?}");
+        assert_ne!(a.e.playback_state(), PlaybackState::Paused, "{event:?}");
+        assert!(a.sent.is_empty(), "{event:?}: {:?}", a.sent);
+    }
+    // And the real end moves on.
+    a.report(now, 30, PlayerEvent::Ended { entry: first }).await;
+    assert_eq!(a.current(), b);
+    a.settle().await;
+
+    // The player went on to `b` once; that is said again after `c` was chosen.
+    a.e.play_entry(c, 0).await.unwrap();
+    a.settle().await;
+    a.report(now, 31, PlayerEvent::AdvancedTo { entry: b })
+        .await;
+    assert_eq!(a.current(), c);
+}
+
+#[tokio::test]
+async fn an_older_position_or_state_does_not_replace_a_newer_one() {
+    let (_dir, mut a) = app();
+    a.play(&["a", "b"]).await;
+    a.settle().await;
+    let (entry, load) = (a.current(), a.load());
+    let state = |state| PlayerEvent::State {
+        entry: Some(entry),
+        state,
+    };
+    a.report(load, 2, state(PlaybackState::Playing)).await;
+    a.report(load, 1, state(PlaybackState::Buffering)).await;
+    assert_eq!(a.e.playback_state(), PlaybackState::Playing);
+    a.report(load, 5, at(entry, 58_000)).await;
+    a.report(load, 4, at(entry, 12_000)).await;
+    // A state is not older because a position overtook it.
+    a.report(load, 3, state(PlaybackState::Paused)).await;
+    assert_eq!(a.e.playback_state(), PlaybackState::Paused);
+    a.report(load, 6, state(PlaybackState::Playing)).await;
+    a.sent.clear();
+    a.report(load, 7, broken(entry)).await;
+    a.settle().await;
+    assert_eq!(a.starts(), [58_000]);
+
+    // The new load counts from its own start again.
+    let next = a.load();
+    a.sent.clear();
+    a.report(load, 8, at(entry, 90_000)).await;
+    a.report(next, 9, at(entry, 58_500)).await;
+    a.report(next, 10, broken(entry)).await;
+    tokio::time::sleep(Duration::from_millis(2_300)).await;
+    a.settle().await;
+    assert_eq!(a.starts(), [58_500]);
+}
+
+/// The player says twice that it went on to the preloaded song.
+#[tokio::test]
+async fn going_on_twice_to_the_same_song_does_not_start_its_count_again() {
+    let (_dir, mut a) = app();
+    a.play(&["a", "b", "c"]).await;
+    a.settle().await;
+    let (b, load) = (a.entry("b"), a.load());
+    a.report(load, 1, PlayerEvent::AdvancedTo { entry: b })
+        .await;
+    a.report(load, 2, at(b, 40_000)).await;
+    a.report(load, 3, PlayerEvent::AdvancedTo { entry: b })
+        .await;
+    a.sent.clear();
+    a.report(load, 4, broken(b)).await;
+    a.settle().await;
+    assert_eq!(a.starts(), [40_000]);
+}
+
+fn at(entry: QueueEntryId, position_ms: u64) -> PlayerEvent {
+    PlayerEvent::Position {
+        entry,
+        position_ms,
+        sampled_at_unix_ms: position_ms,
+    }
+}
+
+fn broken(entry: QueueEntryId) -> PlayerEvent {
+    PlayerEvent::Error {
+        entry: Some(entry),
+        kind: PlayerErrorKind::Network,
+        message: "cut".into(),
+    }
+}
+
+impl App {
+    /// The number of the last Load.
+    fn load(&self) -> u32 {
+        let number = |c: &PlayerCommand| match c {
+            PlayerCommand::Load { load, .. } => Some(*load),
+            _ => None,
+        };
+        self.sent.iter().rev().find_map(number).unwrap()
+    }
+
+    fn starts(&self) -> Vec<u64> {
+        let start = |c: &PlayerCommand| match c {
+            PlayerCommand::Load { start_ms, .. } => Some(*start_ms),
+            _ => None,
+        };
+        self.sent.iter().filter_map(start).collect()
+    }
+
+    async fn report(&self, load: u32, seq: u32, event: PlayerEvent) {
+        self.e
+            .on_player_report(PlayerReport { load, seq, event })
+            .await
+            .unwrap();
+    }
+}

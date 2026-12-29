@@ -971,8 +971,16 @@ mod tests {
     /// The current song plays until it counts as heard, and that isn't stored yet.
     fn hear(e: &Engine) -> Listen {
         let entry = lock(&e.inner.queue).current().unwrap().id;
-        assert!(e.listen(entry, 0, 1_000_000).unwrap().heard.is_none());
-        e.listen(entry, 40_000, 1_040_000).unwrap().heard.unwrap()
+        assert!(
+            e.listen(crate::About(None), entry, 0, 1_000_000)
+                .unwrap()
+                .heard
+                .is_none()
+        );
+        e.listen(crate::About(None), entry, 40_000, 1_040_000)
+            .unwrap()
+            .heard
+            .unwrap()
     }
 
     fn history(e: &Engine) -> Vec<String> {

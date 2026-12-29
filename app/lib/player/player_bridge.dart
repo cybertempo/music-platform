@@ -15,6 +15,13 @@ class PlayerBridge {
   final PlayerBackend backend;
   BigInt? _entry;
 
+  /// The engine's number for the Load that [_entry] came with; 0 while nothing is
+  /// loaded. The same entry can be loaded again, and reports can arrive late.
+  int _number = 0;
+
+  /// Counts the reports, for the engine to tell which is newer.
+  int _reports = 0;
+
   /// Goes up with every Load and Stop, so an open that finishes late knows it.
   int _load = 0;
   bool _opening = false;
@@ -34,6 +41,7 @@ class PlayerBridge {
   Future<void> _run(PlayerCommandDto c) async {
     switch (c) {
       case PlayerCommandDto_Load(
+        load: final number,
         :final entryId,
         :final source,
         :final startMs,
@@ -55,6 +63,7 @@ class PlayerBridge {
         if (load != _load) return; // Something newer was asked for meanwhile.
         _opening = false;
         _entry = entryId;
+        _number = number;
         _endedFor = null;
         _lastReported = null;
         await _report(failed == null ? backend.state : BackendError('$failed'));
@@ -72,6 +81,7 @@ class PlayerBridge {
         _load++;
         _opening = false;
         _entry = null;
+        _number = 0;
         await backend.stop();
       case PlayerCommandDto_SetVolume(:final volume):
         await backend.setVolume(volume);
@@ -92,7 +102,7 @@ class PlayerBridge {
     if (e is BackendStateChanged && e.completed) {
       if (entry == null || _endedFor == entry) return;
       _endedFor = entry;
-      await reportPlayerEvent(event: PlayerEventDto.ended(entryId: entry));
+      await _send(PlayerEventDto.ended(entryId: entry));
       return;
     }
     final PlayerEventDto? dto = switch (e) {
@@ -133,8 +143,11 @@ class PlayerBridge {
         ),
       _ => null,
     };
-    if (dto != null) await reportPlayerEvent(event: dto);
+    if (dto != null) await _send(dto);
   }
+
+  Future<void> _send(PlayerEventDto e) =>
+      reportPlayerEvent(load: _number, seq: ++_reports, event: e);
 
   /// The kind of connection the phone or computer has now, by the names its network
   /// cards go by (no permission needed). For the crash report.

@@ -626,3 +626,36 @@ async fn with_nothing_to_follow_play_repeats_the_last_song() {
     assert!(starts(&r.sent().await));
     assert_eq!(r.title(), "a");
 }
+
+/// The same song was started again: what is still said about the first time is not where
+/// it is now.
+#[tokio::test]
+async fn a_late_position_from_an_earlier_load_does_not_start_the_fade() {
+    let mut r = Rig::playing(&["a", "b"]).await;
+    r.engine.play_entry(r.current(), 0).await.unwrap();
+    r.report(PlaybackState::Playing).await;
+    r.sleep(SleepAfter::EndOfSong, true);
+    let entry = r.current();
+    let late = |load, seq, event| PlayerReport { load, seq, event };
+    let length = PlayerEvent::Duration {
+        entry,
+        duration_ms: 100_000,
+    };
+    r.engine.on_player_report(late(2, 1, length)).await.unwrap();
+    let at = |position_ms| PlayerEvent::Position {
+        entry,
+        position_ms,
+        sampled_at_unix_ms: 0,
+    };
+    r.engine
+        .on_player_report(late(1, 9, at(95_000)))
+        .await
+        .unwrap();
+    assert!(volumes(&r.sent().await).is_empty());
+    // The same from the song playing now does.
+    r.engine
+        .on_player_report(late(2, 2, at(95_000)))
+        .await
+        .unwrap();
+    assert!(!volumes(&r.sent().await).is_empty());
+}
