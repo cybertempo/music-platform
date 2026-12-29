@@ -60,10 +60,10 @@ pub struct Progress {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Meta {
-    identity: AssetIdentity,
+pub(crate) struct Meta {
+    pub(crate) identity: AssetIdentity,
     chunk_bytes: u64,
-    done: Vec<bool>,
+    pub(crate) done: Vec<bool>,
     /// SHA-256 of each chunk as it was written. Progress from before this was kept has
     /// none, and those chunks are fetched again.
     #[serde(default)]
@@ -106,6 +106,31 @@ impl Meta {
             sha256: None,
             published: false,
         }
+    }
+
+    /// Whether all of the audio at `path` is still what was written. Reads all of it. The
+    /// checksum of the whole file counts only while no chunk's own one speaks against it.
+    pub(crate) fn vouches_for(&self, path: &std::path::Path) -> std::io::Result<bool> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path)?;
+        let mut all = Sha256::new();
+        let mut pieces = Vec::with_capacity(self.done.len());
+        let mut piece = Vec::new();
+        while {
+            piece.clear();
+            file.by_ref()
+                .take(self.chunk_bytes)
+                .read_to_end(&mut piece)?
+                > 0
+        } {
+            all.update(&piece);
+            pieces.push(Some(hex(&Sha256::digest(&piece))));
+        }
+        let mut known = self.chunk_sha256.iter().zip(&pieces);
+        if pieces.len() != self.done.len() || known.any(|(k, p)| k.is_some() && k != p) {
+            return Ok(false);
+        }
+        Ok(self.chunk_sha256 == pieces || self.sha256 == Some(hex(&all.finalize())))
     }
 }
 

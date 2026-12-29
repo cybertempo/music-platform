@@ -8,6 +8,7 @@ import 'package:music_app/api/engine_app_api.dart';
 import 'package:music_app/api/engine_port.dart';
 import 'package:music_app/api/value.dart';
 import 'package:music_app/platform/beep_player.dart';
+import 'package:music_app/platform/connection.dart';
 import 'package:music_app/platform/crash_log.dart';
 import 'package:music_app/player/master_volume.dart';
 import 'package:music_app/player/player_backend.dart';
@@ -33,9 +34,40 @@ TrackDto t(String id, {String source = 'ytmusic'}) => TrackDto(
   source: source,
 );
 
+class FakeConnection implements ConnectionEvents {
+  final changes$ = StreamController<bool>.broadcast();
+  Completer<bool> now = Completer();
+  @override
+  Stream<bool> get changes => changes$.stream;
+  @override
+  Future<bool> onMobileData() => now.future;
+}
+
 class FakePort implements EnginePort {
   Completer<void>? albumDelay, likeDelay, playDelay;
   Completer<HomeDto>? homeDelay;
+  var saverMode = DataSaverModeDto.off;
+  var wifiOnly = false;
+  var mobile = false;
+  @override
+  DataSaverDto dataSaver() => DataSaverDto(
+    mode: saverMode,
+    wifiOnlySaves: wifiOnly,
+    active:
+        saverMode == DataSaverModeDto.always ||
+        saverMode == DataSaverModeDto.mobileData && mobile,
+  );
+  @override
+  Future<void> setDataSaver(DataSaverModeDto mode) async {
+    check('setDataSaver');
+    saverMode = mode;
+  }
+
+  @override
+  Future<void> setWifiOnlySaves(bool on) async => wifiOnly = on;
+  @override
+  Future<void> setOnMobileData(bool on) async => mobile = on;
+
   var features = {'lyrics', 'downloads'};
   var lyricsOn = true;
   @override
@@ -1888,6 +1920,87 @@ void main() {
     final without = FakePort()..features = {};
     final bare = EngineAppApi(without, player: backend)..start();
     expect(bare.features.current, isEmpty);
+  });
+
+  group('data saver', () {
+    late FakeConnection connection;
+    DataSaver saver() => api.dataSaver.current;
+    Future<void> choose(DataSaverMode mode) =>
+        api.commands.setDataSaver(commandId: '1', mode: mode);
+    setUp(() {
+      port.features = {'data_saver'};
+      api.start();
+      connection = FakeConnection();
+    });
+
+    test('is off until chosen, then follows the connection', () async {
+      final following = api.dataSaverControl.follow(connection);
+      connection.now.complete(true);
+      await following;
+      expect(saver(), (
+        available: true,
+        mode: DataSaverMode.off,
+        active: false,
+        knowsConnection: true,
+      ));
+      await choose(DataSaverMode.mobileData);
+      expect(saver().active, isTrue);
+      connection.changes$.add(false);
+      await pumpEventQueue();
+      expect(saver().active, isFalse);
+    });
+
+    test('a slow first answer does not undo a newer change', () async {
+      await choose(DataSaverMode.mobileData);
+      final following = api.dataSaverControl.follow(connection);
+      connection.changes$.add(true);
+      await pumpEventQueue();
+      connection.now.complete(false);
+      await following;
+      expect(port.mobile, isTrue);
+      expect(saver().active, isTrue);
+    });
+
+    test('without connection news only "always" is worth offering', () async {
+      expect(saver().knowsConnection, isFalse);
+      final following = api.dataSaverControl.follow(connection);
+      connection.now.completeError(StateError('no'));
+      await following;
+      expect(saver().knowsConnection, isFalse);
+      await choose(DataSaverMode.always);
+      expect(saver().active, isTrue);
+    });
+
+    test('Wi-Fi only downloads are a separate choice', () async {
+      expect(api.downloadSettings.current.wifiOnly, isFalse);
+      final r = await api.commands.setWifiOnly(commandId: '1', on: true);
+      expect(r, isA<Ack>());
+      expect(api.downloadSettings.current.wifiOnly, isTrue);
+      expect(saver().mode, DataSaverMode.off);
+    });
+
+    test('a setting that could not be kept is reported', () async {
+      port.fail = const BridgeError(
+        kind: 'io',
+        message: 'disk',
+        retryable: false,
+      );
+      final r = await api.commands.setDataSaver(
+        commandId: '1',
+        mode: DataSaverMode.always,
+      );
+      expect((r as Rejected).reason, ErrorCode.internal);
+      expect(saver().mode, DataSaverMode.off);
+    });
+  });
+
+  test('without data saver in the build, it is unavailable', () async {
+    expect(api.dataSaver.current.available, isFalse);
+    final r = await api.commands.setDataSaver(
+      commandId: '1',
+      mode: DataSaverMode.always,
+    );
+    expect((r as Rejected).reason, ErrorCode.unsupported);
   });
 
   test('features not built yet say so', () async {
