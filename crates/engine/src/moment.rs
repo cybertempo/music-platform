@@ -904,7 +904,7 @@ mod tests {
     use music_core::{DeviceId, HostEnv, Os, PlaybackState};
 
     use super::*;
-    use crate::{Listen, Registry};
+    use crate::{About, Listen, Registry};
 
     fn track(n: &str) -> Track {
         serde_json::from_value(serde_json::json!({
@@ -936,8 +936,9 @@ mod tests {
     /// The current song plays until it counts as heard, and that isn't stored yet.
     fn hear(e: &Engine) -> Listen {
         let entry = lock(&e.inner.queue).current().unwrap().id;
-        assert!(e.listen(entry, 0, 1_000_000).unwrap().0.is_none());
-        e.listen(entry, 40_000, 1_040_000).unwrap().0.unwrap()
+        let at = |ms| e.listen(About(None), entry, ms, 1_000_000 + ms).unwrap();
+        assert!(at(0).heard.is_none());
+        at(40_000).heard.unwrap()
     }
 
     fn history(e: &Engine) -> Vec<String> {

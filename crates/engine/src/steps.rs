@@ -83,8 +83,12 @@ impl Drop for Unfinished<'_> {
         let mut p = lock(&self.engine.inner.play);
         // Work that got to its end has cleared `loading`, or was replaced. A song the
         // player has already is none of its business, whatever happens to that since.
-        if p.generation != self.token.generation || !p.loading || p.loaded {
+        if p.generation != self.token.generation || !p.loading || p.plays_on() {
             return;
+        }
+        if self.engine.unload(&mut p) {
+            // A broken stream that was left for the next song.
+            self.engine.send(PlayerCommand::Pause);
         }
         p.generation += 1;
         p.loading = false;
@@ -290,6 +294,7 @@ impl Engine {
         self.unload(p);
         self.forget_preload();
         p.generation += 1;
+        p.load = 0;
         p.state = PlaybackState::Idle;
         p.loading = false;
         p.wants_playing = false;
@@ -437,6 +442,7 @@ mod tests {
             let mut p = lock(&e.inner.play);
             p.loaded = true;
             p.wants_playing = true;
+            e.begin(&mut p, true);
         }
         drop(done);
         let p = lock(&e.inner.play);

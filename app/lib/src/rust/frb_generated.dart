@@ -226,7 +226,11 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiLocalRemoveLocalFolder({required String folderId});
 
-  Future<void> crateApiEngineReportPlayerEvent({required PlayerEventDto event});
+  Future<void> crateApiEngineReportPlayerEvent({
+    required int load,
+    required int seq,
+    required PlayerEventDto event,
+  });
 
   Future<void> crateApiLocalRescanLocalFolder({required String folderId});
 
@@ -1729,12 +1733,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @override
   Future<void> crateApiEngineReportPlayerEvent({
+    required int load,
+    required int seq,
     required PlayerEventDto event,
   }) {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
           final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(load, serializer);
+          sse_encode_u_32(seq, serializer);
           sse_encode_box_autoadd_player_event_dto(event, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -1748,7 +1756,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiEngineReportPlayerEventConstMeta,
-        argValues: [event],
+        argValues: [load, seq, event],
         apiImpl: this,
       ),
     );
@@ -1757,7 +1765,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiEngineReportPlayerEventConstMeta =>
       const TaskConstMeta(
         debugName: "report_player_event",
-        argNames: ["event"],
+        argNames: ["load", "seq", "event"],
       );
 
   @override
@@ -3816,10 +3824,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     switch (raw[0]) {
       case 0:
         return PlayerCommandDto_Load(
-          entryId: dco_decode_u_64(raw[1]),
-          source: dco_decode_box_autoadd_media_source_dto(raw[2]),
-          startMs: dco_decode_u_64(raw[3]),
-          autoplay: dco_decode_bool(raw[4]),
+          load: dco_decode_u_32(raw[1]),
+          entryId: dco_decode_u_64(raw[2]),
+          source: dco_decode_box_autoadd_media_source_dto(raw[3]),
+          startMs: dco_decode_u_64(raw[4]),
+          autoplay: dco_decode_bool(raw[5]),
         );
       case 1:
         return PlayerCommandDto_Preload(
@@ -5374,11 +5383,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var tag_ = sse_decode_i_32(deserializer);
     switch (tag_) {
       case 0:
+        var var_load = sse_decode_u_32(deserializer);
         var var_entryId = sse_decode_u_64(deserializer);
         var var_source = sse_decode_box_autoadd_media_source_dto(deserializer);
         var var_startMs = sse_decode_u_64(deserializer);
         var var_autoplay = sse_decode_bool(deserializer);
         return PlayerCommandDto_Load(
+          load: var_load,
           entryId: var_entryId,
           source: var_source,
           startMs: var_startMs,
@@ -6957,12 +6968,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     switch (self) {
       case PlayerCommandDto_Load(
+        load: final load,
         entryId: final entryId,
         source: final source,
         startMs: final startMs,
         autoplay: final autoplay,
       ):
         sse_encode_i_32(0, serializer);
+        sse_encode_u_32(load, serializer);
         sse_encode_u_64(entryId, serializer);
         sse_encode_box_autoadd_media_source_dto(source, serializer);
         sse_encode_u_64(startMs, serializer);

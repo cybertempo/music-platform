@@ -173,6 +173,7 @@ sealed class PlayerCommandDto with _$PlayerCommandDto {
   const PlayerCommandDto._();
 
   const factory PlayerCommandDto.load({
+    required int load,
     required BigInt entryId,
     required MediaSourceDto source,
     required BigInt startMs,
