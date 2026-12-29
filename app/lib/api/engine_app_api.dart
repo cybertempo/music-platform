@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:app_api/app_api.dart';
 
 import '../platform/beep_player.dart';
+import '../diagnostics/diagnostics.dart';
+import '../diagnostics/wording.dart';
 import '../platform/crash_log.dart';
 import '../player/player_backend.dart';
 import '../update/updater.dart';
@@ -29,6 +31,7 @@ class EngineAppApi implements AppApi {
     this.crashEntries,
     this.exportText,
     this.beeps,
+    this.reporter,
     this.appVersion = '',
     this.osLabel = '',
   }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
@@ -64,6 +67,9 @@ class EngineAppApi implements AppApi {
 
   /// Plays the hearing check's beeps. Null: the check is unsupported.
   final BeepPlayer? beeps;
+
+  /// The song that broke and the reports of what went wrong. Null: neither is shown.
+  final Diagnostics? reporter;
   final String appVersion;
   final String osLabel;
   @override
@@ -129,6 +135,7 @@ class EngineAppApi implements AppApi {
     try {
       enabled = port.enabledFeatures();
       publishFeatures();
+      reporter?.start(reporting: has('diagnostics'));
     } on Object catch (e) {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
@@ -241,6 +248,8 @@ class EngineAppApi implements AppApi {
         publishPlayback();
       case EngineEventDto_Warning(:final message):
         noticeWarning(message);
+      case EngineEventDto_SongSkipped(:final trackId, :final error):
+        noticeSkipped(trackId, error);
       case EngineEventDto_Lagged():
         refreshQueue();
       case EngineEventDto_Other():
@@ -299,7 +308,7 @@ class EngineAppApi implements AppApi {
     publishSearch(searchValue.current);
   }
 
-  void noticeWarning(String message) {
+  void noticeWarning(String message, {List<String> about = const []}) {
     final n = noticesValue.current;
     noticesValue.set([
       ...n.where((x) => x.expiresAt > _now()),
@@ -307,10 +316,31 @@ class EngineAppApi implements AppApi {
         noticeId: 'warning-${_now()}-${n.length}',
         kind: 'warning',
         textCode: message,
-        relatedIds: const [],
+        relatedIds: about,
         expiresAt: _now() + 10000,
       ),
     ]);
+  }
+
+  /// Says which song was passed over and why: otherwise it just seems to be missing.
+  void noticeSkipped(String trackId, BridgeError error) {
+    final t = tracks[trackId];
+    final why = songProblem(
+      switch (error.kind) {
+        'offline' => 'no_internet',
+        'network' || 'rate_limited' || 'internal' => error.kind,
+        'io' => 'internal',
+        'blocked_by_provider' => 'blocked',
+        _ => 'gone',
+      },
+      error: error.kind,
+      source: sourceLabel(t?.source ?? trackId.split(':').first),
+      local: trackId.startsWith('local:'),
+    );
+    noticeWarning(
+      'Skipped ${t == null ? 'a song' : '“${t.title}”'}: ${why.title}',
+      about: [trackId],
+    );
   }
 
   // ---- mapping -------------------------------------------------------------------
@@ -1522,6 +1552,13 @@ class EngineAppApi implements AppApi {
   Read<AvailabilityResult<List<({bool pass, String detail})>>>
   get diagnostics => diagnosticsValue;
 
+  @override
+  late final Read<PlaybackTrouble?> playbackTrouble =
+      reporter?.trouble ?? fixed(null);
+  @override
+  late final Read<AvailabilityResult<DiagnosticReports>> reports =
+      reporter?.reports ?? later();
+
   /// One line per recorded crash, newest first; one passing line when none.
   Future<List<CrashEntry>> refreshDiagnostics({bool details = false}) async {
     final read = crashEntries;
@@ -1580,10 +1617,19 @@ class EngineAppApi implements AppApi {
     sleepTimer: (mode: TimerMode.off, value: null, fadeOut: false),
   );
   @override
-  late final Read<Connectivity> connectivity = fixed((
+  Read<Connectivity> get connectivity => connectivityValue;
+  late final connectivityValue = Value<Connectivity>((
     state: Connection.online,
     lastChange: 0,
   ));
+
+  /// The shell reports the network. Unknown counts as online: nothing should be held back
+  /// on a guess.
+  void setConnection(bool? online) {
+    final state = online == false ? Connection.offline : Connection.online;
+    if (state == connectivityValue.current.state) return;
+    connectivityValue.set((state: state, lastChange: _now()));
+  }
   static const noLyrics = (
     plain: null,
     lines: <LyricLine>[],

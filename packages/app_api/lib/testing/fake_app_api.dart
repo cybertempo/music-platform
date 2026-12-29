@@ -1185,6 +1185,31 @@ class FakeAppApi implements AppApi {
   @override
   Read<AvailabilityResult<List<({bool pass, String detail})>>>
   get diagnostics => _diagnostics;
+  late final _playbackTrouble = _value<PlaybackTrouble?>(null);
+  @override
+  Read<PlaybackTrouble?> get playbackTrouble => _playbackTrouble;
+  void setTrouble(PlaybackTrouble? trouble) => _playbackTrouble.emit(trouble);
+
+  late final _reports = _value<AvailabilityResult<DiagnosticReports>>(
+    const Unsupported<DiagnosticReports>(),
+  );
+  @override
+  Read<AvailabilityResult<DiagnosticReports>> get reports => _reports;
+  void setReports(List<DiagnosticReport> reports, {int limitBytes = 1 << 20}) =>
+      _reports.emit(
+        Supported((
+          reports: List.unmodifiable(reports),
+          system: const [
+            (label: 'App version', value: '0.1.0'),
+            (label: 'Device', value: 'Test phone'),
+          ],
+          usedBytes: reports.length * 2048,
+          limitBytes: limitBytes,
+        )),
+      );
+
+  /// What was copied or exported: the report's ID (null: all) and how.
+  final sharedReports = <({String? reportId, ReportFormat? format})>[];
   Details? _details(String id) {
     final t = samples.where((t) => t.trackId == id).firstOrNull;
     if (t == null) return null;
@@ -4158,6 +4183,52 @@ class _Commands implements Commands {
     if (f.diagnostics.current is Unsupported) return unsupported;
     f.diagnosticExports++;
     return f.diagnosticExportResult;
+  }
+
+  Reply _share(String? reportId, ReportFormat? format) {
+    final AvailabilityResult<DiagnosticReports> now = f.reports.current;
+    if (now is! Supported<DiagnosticReports>) return unsupported;
+    if (reportId != null &&
+        !now.value.reports.any((r) => r.reportId == reportId)) {
+      return const Rejected(ErrorCode.not_found);
+    }
+    f.sharedReports.add((reportId: reportId, format: format));
+    return ack;
+  }
+
+  @override
+  Future<Reply> copyReport({
+    required String commandId,
+    String? reportId,
+  }) async => _share(reportId, null);
+
+  @override
+  Future<Reply> exportReport({
+    required String commandId,
+    required ReportFormat format,
+    String? reportId,
+  }) async => _share(reportId, format);
+
+  @override
+  Future<Reply> clearReports({required String commandId}) async {
+    if (f.reports.current is Unsupported) return unsupported;
+    f.setReports(const []);
+    return ack;
+  }
+
+  @override
+  Future<Reply> setReportLimit({
+    required String commandId,
+    required int bytes,
+  }) async {
+    if (f.reports.current case Supported(:final value)) {
+      if (bytes < 128 * 1024 || bytes > 16 * 1024 * 1024) {
+        return const Rejected(ErrorCode.invalid);
+      }
+      f.setReports(value.reports, limitBytes: bytes);
+      return ack;
+    }
+    return unsupported;
   }
 
   @override

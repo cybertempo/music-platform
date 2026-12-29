@@ -163,7 +163,7 @@ impl Asset {
                         meta.sha256 = Some(want);
                         true
                     } else {
-                        tracing::warn!(asset = %cfg.id, "saved file is damaged; fetching it again");
+                        tracing::warn!(asset = %cfg.id, report = "recovered", code = "cache_damaged", "a kept song was damaged; fetching it again");
                         false
                     }
                 }
@@ -399,6 +399,30 @@ impl Asset {
         Ok(fin)
     }
 
+    /// Forgets every byte kept, so the next read fetches them again. For a file the player
+    /// can't make sense of although nothing was wrong with fetching or keeping it.
+    pub async fn start_over(&self) -> Result<(), CacheError> {
+        let mut s = self.state.lock().await;
+        let identity = s.meta.identity.clone();
+        s.restart(identity);
+        // First, so that a stop halfway leaves no finished file to trust.
+        let _ = tokio::fs::remove_file(final_path(&self.cfg)).await;
+        let _ = tokio::fs::remove_file(digest_path(&self.cfg)).await;
+        write_meta(&self.cfg, &s.meta).await?;
+        let part = tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(part_path(&self.cfg))
+            .await?;
+        part.set_len(s.meta.identity.content_length).await?;
+        drop(s);
+        *self.head.lock().await = None;
+        self.head_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
     async fn ensure_chunk(&self, i: usize) -> Result<(), CacheError> {
         let lock = {
             let n = self.state.lock().await.meta.done.len();
@@ -516,7 +540,7 @@ impl Asset {
         };
         let intact = read.await.is_ok_and(|b| hex(&Sha256::digest(&b)) == want);
         if !intact {
-            tracing::warn!(asset = %self.cfg.id, chunk = i, "damaged on disk; fetching it again");
+            tracing::warn!(asset = %self.cfg.id, chunk = i, report = "recovered", code = "cache_damaged", "part of a kept song was damaged; fetching it again");
         }
         intact
     }

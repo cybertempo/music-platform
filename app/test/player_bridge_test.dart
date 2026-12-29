@@ -152,9 +152,25 @@ void main() {
     expect(engine.heard.last, PlayerEventDto.ended(entryId: a));
   });
 
-  test('the kind of connection comes from the network card names', () {
-    expect(connectionKind([]), 'no connection');
-    expect(connectionKind(['lo', 'wlan0', 'tun0']), 'Wi-Fi + VPN');
-    expect(connectionKind(['rmnet_data1', 'rmnet_data2']), 'mobile data');
+  test('the network is looked at before the engine hears of an error', () async {
+    var looked = 0;
+    player = FakePlayer();
+    bridge = PlayerBridge(
+      player,
+      onError: () async {
+        looked++;
+        expect(engine.heard.whereType<PlayerEventDto_Error>(), isEmpty);
+      },
+    );
+    await bridge.start();
+    await load(a);
+    player.opens[0].complete();
+    await pumpEventQueue();
+    player.events$.add(const BackendError('odd', unreadable: true));
+    await pumpEventQueue();
+    expect(looked, 1);
+    final e = engine.heard.whereType<PlayerEventDto_Error>().last;
+    expect(e.kind, PlayerErrorKindDto.decode);
+    expect(e.message, 'odd');
   });
 }

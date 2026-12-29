@@ -1392,6 +1392,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "music-diagnostics"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "music-engine"
 version = "0.1.0"
 dependencies = [
@@ -1399,6 +1410,7 @@ dependencies = [
  "axum",
  "music-cache",
  "music-core",
+ "music-diagnostics",
  "music-library",
  "music-recommend",
  "reqwest",
@@ -1968,6 +1980,7 @@ dependencies = [
  "async-trait",
  "flutter_rust_bridge",
  "music-core",
+ "music-diagnostics",
  "music-engine",
  "music-enricher",
  "music-library",

@@ -126,6 +126,13 @@ sealed class EngineEventDto with _$EngineEventDto {
     required BridgeError error,
   }) = EngineEventDto_PlaybackFailed;
 
+  /// A song that couldn't be played was passed over; the next one plays.
+  const factory EngineEventDto.songSkipped({
+    required BigInt seq,
+    required String trackId,
+    required BridgeError error,
+  }) = EngineEventDto_SongSkipped;
+
   /// Something else changed; the UI may refresh what it shows.
   const factory EngineEventDto.other({required BigInt seq}) =
       EngineEventDto_Other;

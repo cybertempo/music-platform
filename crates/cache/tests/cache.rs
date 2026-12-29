@@ -930,3 +930,56 @@ async fn a_finished_file_from_another_source_is_not_reused() {
     let a = open(dir.path(), &origin).await;
     assert!(a.progress().await.published);
 }
+
+/// The player couldn't make sense of a file that arrived and was kept without a fault.
+#[tokio::test]
+async fn starting_over_fetches_every_byte_again() {
+    let dir = tempfile::tempdir().unwrap();
+    for finished in [false, true] {
+        let origin = Origin::new(vec![7; 3000]);
+        let asset = open(dir.path(), &origin).await;
+        if finished {
+            asset.save().await.unwrap();
+        } else {
+            asset.read(0, 2000).await.unwrap();
+        }
+        let epoch = asset.head_epoch();
+        *origin.data.lock().unwrap() = wav()[..3000].to_vec();
+        asset.start_over().await.unwrap();
+        assert_ne!(asset.head_epoch(), epoch, "a stream under way must stop");
+        assert_eq!(asset.progress().await.done, 0);
+        assert_eq!(asset.read(0, 3000).await.unwrap(), wav()[..3000]);
+        asset.save().await.unwrap();
+        drop(asset);
+        let again = open(dir.path(), &origin).await;
+        assert_eq!(again.read(0, 3000).await.unwrap(), wav()[..3000]);
+        again.start_over().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limit_says_how_long_to_wait() {
+    use axum::http::{StatusCode, header};
+    let app = axum::Router::new().route(
+        "/{wait}",
+        axum::routing::get(
+            |axum::extract::Path(w): axum::extract::Path<String>| async move {
+                (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, w)])
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    for (wait, expected) in [("120", Some(Duration::from_secs(120))), ("soon", None)] {
+        let f = HttpFetcher::new(
+            music_cache::http_client(),
+            format!("http://{addr}/{wait}"),
+            vec![],
+        );
+        match f.fetch(0, 9).await {
+            Err(FetchError::RateLimited { retry_after }) => assert_eq!(retry_after, expected),
+            other => panic!("{other:?}"),
+        }
+    }
+}

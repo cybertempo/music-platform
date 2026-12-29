@@ -14,7 +14,7 @@ class MediaKitBackend implements PlayerBackend {
       _player.stream.playing.listen((_) => _emitState()),
       _player.stream.buffering.listen((_) => _emitState()),
       _player.stream.completed.listen((_) => _emitState()),
-      _player.stream.error.listen((e) => _events.add(BackendError(e, forbidden: _looksForbidden(e), network: _looksNetwork(e)))),
+      _player.stream.error.listen((e) => _events.add(BackendError(e, forbidden: _looksForbidden(e), network: _looksNetwork(e), unreadable: _looksUnreadable(e)))),
     ]);
   }
 
@@ -29,6 +29,8 @@ class MediaKitBackend implements PlayerBackend {
   static bool _looksNetwork(String e) => e.startsWith('tcp:') || e.startsWith('Failed to open http');
 
   static bool _looksForbidden(String e) => e.contains('403') || e.contains('410') || e.contains('Forbidden');
+
+  static bool _looksUnreadable(String e) => e.startsWith('Failed to recognize file format');
 
   void _emitState() => _events.add(state);
 

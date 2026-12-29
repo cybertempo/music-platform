@@ -66,8 +66,6 @@ class CrashLog {
       final e = CrashEntry.parse(kind, f.readAsStringSync());
       if (e != null) out.add(e);
     }
-    final playback = playbackProblems(File('${dir.path}/playback.txt'));
-    if (playback != null) out.add(playback);
     if (_android) {
       try {
         final exits =
@@ -136,14 +134,13 @@ class CrashLog {
         'memory ${n('pssKb') ~/ 1024} MB (resident ${n('rssKb') ~/ 1024} MB)';
   }
 
+  /// The phone this runs on, for the system information. Null off Android.
+  Future<Map<Object?, Object?>?> device() async =>
+      _android ? _channel.invokeMapMethod<Object?, Object?>('device') : null;
+
   /// Forget everything recorded (after the listener has shared it).
   void clear() {
-    for (final n in const [
-      'dart-last.txt',
-      'rust-last.txt',
-      'jvm-last.txt',
-      'playback.txt',
-    ]) {
+    for (final n in const ['dart-last.txt', 'rust-last.txt', 'jvm-last.txt']) {
       try {
         File('${dir.path}/$n').deleteSync();
       } on Object {
@@ -200,35 +197,8 @@ class CrashEntry {
   }
 }
 
-/// The songs that stopped or needed another try, as the engine noted them
-/// (`trouble.rs`): one `<ms> <what happened>` line each. Null when there are none.
-CrashEntry? playbackProblems(File file) {
-  final List<String> lines;
-  try {
-    lines = file.readAsLinesSync();
-  } on FileSystemException {
-    return null;
-  }
-  final found = <(int, String)>[];
-  for (final l in lines) {
-    final space = l.indexOf(' ');
-    final ms = space < 0 ? null : int.tryParse(l.substring(0, space));
-    if (ms != null) found.add((ms, l.substring(space + 1)));
-  }
-  if (found.isEmpty) return null;
-  return CrashEntry(
-    kind: 'Playback problems',
-    timeMs: found.last.$1,
-    text: [
-      for (final (ms, what) in found.reversed)
-        '${DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toIso8601String()} $what',
-    ].join('\n'),
-    expected: true, // The app stayed open.
-  );
-}
-
-/// The text the listener copies. Web addresses keep only their site (stream
-/// links carry signatures), and long traces are cut, so it is safe to paste
+/// The text the listener copies when the app has no diagnostics (see
+/// `lib/diagnostics`). Web addresses and files are left out (see [redact]), and long traces are cut, so it is safe to paste
 /// into a chat.
 String crashReport({
   required List<CrashEntry> entries,
@@ -256,9 +226,19 @@ String crashReport({
 
 final _url = RegExp(r'''(https?|wss?)://([^/\s?#"']+)[^\s"']*''');
 
-/// `https://rr3.googlevideo.com/videoplayback?sig=…` → `https://rr3.googlevideo.com/…`
-String redact(String s) => s.replaceAllMapped(
-  _url,
-  (m) =>
-      '${m[1]}://${m[2]}${m[0]!.length > m[1]!.length + 3 + m[2]!.length ? '/…' : ''}',
+/// Folders that belong to a person. What follows may hold spaces, so it ends at a quote,
+/// a bracket or the end of the line. Not the ones the app was built in: those say where in
+/// the code something happened.
+final _file = RegExp(
+  r'''(file://)?(/storage/|/sdcard/|/mnt/|/media/|/Volumes/|/(home|Users)/(?!runner/)|[A-Za-z]:\\Users\\)[^'")\n]*''',
 );
+
+/// Leaves out what a report may not hold: links keep only their site, because stream links
+/// carry signatures, and the listener's files go by `<file>`.
+String redact(String s) => s
+    .replaceAll(_file, '<file>')
+    .replaceAllMapped(
+      _url,
+      (m) =>
+          '${m[1]}://${m[2]}${m[0]!.length > m[1]!.length + 3 + m[2]!.length ? '/…' : ''}',
+    );

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:math';
 
+import 'package:app_api/app_api.dart' show ReportFact;
 import 'package:app_api/brand.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -16,16 +17,20 @@ import 'package:ui/ui.dart';
 import 'api/engine_app_api.dart';
 import 'api/engine_port.dart' show FrbEnginePort;
 import 'artwork.dart';
+import 'diagnostics/diagnostics.dart';
+import 'diagnostics/report.dart' show bytes;
 import 'platform/audio_focus.dart';
 import 'platform/audio_output.dart';
 import 'platform/beep_player.dart';
 import 'platform/media_session.dart';
+import 'platform/connection.dart';
 import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
 import 'platform/system_back.dart';
 import 'update/updater.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
+import 'src/rust/api/diagnostics.dart' show setConnection;
 import 'src/rust/api/dto.dart';
 import 'src/rust/api/engine.dart' show engineVersion, startEngine;
 import 'src/rust/frb_generated.dart';
@@ -44,16 +49,31 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
   await RustLib.init();
   startEngine(config: await engineConfig());
+  final reporter = Diagnostics(
+    const FrbDiagnosticsPort(),
+    crashes: crashes,
+    share: (copy: copyText, save: saveText),
+    facts: () => deviceFacts(crashes),
+    appVersion: releaseVersion,
+    engineVersion: engineVersion(),
+  );
   // YouTube on Android. If it fails to attach, saved and local music still play.
   await NewPipeResolver.attach().catchError((Object e) {
     debugPrint('NewPipe not attached: $e');
+    reporter.report('song lookup', 'newpipe_not_attached', e);
   });
   final backend = MediaKitBackend();
-  await PlayerBridge(backend).start();
+  void Function(bool? online) showConnection = (_) {};
+  final connection = ConnectionWatcher((c) {
+    setConnection(online: c.online, kind: c.kind);
+    showConnection(c.online);
+  });
+  await PlayerBridge(backend, onError: connection.check).start();
   final api = EngineAppApi(
     const FrbEnginePort(),
     player: backend,
-    crashEntries: crashes.entries,
+    reporter: reporter,
+    crashEntries: reporter.crashEntries,
     exportText: exportText,
     beeps: MediaKitBeepPlayer(await getTemporaryDirectory()),
     appVersion: engineVersion(),
@@ -61,10 +81,13 @@ Future<void> main() async {
     pickFolder: pickFolder,
     openSetting: Platform.isAndroid ? (_) => openAppSettings() : null,
   )..start();
+  showConnection = api.setConnection;
+  unawaited(connection.start());
   // Notification, lock screen and background playback (Android). Playback
   // still works in the app if the system refuses the service.
   await MediaSession.start(api.playback, api.commands).catchError((Object e) {
     debugPrint('media session not started: $e');
+    reporter.report('notification', 'media_session_not_started', e);
     return null;
   });
   // Pause on unplugged headphones, calls and other players (Android).
@@ -73,6 +96,7 @@ Future<void> main() async {
       AudioFocus(await SystemFocusEvents.open(), api.playback, api.commands);
     } on Object catch (e) {
       debugPrint('audio focus not set up: $e');
+      reporter.report('sound output', 'audio_focus_not_set_up', e);
     }
   }
   // Each output has its own headphone tuning. Desktop counts as one output for now.
@@ -93,7 +117,12 @@ Future<void> main() async {
       host: IoUpdateHost(),
       platform: defaultTargetPlatform,
       cacheDir: await getApplicationCacheDirectory(),
-      publish: api.appUpdateValue.set,
+      publish: (u) {
+        api.appUpdateValue.set(u);
+        if (u.state == 'failed') {
+          reporter.report('updates', 'update_failed', u.reason ?? 'unknown');
+        }
+      },
     );
     api.attachUpdater(updater);
     unawaited(updater.check());
@@ -101,18 +130,48 @@ Future<void> main() async {
   runApp(MusicApp(api: api));
 }
 
-/// Gives the listener the crash report: copied on the phone (to paste into a
-/// chat), saved through the system dialog on desktop.
-Future<bool> exportText(String text) async {
+Future<bool> copyText(String text) async {
+  await Clipboard.setData(ClipboardData(text: text));
+  return true;
+}
+
+/// Saves [text] where the listener wants it. False if they cancel.
+Future<bool> saveText(String name, String text) async {
   if (Platform.isAndroid) {
-    await Clipboard.setData(ClipboardData(text: text));
-    return true;
+    const channel = MethodChannel('dev.cybertempo.xendale/save_file');
+    final saved = await channel.invokeMethod<bool>('save', {
+      'name': name,
+      'text': text,
+      'type': name.endsWith('.json') ? 'application/json' : 'text/plain',
+    });
+    return saved ?? false;
   }
-  final to = await getSaveLocation(suggestedName: 'crash-report.txt');
+  final to = await getSaveLocation(suggestedName: name);
   if (to == null) return false;
   await File(to.path).writeAsString(text);
   return true;
 }
+
+/// The device, for the system information in a report. Not its name, which can be its
+/// owner's.
+Future<List<ReportFact>> deviceFacts(CrashLog crashes) async {
+  final d = await crashes.device();
+  return [
+    (label: 'Device', value: '${d?['model'] ?? Platform.operatingSystem}'),
+    (
+      label: 'System',
+      value: '${d?['system'] ?? Platform.operatingSystemVersion}',
+    ),
+    if (d?['processor'] case final String p) (label: 'Processor', value: p),
+    if (d?['freeBytes'] case final int free)
+      (label: 'Free storage', value: bytes(free)),
+  ];
+}
+
+/// Gives the listener the crash report: copied on the phone (to paste into a
+/// chat), saved through the system dialog on desktop.
+Future<bool> exportText(String text) =>
+    Platform.isAndroid ? copyText(text) : saveText('crash-report.txt', text);
 
 /// The system folder picker. On Android it first asks to read music (Android
 /// 13+: "Music and audio"; older: storage), because the engine reads the files

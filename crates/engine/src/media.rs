@@ -163,7 +163,9 @@ impl Media {
             first: Mutex::new(Some(stream)),
         });
         let dir = cfg.dir.clone();
-        let asset = Asset::open(cfg, source).await.map_err(cache_error)?;
+        let asset = Asset::open(cfg, source)
+            .await
+            .map_err(|e| cache_error(&e))?;
         music_cache::touch(&dir, &id);
         {
             let mut assets = lock(&self.assets);
@@ -181,10 +183,16 @@ impl Media {
     }
 
     /// Why the last stream broke, if that was within the last minute.
-    pub(crate) fn recent_problem(&self) -> Option<String> {
+    pub(crate) fn recent_problem(&self) -> Option<Arc<CacheError>> {
         self.proxy
             .get()?
             .recent_problem(std::time::Duration::from_secs(60))
+    }
+
+    /// The file behind what `role` plays, if it comes from the cache.
+    pub(crate) fn served(&self, role: HandleRole) -> Option<Arc<Asset>> {
+        let token = lock(&self.handles).get(&role).cloned()?;
+        self.proxy.get()?.asset(&token)
     }
 
     /// Registers `asset` for `role`, revoking whatever held that role before.
@@ -197,6 +205,10 @@ impl Media {
         let handle = proxy
             .register(asset)
             .map_err(|e| Error::internal(e.to_string()))?;
+        if role == HandleRole::Current {
+            // What broke the stream before says nothing about this one.
+            proxy.forget_problem();
+        }
         if let Some(old) = lock(&self.handles).insert(role, handle.token) {
             proxy.revoke(&old);
         }
@@ -256,6 +268,9 @@ impl Source for ResolverSource {
                         Error::Unavailable { .. }
                         | Error::NotFound { .. }
                         | Error::AuthRequired => FetchError::Denied(0),
+                        Error::RateLimited { retry_after_ms } => FetchError::RateLimited {
+                            retry_after: retry_after_ms.map(std::time::Duration::from_millis),
+                        },
                         other => FetchError::Network(other.to_string()),
                     })?
             }
@@ -313,19 +328,26 @@ fn mime(c: Container, codec: AudioCodec) -> &'static str {
     }
 }
 
-pub(crate) fn cache_error(e: CacheError) -> Error {
+pub(crate) fn cache_error(e: &CacheError) -> Error {
     match e {
-        CacheError::Fetch(FetchError::Network(m)) => Error::Network { message: m },
+        CacheError::Fetch(FetchError::Network(m)) => Error::Network { message: m.clone() },
+        CacheError::Fetch(FetchError::RateLimited { retry_after }) => Error::RateLimited {
+            retry_after_ms: retry_after.map(|d| d.as_millis() as u64),
+        },
         CacheError::Fetch(FetchError::Expired)
         | CacheError::Denied
         | CacheError::Fetch(FetchError::Denied(_)) => Error::Unavailable {
             reason: UnavailableReason::Other,
         },
-        CacheError::Fetch(FetchError::Protocol(m)) | CacheError::Verify(m) => Error::internal(m),
+        CacheError::Fetch(FetchError::Protocol(m)) | CacheError::Verify(m) => {
+            Error::internal(m.clone())
+        }
         CacheError::IdentityChanged => Error::Network {
             message: "the source changed; the download restarts".into(),
         },
         CacheError::OutOfRange => Error::invalid("read past end of file"),
-        CacheError::Io(e) => e.into(),
+        CacheError::Io(e) => Error::Io {
+            message: e.to_string(),
+        },
     }
 }

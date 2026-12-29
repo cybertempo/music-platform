@@ -364,4 +364,43 @@ void main() {
     expect(await f.commands.loadTasteArtists(commandId: '6'), isA<Rejected>());
     expect(f.taste.current.error, ErrorCode.offline);
   });
+
+  test('reports can be shared, limited and cleared', () async {
+    expect(f.playbackTrouble.current, isNull);
+    expect(
+      (await f.commands.copyReport(commandId: '0') as Rejected).reason,
+      ErrorCode.unsupported,
+    );
+    f.setReports([
+      (
+        reportId: '1',
+        category: ReportCategory.playback,
+        at: 1,
+        count: 1,
+        title: 'Connection interrupted',
+        summary: '',
+        facts: const [],
+        timeline: const [],
+        technical: const [],
+        trace: null,
+      ),
+    ]);
+    expect(await f.commands.copyReport(commandId: '1'), isA<Ack>());
+    expect(
+      await f.commands.exportReport(
+        commandId: '2',
+        format: ReportFormat.json,
+        reportId: 'gone',
+      ),
+      isA<Rejected>(),
+    );
+    expect(f.sharedReports, [(reportId: null, format: null)]);
+    expect(
+      await f.commands.setReportLimit(commandId: '3', bytes: 1),
+      isA<Rejected>(),
+    );
+    await f.commands.clearReports(commandId: '4');
+    final now = f.reports.current as Supported<DiagnosticReports>;
+    expect(now.value.reports, isEmpty);
+  });
 }

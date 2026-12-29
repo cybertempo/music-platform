@@ -1,5 +1,6 @@
 package dev.cybertempo.xendale
 
+import android.content.Intent
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 
@@ -18,5 +19,14 @@ class MainActivity : AudioServiceActivity() {
         UpdateInstaller.register(this, messenger)
         CrashChannel.register(applicationContext, messenger)
         OutputChannel.register(applicationContext, messenger)
+        ConnectionChannel.register(applicationContext, messenger)
+        SaveFileChannel.register(this, messenger)
+    }
+
+    @Deprecated("Deprecated in Android, but the only way for this kind of activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (SaveFileChannel.onActivityResult(this, requestCode, resultCode, data)) return
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
     }
 }

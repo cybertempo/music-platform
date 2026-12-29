@@ -24,6 +24,24 @@ only list. These switches are for whoever builds the app: listeners never see th
 5. **Test it.** `crates/engine/tests/features.rs` already searches and plays with each feature off
    in turn. Add a test for what your feature does when it is off.
 
+## Reporting what goes wrong
+
+Every module reports to one place, `crates/diagnostics`, and needs no code of its own for it:
+
+- `tracing::warn!(error = %e, "couldn't save the queue")` becomes a report. Add
+  `code = "queue_not_saved"` for a name that stays the same when the words change.
+- Add `report = "recovered"` when the module got over it by itself.
+- `tracing::info!` is only a line in what led to a later problem.
+- In Flutter: `reporter.report('updates', 'update_failed', error)`.
+
+Of the fields only `error`, `resolver`, `plugin`, `chunk` and `kind` are kept, and links, file
+names, addresses and long IDs are taken out of every text. Still, don't put a song, a search or
+a file in the message. Reports stay on the device until the listener copies or saves them.
+
+`auto_recovery` (a broken song is tried again) and `diagnostics` (the reports) are two features.
+Without the first, a broken song stops with its reason. Without the second, nothing is recorded
+except crashes, and a broken song still says what is wrong.
+
 ## Settings are separate
 
 Only a real personal choice gets a setting in the app, next to the thing it changes:

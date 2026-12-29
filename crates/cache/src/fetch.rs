@@ -19,6 +19,11 @@ pub enum FetchError {
     Expired,
     #[error("access denied (HTTP {0})")]
     Denied(u16),
+    /// HTTP 429. Asking again sooner than it says makes the block longer.
+    #[error("asked too often (HTTP 429)")]
+    RateLimited {
+        retry_after: Option<std::time::Duration>,
+    },
     #[error("network error: {0}")]
     Network(String),
     #[error("unexpected response: {0}")]
@@ -116,6 +121,11 @@ impl ChunkFetcher for HttpFetcher {
             .await
             .map_err(|e| FetchError::Network(e.without_url().to_string()))?;
         let status = resp.status().as_u16();
+        let retry_after = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()?.trim().parse().ok())
+            .map(std::time::Duration::from_secs);
         let body = |r: reqwest::Response| async move {
             r.bytes()
                 .await
@@ -138,6 +148,7 @@ impl ChunkFetcher for HttpFetcher {
             }
             403 | 410 => Err(FetchError::Expired),
             401 => Err(FetchError::Denied(status)),
+            429 => Err(FetchError::RateLimited { retry_after }),
             500..=599 => Err(FetchError::Network(format!("HTTP {status}"))),
             _ => Err(FetchError::Protocol(format!("HTTP {status}"))),
         }

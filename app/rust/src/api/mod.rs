@@ -1,5 +1,6 @@
 pub mod browse;
 pub mod commands;
+pub mod diagnostics;
 pub mod dto;
 pub mod engine;
 pub mod host;

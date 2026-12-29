@@ -36,18 +36,48 @@ class EngineCommands extends UnsupportedCommands {
 
   @override
   Future<Reply> runDiagnostics({required String commandId}) async {
-    if (api.crashEntries == null) return unsupported;
-    await api.refreshDiagnostics();
-    return const Ack();
+    final reporter = api.reporter;
+    if (api.crashEntries == null && reporter == null) return unsupported;
+    return _run(() async {
+      await reporter?.refresh();
+      await api.refreshDiagnostics();
+    });
   }
 
-  /// The crash report, redacted, handed to the listener to copy or save.
+  @override
+  Future<Reply> copyReport({
+    required String commandId,
+    String? reportId,
+  }) async => await api.reporter?.copy(reportId) ?? unsupported;
+
+  @override
+  Future<Reply> exportReport({
+    required String commandId,
+    required ReportFormat format,
+    String? reportId,
+  }) async => await api.reporter?.export(reportId, format) ?? unsupported;
+
+  @override
+  Future<Reply> clearReports({required String commandId}) async {
+    final r = await api.reporter?.clear() ?? unsupported;
+    await api.refreshDiagnostics();
+    return r;
+  }
+
+  @override
+  Future<Reply> setReportLimit({
+    required String commandId,
+    required int bytes,
+  }) async => await api.reporter?.setLimit(bytes) ?? unsupported;
+
+  /// The reports (without diagnostics: the crashes), redacted, handed to the listener to copy or save.
   @override
   Future<Reply> exportDiagnostics({required String commandId}) async {
     final export = api.exportText;
     if (api.crashEntries == null || export == null) return unsupported;
     try {
-      final text = crashReport(
+      final all = api.has('diagnostics') ? await api.reporter?.text() : null;
+      final text = all ?? crashReport(
         entries: await api.refreshDiagnostics(details: true),
         appVersion: api.appVersion,
         os: api.osLabel,

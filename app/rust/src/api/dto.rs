@@ -387,6 +387,12 @@ pub enum EngineEventDto {
         track_id: String,
         error: BridgeError,
     },
+    /// A song that couldn't be played was passed over; the next one plays.
+    SongSkipped {
+        seq: u64,
+        track_id: String,
+        error: BridgeError,
+    },
     /// Something else changed; the UI may refresh what it shows.
     Other {
         seq: u64,
@@ -413,6 +419,11 @@ impl From<core::EventEnvelope> for EngineEventDto {
             },
             E::Warning { message } => Self::Warning { seq, message },
             E::PlaybackFailed { track, error } => Self::PlaybackFailed {
+                seq,
+                track_id: track.to_string(),
+                error: error.into(),
+            },
+            E::SongSkipped { track, error } => Self::SongSkipped {
                 seq,
                 track_id: track.to_string(),
                 error: error.into(),

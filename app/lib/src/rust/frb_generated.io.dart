@@ -5,6 +5,7 @@
 
 import 'api/browse.dart';
 import 'api/commands.dart';
+import 'api/diagnostics.dart';
 import 'api/dto.dart';
 import 'api/engine.dart';
 import 'api/host.dart';
@@ -47,8 +48,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<PlatformInt64> dco_decode_StreamSink_i_64_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<List<LocalFolderDto>>
   dco_decode_StreamSink_list_local_folder_dto_Sse(dynamic raw);
+
+  @protected
+  RustStreamSink<TroubleDto?>
+  dco_decode_StreamSink_opt_box_autoadd_trouble_dto_Sse(dynamic raw);
 
   @protected
   RustStreamSink<PlayerCommandDto> dco_decode_StreamSink_player_command_dto_Sse(
@@ -101,6 +109,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
 
   @protected
+  IncidentOutcomeDto dco_decode_box_autoadd_incident_outcome_dto(dynamic raw);
+
+  @protected
   LoudnessWarningDto dco_decode_box_autoadd_loudness_warning_dto(dynamic raw);
 
   @protected
@@ -122,6 +133,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TrackDto dco_decode_box_autoadd_track_dto(dynamic raw);
 
   @protected
+  TroubleDto dco_decode_box_autoadd_trouble_dto(dynamic raw);
+
+  @protected
   TuningTestDto dco_decode_box_autoadd_tuning_test_dto(dynamic raw);
 
   @protected
@@ -138,6 +152,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreditsDto dco_decode_credits_dto(dynamic raw);
+
+  @protected
+  DiagnosticsDto dco_decode_diagnostics_dto(dynamic raw);
 
   @protected
   EndBehaviourDto dco_decode_end_behaviour_dto(dynamic raw);
@@ -200,6 +217,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  IncidentCategoryDto dco_decode_incident_category_dto(dynamic raw);
+
+  @protected
+  IncidentDto dco_decode_incident_dto(dynamic raw);
+
+  @protected
+  IncidentOutcomeDto dco_decode_incident_outcome_dto(dynamic raw);
+
+  @protected
+  IncidentStepDto dco_decode_incident_step_dto(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_isize(dynamic raw);
 
   @protected
@@ -221,6 +250,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<HostCodecDto> dco_decode_list_host_codec_dto(dynamic raw);
+
+  @protected
+  List<IncidentDto> dco_decode_list_incident_dto(dynamic raw);
+
+  @protected
+  List<IncidentStepDto> dco_decode_list_incident_step_dto(dynamic raw);
 
   @protected
   List<LocalFolderDto> dco_decode_list_local_folder_dto(dynamic raw);
@@ -306,12 +341,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
+  IncidentOutcomeDto? dco_decode_opt_box_autoadd_incident_outcome_dto(
+    dynamic raw,
+  );
+
+  @protected
   LoudnessWarningDto? dco_decode_opt_box_autoadd_loudness_warning_dto(
     dynamic raw,
   );
 
   @protected
   SavedTuningDto? dco_decode_opt_box_autoadd_saved_tuning_dto(dynamic raw);
+
+  @protected
+  TroubleDto? dco_decode_opt_box_autoadd_trouble_dto(dynamic raw);
 
   @protected
   TuningTestDto? dco_decode_opt_box_autoadd_tuning_test_dto(dynamic raw);
@@ -377,6 +420,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SourceResultsDto dco_decode_source_results_dto(dynamic raw);
 
   @protected
+  StorageDto dco_decode_storage_dto(dynamic raw);
+
+  @protected
   TasteArtistDto dco_decode_taste_artist_dto(dynamic raw);
 
   @protected
@@ -393,6 +439,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TrackDto dco_decode_track_dto(dynamic raw);
+
+  @protected
+  TroubleDto dco_decode_trouble_dto(dynamic raw);
+
+  @protected
+  TroubleStateDto dco_decode_trouble_state_dto(dynamic raw);
 
   @protected
   TuningAnswerDto dco_decode_tuning_answer_dto(dynamic raw);
@@ -439,8 +491,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<PlatformInt64> sse_decode_StreamSink_i_64_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<List<LocalFolderDto>>
   sse_decode_StreamSink_list_local_folder_dto_Sse(SseDeserializer deserializer);
+
+  @protected
+  RustStreamSink<TroubleDto?>
+  sse_decode_StreamSink_opt_box_autoadd_trouble_dto_Sse(
+    SseDeserializer deserializer,
+  );
 
   @protected
   RustStreamSink<PlayerCommandDto> sse_decode_StreamSink_player_command_dto_Sse(
@@ -503,6 +566,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  IncidentOutcomeDto sse_decode_box_autoadd_incident_outcome_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LoudnessWarningDto sse_decode_box_autoadd_loudness_warning_dto(
     SseDeserializer deserializer,
   );
@@ -534,6 +602,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TrackDto sse_decode_box_autoadd_track_dto(SseDeserializer deserializer);
 
   @protected
+  TroubleDto sse_decode_box_autoadd_trouble_dto(SseDeserializer deserializer);
+
+  @protected
   TuningTestDto sse_decode_box_autoadd_tuning_test_dto(
     SseDeserializer deserializer,
   );
@@ -552,6 +623,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CreditsDto sse_decode_credits_dto(SseDeserializer deserializer);
+
+  @protected
+  DiagnosticsDto sse_decode_diagnostics_dto(SseDeserializer deserializer);
 
   @protected
   EndBehaviourDto sse_decode_end_behaviour_dto(SseDeserializer deserializer);
@@ -622,6 +696,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  IncidentCategoryDto sse_decode_incident_category_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  IncidentDto sse_decode_incident_dto(SseDeserializer deserializer);
+
+  @protected
+  IncidentOutcomeDto sse_decode_incident_outcome_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  IncidentStepDto sse_decode_incident_step_dto(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_isize(SseDeserializer deserializer);
 
   @protected
@@ -649,6 +739,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<HostCodecDto> sse_decode_list_host_codec_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<IncidentDto> sse_decode_list_incident_dto(SseDeserializer deserializer);
+
+  @protected
+  List<IncidentStepDto> sse_decode_list_incident_step_dto(
     SseDeserializer deserializer,
   );
 
@@ -762,12 +860,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  IncidentOutcomeDto? sse_decode_opt_box_autoadd_incident_outcome_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LoudnessWarningDto? sse_decode_opt_box_autoadd_loudness_warning_dto(
     SseDeserializer deserializer,
   );
 
   @protected
   SavedTuningDto? sse_decode_opt_box_autoadd_saved_tuning_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TroubleDto? sse_decode_opt_box_autoadd_trouble_dto(
     SseDeserializer deserializer,
   );
 
@@ -841,6 +949,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SourceResultsDto sse_decode_source_results_dto(SseDeserializer deserializer);
 
   @protected
+  StorageDto sse_decode_storage_dto(SseDeserializer deserializer);
+
+  @protected
   TasteArtistDto sse_decode_taste_artist_dto(SseDeserializer deserializer);
 
   @protected
@@ -857,6 +968,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TrackDto sse_decode_track_dto(SseDeserializer deserializer);
+
+  @protected
+  TroubleDto sse_decode_trouble_dto(SseDeserializer deserializer);
+
+  @protected
+  TroubleStateDto sse_decode_trouble_state_dto(SseDeserializer deserializer);
 
   @protected
   TuningAnswerDto sse_decode_tuning_answer_dto(SseDeserializer deserializer);
@@ -914,8 +1031,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_i_64_Sse(
+    RustStreamSink<PlatformInt64> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_list_local_folder_dto_Sse(
     RustStreamSink<List<LocalFolderDto>> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_opt_box_autoadd_trouble_dto_Sse(
+    RustStreamSink<TroubleDto?> self,
     SseSerializer serializer,
   );
 
@@ -995,6 +1124,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_incident_outcome_dto(
+    IncidentOutcomeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_loudness_warning_dto(
     LoudnessWarningDto self,
     SseSerializer serializer,
@@ -1037,6 +1172,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_trouble_dto(
+    TroubleDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_tuning_test_dto(
     TuningTestDto self,
     SseSerializer serializer,
@@ -1056,6 +1197,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_credits_dto(CreditsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_diagnostics_dto(
+    DiagnosticsDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_end_behaviour_dto(
@@ -1148,6 +1295,27 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_incident_category_dto(
+    IncidentCategoryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_incident_dto(IncidentDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_incident_outcome_dto(
+    IncidentOutcomeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_incident_step_dto(
+    IncidentStepDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_isize(PlatformInt64 self, SseSerializer serializer);
 
   @protected
@@ -1180,6 +1348,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_host_codec_dto(
     List<HostCodecDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_incident_dto(
+    List<IncidentDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_incident_step_dto(
+    List<IncidentStepDto> self,
     SseSerializer serializer,
   );
 
@@ -1322,6 +1502,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_incident_outcome_dto(
+    IncidentOutcomeDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_loudness_warning_dto(
     LoudnessWarningDto? self,
     SseSerializer serializer,
@@ -1330,6 +1516,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_saved_tuning_dto(
     SavedTuningDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_trouble_dto(
+    TroubleDto? self,
     SseSerializer serializer,
   );
 
@@ -1427,6 +1619,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_storage_dto(StorageDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_taste_artist_dto(
     TasteArtistDto self,
     SseSerializer serializer,
@@ -1452,6 +1647,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_track_dto(TrackDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_trouble_dto(TroubleDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_trouble_state_dto(
+    TroubleStateDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_tuning_answer_dto(

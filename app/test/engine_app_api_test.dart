@@ -1359,6 +1359,27 @@ void main() {
     },
   );
 
+  test('a song that was passed over is named, with the reason', () async {
+    port.events$.add(
+      EngineEventDto.songSkipped(
+        seq: BigInt.zero,
+        trackId: 'ytmusic:gone',
+        error: const BridgeError(kind: 'unavailable', message: '', retryable: false),
+      ),
+    );
+    await settle();
+    final n = api.notices.current.single;
+    expect(n.textCode, 'Skipped a song: Song unavailable');
+    expect(n.relatedIds, ['ytmusic:gone']);
+  });
+
+  test('the network the device has reaches the UI', () {
+    api.setConnection(false);
+    expect(api.connectivity.current.state, Connection.offline);
+    api.setConnection(null);
+    expect(api.connectivity.current.state, Connection.online);
+  });
+
   test('the connected output and its tuning reach the UI', () async {
     api.setOutput((id: 'bluetooth:Buds', name: 'Buds', kind: 'bluetooth'));
     expect(port.calls, contains('tuningSetOutput bluetooth:Buds'));
