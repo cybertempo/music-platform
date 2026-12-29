@@ -256,20 +256,15 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
   }
 
   Widget title(String text) => Padding(
-    padding: EdgeInsets.symmetric(vertical: context.tokens.spaceM),
-    child: Semantics(
-      header: true,
-      child: Text(
-        text,
-        style: Theme.of(context).textTheme.titleLarge
-            ?.copyWith(fontWeight: FontWeight.bold),
-      ),
+    padding: const EdgeInsets.only(
+      top: LumaTokens.sectionGap,
+      bottom: LumaTokens.headingGap,
     ),
+    child: _sectionHeading(context, text),
   );
   Widget group(List<Widget> children) => Card(
-    margin: EdgeInsets.symmetric(vertical: context.tokens.spaceS),
     child: Padding(
-      padding: EdgeInsets.all(context.tokens.spaceM),
+      padding: EdgeInsets.all(context.tokens.spaceL),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
@@ -293,12 +288,8 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
         return Column(
           children: [
             Padding(
-              padding: EdgeInsets.symmetric(horizontal: c.tokens.spaceM),
-              child: top(
-                c,
-                'Headphone tuning',
-                action('Back', Icons.arrow_back, () => _back(c)),
-              ),
+              padding: EdgeInsets.symmetric(horizontal: c.tokens.pageInset),
+              child: top(c, 'Headphone tuning', back: true),
             ),
             if (busy || choices.loading)
               const LinearProgressIndicator(
@@ -307,7 +298,7 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
             Expanded(
               child: ListView(
                 controller: scroll,
-                padding: EdgeInsets.all(c.tokens.spaceL),
+                padding: _pagePadding(c),
                 children: [
                   Text(
                     widget.output.name,
@@ -354,14 +345,18 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
                               ),
                       ),
                     if (kind != 'speaker' && kind != 'hdmi') ...[
-                      Text('Noise cancelling', style: c.detail),
+                      title('Which mode are your earbuds in?'),
                       Wrap(
-                        spacing: 8,
+                        spacing: context.tokens.spaceS,
                         children: [
                           for (final mode in TuningMode.values)
                             ChoiceChip(
                               label: Text(
-                                ['Off', 'On', 'Transparency'][mode.index],
+                                [
+                                  'Noise cancelling off',
+                                  'Noise cancelling on',
+                                  'Transparency',
+                                ][mode.index],
                               ),
                               selected: mode == t.mode,
                               onSelected: busy
@@ -378,9 +373,16 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
                             ),
                         ],
                       ),
+                      SizedBox(height: c.tokens.spaceS),
+                      Text(
+                        "$appName can't switch the mode. Change it on your earbuds, then pick the same one here. Each mode keeps its own tuning.",
+                        style: c.detail,
+                      ),
                     ],
                     if (saved != null && !choosingTarget && !unlisted)
                       ...savedControls(saved, playing),
+                    if (saved == null && !choosingTarget && !unlisted)
+                      SizedBox(height: c.tokens.spaceM),
                     if (saved == null && !choosingTarget && !unlisted)
                       Text(
                         "Set the equalizer in your earbuds' own app to neutral, so the two don't stack.",
@@ -524,7 +526,7 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
       if (unlisted || (targeting && device == null)) ...[
         const Text('Which type are you using?'),
         Wrap(
-          spacing: 8,
+          spacing: context.tokens.spaceS,
           children: [
             for (final kind in HeadphoneForm.values)
               ChoiceChip(
@@ -549,7 +551,7 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
             'Tuning adjusts tonal balance. Soundstage and noise cancelling stay the same.',
           ),
           Wrap(
-            spacing: 8,
+            spacing: context.tokens.spaceS,
             children: [
               if (device != null) button('Neutral', () => apply()),
               if (t.hasTaste || device == null)

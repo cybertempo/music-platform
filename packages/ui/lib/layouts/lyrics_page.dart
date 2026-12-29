@@ -208,7 +208,7 @@ Widget _phoneLyrics(Luma l) => Builder(
       children: [
         Padding(
           padding: EdgeInsets.symmetric(horizontal: c.tokens.spaceL),
-          child: top(c, 'Lyrics', const CloseButton()),
+          child: top(c, 'Lyrics', trailing: const CloseButton()),
         ),
         Expanded(child: l.block(Slot.lyrics)),
       ],

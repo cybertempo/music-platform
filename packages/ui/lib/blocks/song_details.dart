@@ -22,9 +22,9 @@ Widget songDetails(Luma l, TrackView track) => watch(
       final credits =
           d?.credits.where((v) => v.trim().isNotEmpty).toSet() ?? <String>{};
       return ListView(
-        padding: EdgeInsets.all(c.tokens.spaceL),
+        padding: _pagePadding(c),
         children: [
-          top(c, 'Song details', const CloseButton()),
+          top(c, 'Song details', trailing: const CloseButton()),
           c.gap,
           _collectionHeader(
             c,

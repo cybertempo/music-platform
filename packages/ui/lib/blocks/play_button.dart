@@ -1,15 +1,18 @@
 part of '../ui.dart';
 
-Widget _playButton(BuildContext c, Luma l, Playback p) {
+Widget _playButton(BuildContext c, Luma l, Playback p, {bool compact = false}) {
   if (p.status == Status.error && p.track != null)
-    return FilledButton.icon(
-      label: const Text('Retry'),
-      onPressed: () => _retry(c, l, p),
-      icon: const Icon(Icons.refresh),
-    );
+    return compact
+        ? action('Retry', Icons.refresh, () => _retry(c, l, p))
+        : FilledButton.icon(
+            label: const Text('Retry'),
+            onPressed: () => _retry(c, l, p),
+            icon: const Icon(Icons.refresh),
+          );
   final busy = p.status == Status.loading || p.status == Status.buffering;
   final playing = p.status == Status.playing;
-  return IconButton.filled(
+  final button = compact ? IconButton.new : IconButton.filled;
+  return button(
     tooltip: busy
         ? p.status.name
         : playing
@@ -27,6 +30,7 @@ Widget _playButton(BuildContext c, Luma l, Playback p) {
         ? SizedBox.square(
             dimension: c.tokens.spinnerSize,
             child: CircularProgressIndicator(
+              semanticsLabel: _displayLabel(p.status.name),
               strokeWidth: c.tokens.spinnerStroke,
             ),
           )

@@ -126,7 +126,7 @@ class _LocalFilesState extends State<_LocalFiles> {
       final needsAccess =
           denied || folders.any((x) => x.errors.contains('permission_needed'));
       return _lazyRows(
-        padding: EdgeInsets.all(c.tokens.spaceL),
+        padding: _pagePadding(c),
         header: [
           top(c, 'Local files'),
           c.gap,

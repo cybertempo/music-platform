@@ -4,9 +4,9 @@ class LumaTokens extends ThemeExtension<LumaTokens> {
   const LumaTokens({
     this.radiusS = 8,
     this.railRadius = 12,
-    this.miniRadius = 14,
+    this.miniRadius = 16,
     this.radiusM = 16,
-    this.radiusL = 18,
+    this.radiusL = 16,
     this.downloadStart = const Color(0xffe3ff93),
     this.downloadEnd = const Color(0xff247663),
     this.downloadInk = const Color(0xff102e1a),
@@ -24,7 +24,7 @@ class LumaTokens extends ThemeExtension<LumaTokens> {
     this.largeArt = 100,
     this.artRadius = 22,
     this.thumbRadius = 9,
-    this.thumbnail = 50,
+    this.thumbnail = 48,
     this.artInset = 60,
     this.artLimit = 320,
     this.playerWidth = 490,
@@ -39,13 +39,13 @@ class LumaTokens extends ThemeExtension<LumaTokens> {
     this.band = 35,
     this.largeBand = 64,
     this.maxBand = 80,
-    this.rowInset = 5,
-    this.spaceXs = 6,
+    this.rowInset = 8,
+    this.spaceXs = 4,
     this.spinnerSize = 22,
     this.spinnerStroke = 2,
-    this.tileGap = 14,
-    this.spaceM = 10,
-    this.pageInset = 18,
+    this.tileGap = 12,
+    this.spaceM = 12,
+    this.pageInset = 20,
     this.spaceS = 8,
     this.spaceL = 16,
     this.searchRadius = 26,
@@ -58,6 +58,21 @@ class LumaTokens extends ThemeExtension<LumaTokens> {
     this.playlistThumb = 48,
     this.eqSliderLength = 176,
   });
+  static const double shelfText = 40, shelfRomanized = 58;
+  static const double pageHeaderHeight = 56;
+  static const double sectionTitleSize = 18;
+  static const double sectionGap = 24;
+  static const double headingGap = 12;
+  static const double rowHeight = 64;
+  static const double singleRowHeight = 56;
+  static const double phoneBarHeight = 64;
+  static const double phoneTabIconSize = 24;
+  static const double phoneTabTextSize = 12;
+  static const double phoneTabMaxScale = 1.3;
+  static const double miniCoverSize = 46;
+  static const double miniProgressHeight = 2;
+  static const double headerIconOffset = 10;
+
   final String family;
   final Duration duration, tick;
   final Curve curve;

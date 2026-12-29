@@ -180,7 +180,8 @@ class Parts {
   });
   final Widget Function(BuildContext, Luma, TrackView, double) artwork;
   final Widget Function(BuildContext, Luma, TrackView, bool) meta;
-  final Widget Function(BuildContext, Luma, Playback) playButton;
+  final Widget Function(BuildContext, Luma, Playback, {bool compact})
+  playButton;
   final Widget Function(BuildContext, Luma, Playback) transport;
   final Widget Function(BuildContext, Luma, Playback) volume;
   final Widget Function(BuildContext, Luma, Playback) seekBar;

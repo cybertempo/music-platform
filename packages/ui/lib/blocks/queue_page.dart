@@ -4,19 +4,20 @@ Widget queuePage(BuildContext c, Luma l) => watch(l.api.queue, (q) {
   final current = q.currentIndex;
   final first = (current + 1).clamp(0, q.entries.length);
   return _lazyRows(
-    padding: EdgeInsets.all(c.tokens.spaceL),
+    padding: _pagePadding(c),
     header: [
-      top(c, 'Queue'),
-      c.gap,
+      top(c, 'Queue', settings: l),
       if (current >= 0 && current < q.entries.length)
         KeyedSubtree(
           key: ValueKey(q.entries[current].entryId),
           child: l.parts.queueRow(c, l, q, current),
         ),
-      Wrap(
+      const SizedBox(height: LumaTokens.sectionGap),
+      Row(
         children: [
+          Expanded(child: _sectionHeading(c, 'Up next')),
           action(
-            'Shuffle · ${q.shuffle.name}',
+            'Shuffle · ${_displayLabel(q.shuffle.name)}',
             Icons.shuffle,
             () => send(
               c,
@@ -29,7 +30,7 @@ Widget queuePage(BuildContext c, Luma l) => watch(l.api.queue, (q) {
             color: q.shuffle != Shuffle.off ? c.colors.primary : null,
           ),
           action(
-            'Repeat · ${q.repeat.mode.name}',
+            'Repeat · ${_displayLabel(q.repeat.mode.name)}',
             q.repeat.mode == RepeatMode.one ? Icons.repeat_one : Icons.repeat,
             () => send(
               c,
@@ -48,21 +49,17 @@ Widget queuePage(BuildContext c, Luma l) => watch(l.api.queue, (q) {
             ),
             color: q.repeat.mode != RepeatMode.off ? c.colors.primary : null,
           ),
-          if (l.supports(UiCapability.clearRadio))
-            TextButton(
-              onPressed: () => send(
-                c,
-                l.cmd.clearAutoplay(
-                  commandId: l.id,
-                  expectedRevision: q.revision,
-                ),
-              ),
-              child: const Text('Clear radio'),
-            ),
         ],
       ),
-      const Divider(),
-      Text('Up next', style: c.headline),
+      if (l.supports(UiCapability.clearRadio))
+        TextButton(
+          onPressed: () => send(
+            c,
+            l.cmd.clearAutoplay(commandId: l.id, expectedRevision: q.revision),
+          ),
+          child: const Text('Clear radio'),
+        ),
+
       if (current + 1 >= q.entries.length) const Text('Nothing queued'),
     ],
     count: q.entries.length - first,
@@ -73,10 +70,6 @@ Widget queuePage(BuildContext c, Luma l) => watch(l.api.queue, (q) {
         child: l.parts.queueRow(c, l, q, i),
       );
     },
-    footer: [
-      const Divider(),
-      l.parts.endControl(c, l, q),
-      Text('Recommendation controls · Coming later', style: c.detail),
-    ],
+    footer: [const Divider(), l.parts.endControl(c, l, q)],
   );
 });

@@ -96,6 +96,7 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'searchResults': searchPage,
     'tuningSaved': headphoneTuning,
     'listeningTest': headphoneTuning,
     'hearingCheck': headphoneTuning,
@@ -199,6 +200,12 @@ void main() {
                 errors: ['permission_needed'],
               ),
             ]);
+          if (name == 'searchResults')
+            await api.commands.search(
+              commandId: 'results',
+              query: 'Mazha',
+              kind: SearchKind.all,
+            );
           if (name == 'sources') api.setOffline(true);
           if (name == 'eq')
             await api.commands.selectEqPreset(
@@ -224,8 +231,12 @@ void main() {
           );
           tester.view.devicePixelRatio = 1;
           tester.view.physicalSize = Size(
-            wide ? 1120 : 390,
-            name == 'mini' ? 120 : 844,
+            wide ? 1120 : 384,
+            name == 'mini'
+                ? 120
+                : wide
+                ? 844
+                : 845,
           );
           addTearDown(tester.view.reset);
           Future<void> paint(double scale) async {
@@ -370,8 +381,18 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+    await t.tap(find.text('When the queue ends'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Play fallback playlist'));
     await t.pumpAndSettle();
+    final revision = f.queue.current.revision;
+    await f.commands.setShuffle(
+      commandId: 'during-picker',
+      expectedRevision: revision,
+      mode: Shuffle.tracks,
+    );
+    await t.pumpAndSettle();
+    expect(f.queue.current.revision, greaterThan(revision));
     await t.tap(find.text('Slow mornings'));
     await t.pumpAndSettle();
     expect(f.queue.current.playlistId, 'slow');
