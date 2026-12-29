@@ -22,6 +22,22 @@ class _Read<T> implements Read<T> {
 class _Commands implements Commands {
   int loads = 0, refreshes = 0;
   String? played;
+  int? from;
+  @override
+  Future<Reply> playCollection({
+    required String commandId,
+    required String kind,
+    required String id,
+    required int startIndex,
+    required bool shuffle,
+  }) async {
+    expect(kind, 'homeShelf');
+    expect(shuffle, isFalse);
+    played = id;
+    from = startIndex;
+    return const Ack();
+  }
+
   @override
   Future<Reply> loadHome({required String commandId}) async {
     loads++;
@@ -85,6 +101,34 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets('mixed shelves count only songs before the tapped item', (
+    t,
+  ) async {
+    final song = api.home.current.firstWhere(
+      (s) => s.items.where((m) => m.track != null).length > 1,
+    );
+    final other = api.home.current
+        .expand((s) => s.items)
+        .firstWhere((m) => m.kind != MediaKind.track);
+    final tracks = song.items.where((m) => m.track != null).toList();
+    api.home.emit([
+      (
+        shelfId: 'mixed',
+        kind: 'source',
+        title: 'Mixed',
+        items: [other, tracks.first, tracks[1]],
+        loading: false,
+        error: null,
+      ),
+    ]);
+    await mount(t, l.block(Slot.home));
+    await t.ensureVisible(find.text(tracks[1].title));
+    await t.pumpAndSettle();
+    await t.tap(find.text(tracks[1].title));
+    await t.pumpAndSettle();
+    expect(api.commands.played, 'mixed');
+    expect(api.commands.from, 1);
+  });
   testWidgets('Home loads once across tab changes and plays a source track', (
     t,
   ) async {
@@ -94,7 +138,8 @@ void main() {
     expect(api.commands.loads, 1);
     expect(find.text('Recently played'), findsNothing);
     await t.tap(find.text(row.items.first.title).first);
-    expect(api.commands.played, row.items.first.track!.trackId);
+    expect(api.commands.played, row.shelfId);
+    expect(api.commands.from, 0);
     for (final tab in ['Search', 'Home']) {
       await t.tap(find.byTooltip(tab));
       await t.pumpAndSettle();
@@ -138,6 +183,41 @@ void main() {
       expect(find.textContaining('Play something'), findsOneWidget);
     },
   );
+  testWidgets('initial load shows shelves, idle player stays hidden', (
+    t,
+  ) async {
+    api.home.emit([
+      (
+        shelfId: 'pending',
+        kind: 'source',
+        title: 'New',
+        items: <MediaItem>[],
+        loading: true,
+        error: null,
+      ),
+    ]);
+    final p = api.playback.current;
+    api.playback.emit((
+      status: Status.idle,
+      entryId: null,
+      track: null,
+      positionMs: 0,
+      sampledAt: 0,
+      durationMs: 0,
+      volume: p.volume,
+      outputRouteName: p.outputRouteName,
+      errorCode: null,
+    ));
+    await mount(t, LumaShell(l));
+    expect(find.bySemanticsLabel('Loading Home'), findsOneWidget);
+    expect(find.byTooltip('Next'), findsNothing);
+    expect(find.text('Nothing playing'), findsNothing);
+    t.view.physicalSize = const Size(1280, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpAndSettle();
+    expect(find.byTooltip('Refresh Home'), findsOneWidget);
+  });
   testWidgets('empty search gives a hint and recent searches can be replayed', (
     t,
   ) async {

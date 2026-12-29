@@ -28,3 +28,35 @@ flutter:
     - family: NotoSansTamil
       fonts:
         - asset: assets/NotoSansTamil.ttf
+    - family: NotoSansKRLabel
+      fonts:
+        - asset: assets/NotoSansKRLabel.ttf
+          weight: 700
+    - family: NotoSansArabicLabel
+      fonts:
+        - asset: assets/NotoSansArabicLabel.ttf
+          weight: 700
+    - family: NotoSansJPLabel
+      fonts:
+        - asset: assets/NotoSansJPLabel.ttf
+          weight: 700
+    - family: NotoSansTeluguLabel
+      fonts:
+        - asset: assets/NotoSansTeluguLabel.ttf
+          weight: 700
+    - family: NotoSansKannadaLabel
+      fonts:
+        - asset: assets/NotoSansKannadaLabel.ttf
+          weight: 700
+    - family: NotoSansGurmukhiLabel
+      fonts:
+        - asset: assets/NotoSansGurmukhiLabel.ttf
+          weight: 700
+    - family: NotoSansBengaliLabel
+      fonts:
+        - asset: assets/NotoSansBengaliLabel.ttf
+          weight: 700
+    - family: NotoSansGujaratiLabel
+      fonts:
+        - asset: assets/NotoSansGujaratiLabel.ttf
+          weight: 700

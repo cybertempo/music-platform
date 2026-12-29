@@ -376,4 +376,32 @@ void main() {
     expect(await f.commands.loadTasteArtists(commandId: '6'), isA<Rejected>());
     expect(f.taste.current.error, ErrorCode.offline);
   });
+  test('a moment plays, follows picks, and gives the queue back', () async {
+    List<String> queue() => [
+      for (final e in f.queue.current.entries) e.track.trackId,
+    ];
+    final before = queue();
+    final c = f.commands;
+    await c.previewMoment(commandId: '1', text: 'chill rap');
+    expect(f.moment.current.preview, ['Chill']);
+    expect(f.moment.current.status, MomentStatus.off);
+    expect(await c.startMoment(commandId: '2', text: ''), isA<Rejected>());
+
+    await c.startMoment(commandId: '3', text: 'Indian celebration');
+    expect(f.moment.current.status, MomentStatus.on);
+    expect(f.moment.current.understood, ['Indian', 'Celebration']);
+    f.momentError = ErrorCode.offline;
+    expect(await c.startMoment(commandId: '4', text: 'sleep'), isA<Rejected>());
+    expect(f.moment.current.text, 'Indian celebration');
+    expect(f.moment.current.error, ErrorCode.offline);
+    f.momentError = null;
+
+    final pick = f.home.current.first.items.first.id;
+    await c.startMomentFromSongs(commandId: '5', trackIds: [pick]);
+    expect(f.moment.current.picks.single.trackId, pick);
+    expect(queue().first, pick);
+    await c.stopMoment(commandId: '6');
+    expect(f.moment.current.status, MomentStatus.off);
+    expect(queue().skip(1), before);
+  });
 }

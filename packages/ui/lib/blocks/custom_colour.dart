@@ -41,7 +41,7 @@ Future<void> _chooseColour(BuildContext c, Luma l, Color initial) async {
     context: c,
     useSafeArea: true,
     isScrollControlled: true,
-    enableDrag: false,
+    enableDrag: true,
     backgroundColor: c.colors.surfaceContainer,
     showDragHandle: true,
     builder: (_) => _Picker(initial),

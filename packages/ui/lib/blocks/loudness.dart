@@ -18,7 +18,7 @@ Widget _withWarning(Luma l, Widget child) {
                 children: [
                   Expanded(
                     child: SingleChildScrollView(
-                      padding: EdgeInsets.all(c.tokens.spaceM),
+                      padding: EdgeInsets.all(c.tokens.spaceL),
                       child: Semantics(
                         liveRegion: true,
                         child: Text(
@@ -53,19 +53,22 @@ Widget loudnessSettings(BuildContext c, Luma l) {
     final percent = (v.weekShare * 100).round();
     return Card(
       child: Padding(
-        padding: EdgeInsets.all(c.tokens.spaceM),
+        padding: EdgeInsets.all(c.tokens.spaceL),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
+              secondary: const Icon(Icons.volume_up_outlined),
               title: const Text('Loud-volume warning'),
-              subtitle: Text(
-                v.levelDb == null
-                    ? 'Listening level unavailable'
-                    : 'About ${v.levelDb!.round()} dB (estimate)',
-              ),
+              subtitle: !v.on
+                  ? null
+                  : Text(
+                      v.levelDb == null
+                          ? 'Listening level unavailable'
+                          : 'About ${v.levelDb!.round()} dB (estimate)',
+                    ),
               value: v.on,
               onChanged: (on) => send(
                 c,
@@ -95,18 +98,18 @@ Widget loudnessSettings(BuildContext c, Luma l) {
                   ),
                 ),
               ),
+              Text(
+                'Weekly listening exposure · $percent% (estimate)',
+                style: c.detail,
+              ),
+              SizedBox(height: c.tokens.spaceS),
+              LinearProgressIndicator(
+                value: v.weekShare.clamp(0.0, 1.0),
+                color: c.colors.onSurfaceVariant,
+                semanticsLabel: 'Estimated weekly exposure',
+                semanticsValue: '$percent%',
+              ),
             ],
-            Text(
-              'Weekly listening exposure · $percent% (estimate)',
-              style: c.detail,
-            ),
-            SizedBox(height: c.tokens.spaceS),
-            LinearProgressIndicator(
-              value: v.weekShare.clamp(0.0, 1.0),
-              color: c.colors.onSurfaceVariant,
-              semanticsLabel: 'Estimated weekly exposure',
-              semanticsValue: '$percent%',
-            ),
           ],
         ),
       ),

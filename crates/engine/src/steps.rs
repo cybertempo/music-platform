@@ -25,6 +25,8 @@ use crate::{Engine, Heard, MAX_AUTO_SKIPS, PlayState, lock};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Token {
     pub(crate) generation: u64,
+    /// [`Engine::which_queue`] at that time.
+    queue: u64,
 }
 
 /// A song claimed for playing: it is current in the queue, and only has to be loaded.
@@ -103,6 +105,12 @@ impl Drop for Unfinished<'_> {
 }
 
 impl PlayState {
+    /// The listener chose the song that plays now, with `r`.
+    pub(crate) fn pick(&mut self, r: Request) {
+        self.picked = self.picked.max(r);
+        self.land(r);
+    }
+
     /// Whether the player has a song that plays, or that is being loaded again to do so.
     /// Not a broken one the listener left while the next is fetched.
     fn plays_on(&self) -> bool {
@@ -128,6 +136,14 @@ impl Engine {
         lock(&self.inner.play).request()
     }
 
+    /// The listener chose a song or a collection that is looked up now.
+    pub(crate) fn request_pick(&self) -> Request {
+        let mut p = lock(&self.inner.play);
+        let r = p.request();
+        p.picked = r;
+        r
+    }
+
     /// Whether nothing the listener chose after `r` has taken its place. Checked with the
     /// queue held, before changing it.
     pub(crate) fn is_latest(&self, r: Request) -> bool {
@@ -138,7 +154,7 @@ impl Engine {
     pub(crate) fn claim(&self, q: &mut Queue, entry: QueueEntryId, r: Request) -> Result<Turn> {
         let mut p = lock(&self.inner.play);
         let turn = self.claim_with(q, &mut p, entry, 0)?;
-        p.land(r);
+        p.pick(r);
         Ok(turn)
     }
 
@@ -188,6 +204,7 @@ impl Engine {
     pub(crate) fn token(&self, p: &PlayState) -> Token {
         Token {
             generation: p.generation,
+            queue: self.which_queue(),
         }
     }
 
@@ -326,6 +343,12 @@ impl Engine {
             let next = self.decide(|q, p| {
                 if p.generation != token.generation {
                     return None;
+                }
+                if self.which_queue() != token.queue {
+                    // A moment started or ended, so what was fetched isn't for this queue.
+                    // A song that plays on in it isn't skipped; after one that is over,
+                    // the new queue goes on.
+                    return (!p.plays_on()).then(|| Plan::Follow(q.advance(Trigger::Skip)));
                 }
                 Some(match &fetched {
                     // Only a Play can come back now: the queue has entries after the

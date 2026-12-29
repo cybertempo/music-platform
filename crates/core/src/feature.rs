@@ -52,6 +52,8 @@ features! {
     TasteSetup = "taste_setup": on,
     /// Home rows picked for the listener from their taste and listening.
     Recommendations = "recommendations": on,
+    /// Moment mode: music for the current mood, kept apart from the general taste.
+    MomentMode = "moment_mode": on,
     /// Saving songs for offline use. Songs already saved still play.
     Downloads = "downloads": on,
     /// Reopening the app restores the queue and position.

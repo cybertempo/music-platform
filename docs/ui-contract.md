@@ -81,6 +81,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | --- | --- |
 | `home` | ordered shelves: shelf ID, kind (`personal`: made for or from the listener, such as `me:mix` "Made for you", `me:recent`, `me:new-from-artists`, `me:similar-artists`, `me:language-…`; `source`: a provider's charts and new releases; planned: daily station, mixes, recent, forgotten favourites, Listen Later, downloads ready, continue listening), title, items (tracks, albums, playlists, artists); per-shelf loading and error |
 | `taste` | what the listener said they like, asked at first launch and editable later: status (needed, skipped, done, unavailable), every language on offer (code, name, native name, picked), search text, the artist grid (suggestions or matches: ID, name, picture, picked), picked artists, loading, error |
+| `moment` | moment mode, for what the listener wants right now: status (off, starting, on, unavailable), the description it goes by or null, labels for what was understood, loose flag (songs are only close to it), the picked songs it follows when there is no description, example descriptions, preview labels for text being typed, why the last start failed |
 | `explore` | shelves from the providers (charts, moods, genres, new releases), by language where the provider supports it |
 | `search` | query, kind, groups (recording ID, primary `TrackView`, versions: each with kind original, live, cover, remix or video and its `TrackView`), other results as `MediaItem` (albums, artists, playlists), per-source status, loading flag, has-more |
 | `recentSearches` | recent queries (not written in private mode) |
@@ -100,7 +101,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | Stream | Contents |
 | --- | --- |
 | `library` | playlists, folders (ID, name, parent, children), Listen Later, tags (ID, name, count), liked songs, local files, server libraries |
-| `history` | paged listening log: event ID, track, played at, played ms, manual or automatic, device; not written in private mode (M1) |
+| `history` | paged listening log: event ID, track, played at, played ms, manual or automatic, device; not written in private mode or while a moment is on (M1) |
 | `localFolders` | folders added by the user: folder ID, display label, track count, last scan, scanning flag + progress, errors (M1) |
 | `smartPlaylist(playlistId)` | rules (see Schemas), sort, target duration, refresh schedule, offline pinning, last refreshed, missing-value counts (M2b) |
 | `smartPreview` | tracks the draft rules would select, count, total duration, missing values shown (M2b) |
@@ -213,6 +214,7 @@ liked (true/false), in Listen Later (from M2a).
 | Hearing check | `startHearingCheck` (pauses the music and plays the first beep), `answerHearingCheck(heard)` (plays the next), `replayHearingBeep`, `cancelHearingCheck`, `setHearingHelp(on)`, `removeHearingCheck` |
 | Loudness | `setLoudnessWarnings(on, limitDb)` (75 to 100), `dismissLoudnessWarning` |
 | Taste | `setTasteLanguages(codes)`, `loadTasteArtists`, `searchTasteArtists(query)` (empty: back to the suggestions), `setTasteArtist(artistId, on)`, `finishTasteSetup` (answers when the new home rows are there), `skipTasteSetup`. Every tap is saved at once |
+| Moment mode | `startMoment(text)`, `startMomentFromSongs(trackIds)` (empty: the next song played is the first pick), `stopMoment`, `previewMoment(text)`. A rejected start leaves the music and the mode as they were. While it follows picks, `play` and `playCollection` play only the chosen song, then similar ones |
 | Feedback | `like(trackId)`, `unlike(trackId)`, `likeAspect(trackId or passageId, melody, voice, rhythm, feeling)` (M3), `notNow(trackId)`, `blockArtist(artistId)`, `blockTrack(trackId)`, `unblock(blockId)`, `undoFeedback(feedbackId)` |
 | Recommendations (M3) | `setRecommendationSource(sourceId, on)`, `pauseLearning(on)`, `resetLearning(scope: session, all)` |
 | Lyrics | `setLyricsOffset(trackId, ms)`, `setLyricsSecondLine(none, romanized, translation)` |
@@ -237,6 +239,11 @@ refresh (manual, on open, daily), pin offline (on/off).
 Fixture: 45 minutes of pre-1990 Malayalam or Tamil, medium energy, at most two songs per singer.
 
 **Interval schedule.** `{ id, name, steps: [{ kind: work | rest, durationS, targetSpm?, energy?: low | medium | high }], repeat: N }`.
+
+**Moment and the queue.** A moment plays from a queue of its own, with repeat and shuffle off. The first pick, or the
+start of a typed moment, sets the listener's queue aside, and songs added while waiting for that pick play after it. When
+the moment ends the queue comes back as it was: songs, order, pins, repeat and shuffle. The song that is playing finishes
+first, then the songs the listener added in the moment, each once.
 
 **Sleep timer.** `{ mode: off | minutes | endOfTrack | afterTracks, value?, fadeOut: bool }`. A timer stops autoplay.
 
@@ -312,6 +319,7 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Stats | M2b | `stats` | none |
 | Backup, export and restore | M2b | `backups` | Backup |
 | First-launch setup (languages, artists) and picks on home | M2b | `taste`, `home` | Taste, `setMixRatio` |
+| Moment mode (typed or from picked songs) | M3 | `moment`, `home` (`me:moment` in place of `me:mix`), `queue` (reason `moment`) | Moment mode |
 | Recommender reasons and controls | M3 | `queue` (reasons), `recommendation`, `feedbackLog` | Recommendations, Feedback |
 | Blocks (automatic suggestions only) | M3 | `blocks` | `blockArtist`, `blockTrack`, `unblock` |
 | Passage marks (pulse regions, favourites) | M3 | `passages`, `waveform`, `waveformDetail` | Passages |

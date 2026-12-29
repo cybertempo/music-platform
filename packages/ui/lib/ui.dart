@@ -22,6 +22,7 @@ part 'blocks/transport.dart';
 part 'blocks/volume.dart';
 part 'blocks/seek_bar.dart';
 part 'blocks/home.dart';
+part 'blocks/taste_setup.dart';
 part 'blocks/search_page.dart';
 part 'blocks/search_group.dart';
 part 'blocks/version_picker.dart';
@@ -71,6 +72,7 @@ part 'components/draft_slider.dart';
 typedef ArtBuilder = Widget Function(ArtworkHandle? handle);
 
 enum Slot {
+  tasteSetup,
   home,
   lyrics,
   sources,
@@ -149,6 +151,7 @@ final class Luma {
          Slot.mini: mini,
          Slot.player: player,
          Slot.home: homePage,
+         Slot.tasteSetup: tasteSetup,
          Slot.search: searchPage,
          Slot.queue: queuePage,
          ...overrides,
@@ -180,7 +183,8 @@ class Parts {
   });
   final Widget Function(BuildContext, Luma, TrackView, double) artwork;
   final Widget Function(BuildContext, Luma, TrackView, bool) meta;
-  final Widget Function(BuildContext, Luma, Playback) playButton;
+  final Widget Function(BuildContext, Luma, Playback, {bool compact})
+  playButton;
   final Widget Function(BuildContext, Luma, Playback) transport;
   final Widget Function(BuildContext, Luma, Playback) volume;
   final Widget Function(BuildContext, Luma, Playback) seekBar;

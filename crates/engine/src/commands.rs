@@ -149,37 +149,58 @@ impl Engine {
             return Err(Error::invalid("nothing to play"));
         }
         let start = if start < ids.len() { start } else { 0 };
-        let request = self.request();
-        let mut tracks = Vec::with_capacity(ids.len());
-        // Which of `tracks` to start with. A place in the list, not an ID: the same song
-        // can be in it twice. If that one can't be found, it's the next one that can.
-        let mut first = None;
-        for (i, id) in ids.iter().enumerate() {
-            match self.track(id).await {
-                Ok(t) => {
-                    if i >= start && first.is_none() {
-                        first = Some(tracks.len());
+        let request = self.request_pick();
+        self.end_old_moment();
+        // A moment that follows the listener's picks wants the song they tapped, not the
+        // list around it.
+        let mut picking = self.moment_follows_picks();
+        let turn = loop {
+            let (ids, start) = if picking {
+                (&ids[start..=start], 0)
+            } else {
+                (ids, start)
+            };
+            let mut tracks = Vec::with_capacity(ids.len());
+            // Which of `tracks` to start with. A place in the list, not an ID: the same
+            // song can be in it twice. If that one can't be found, it's the next one that
+            // can.
+            let mut first = None;
+            for (i, id) in ids.iter().enumerate() {
+                match self.track(id).await {
+                    Ok(t) => {
+                        if i >= start && first.is_none() {
+                            first = Some(tracks.len());
+                        }
+                        tracks.push(t);
                     }
-                    tracks.push(t);
+                    Err(e) => tracing::warn!(track = %id, error = %e, "left out of the queue"),
                 }
-                Err(e) => tracing::warn!(track = %id, error = %e, "left out of the queue"),
             }
-        }
-        if tracks.is_empty() {
-            return Err(Error::NotFound {
-                what: "any of these tracks".into(),
-            });
-        }
-        // One queue edit that claims playback too: a separate "current changed, play it"
-        // here raced the explicit play, and the first song could win over the one that was
-        // tapped.
-        let turn = {
+            if tracks.is_empty() {
+                return Err(Error::NotFound {
+                    what: "any of these tracks".into(),
+                });
+            }
+            self.mark_new_entries();
+            // One queue edit that claims playback too: a separate "current changed, play
+            // it" here raced the explicit play, and the first song could win over the one
+            // that was tapped.
             let mut q = lock(&self.inner.queue);
             if !self.is_latest(request) {
                 return Ok(()); // The listener chose something else meanwhile.
             }
+            if self.moment_follows_picks() != picking {
+                // Such a moment started or ended meanwhile.
+                picking = !picking;
+                continue;
+            }
+            let added = if picking {
+                self.pick_in_moment(&mut q, &tracks)?
+            } else {
+                q.clear(None)?;
+                Vec::new()
+            };
             let shuffle = q.snapshot().shuffle;
-            q.clear(None)?;
             let entries = q.append(tracks);
             let first = first
                 .and_then(|i| entries.get(i))
@@ -187,11 +208,14 @@ impl Engine {
                 .copied()
                 .ok_or_else(|| Error::internal("queue is empty after adding tracks"))?;
             q.set_current(first)?;
+            if !added.is_empty() {
+                q.append(added);
+            }
             // Shuffle stays on for the new collection; the tapped song plays first.
             if shuffle != ShuffleMode::Off {
                 q.set_shuffle(None, shuffle, crate::now_unix_ms())?;
             }
-            self.claim(&mut q, first, request)?
+            break self.claim(&mut q, first, request)?;
         };
         self.load(turn).await
     }
@@ -199,6 +223,7 @@ impl Engine {
     /// Restarts the song after a few seconds of play, otherwise goes to the previous
     /// entry (or restarts when there is none).
     pub async fn previous(&self) -> Result<()> {
+        self.end_old_moment();
         let decision = self.decide(|q, p| match q.peek_previous() {
             Some(entry)
                 if p.position_ms <= RESTART_THRESHOLD_MS || p.state == PlaybackState::Idle =>
@@ -368,7 +393,7 @@ impl Engine {
                 Default::default()
             }
         };
-        let (picks, (sources, failures)) = tokio::join!(self.recommended(), online);
+        let (picks, (sources, failures)) = tokio::join!(self.picks(), online);
 
         let mut shelves = Vec::new();
         shelves.extend(picks.mix);
@@ -383,6 +408,15 @@ impl Engine {
         shelves.extend(picks.more);
         shelves.extend(sources);
         HomeView { shelves, failures }
+    }
+
+    /// While a moment is on, its songs take the place of "Made for you".
+    async fn picks(&self) -> crate::taste::Recommended {
+        let (moment, mut picks) = tokio::join!(self.moment_shelf(), self.recommended());
+        if moment.is_some() {
+            picks.mix = moment;
+        }
+        picks
     }
 
     /// Each source's own rows (charts, new releases), and the sources that failed.

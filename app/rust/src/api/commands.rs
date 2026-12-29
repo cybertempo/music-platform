@@ -26,7 +26,7 @@ pub(crate) fn track_id(id: &str) -> Result<TrackId, BridgeError> {
         .map_err(|_| invalid(format!("not a track id: {id}")))
 }
 
-fn track_ids(ids: &[String]) -> Result<Vec<TrackId>, BridgeError> {
+pub(crate) fn track_ids(ids: &[String]) -> Result<Vec<TrackId>, BridgeError> {
     ids.iter().map(|i| track_id(i)).collect()
 }
 

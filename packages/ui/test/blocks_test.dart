@@ -16,6 +16,14 @@ void main() {
       'NotoSansMalayalam',
       'NotoSansTamil',
       'NotoSansDevanagari',
+      'NotoSansKRLabel',
+      'NotoSansArabicLabel',
+      'NotoSansJPLabel',
+      'NotoSansTeluguLabel',
+      'NotoSansKannadaLabel',
+      'NotoSansGurmukhiLabel',
+      'NotoSansBengaliLabel',
+      'NotoSansGujaratiLabel',
     ]) {
       await (FontLoader(
         'packages/ui/$f',
@@ -96,6 +104,8 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'tasteArtists': tasteSetup,
+    'searchResults': searchPage,
     'tuningSaved': headphoneTuning,
     'listeningTest': headphoneTuning,
     'hearingCheck': headphoneTuning,
@@ -140,6 +150,13 @@ void main() {
         ) async {
           final api = FakeAppApi();
           addTearDown(api.dispose);
+          if (name == 'tasteSetup' || name == 'tasteArtists') {
+            api.startTasteSetup();
+            await api.commands.setTasteLanguages(
+              commandId: 'lang',
+              codes: ['ml', 'ta'],
+            );
+          }
           if ([
             'headphoneTuning',
             'tuningSaved',
@@ -199,6 +216,12 @@ void main() {
                 errors: ['permission_needed'],
               ),
             ]);
+          if (name == 'searchResults')
+            await api.commands.search(
+              commandId: 'results',
+              query: 'Mazha',
+              kind: SearchKind.all,
+            );
           if (name == 'sources') api.setOffline(true);
           if (name == 'eq')
             await api.commands.selectEqPreset(
@@ -224,8 +247,12 @@ void main() {
           );
           tester.view.devicePixelRatio = 1;
           tester.view.physicalSize = Size(
-            wide ? 1120 : 390,
-            name == 'mini' ? 120 : 844,
+            wide ? 1120 : 384,
+            name == 'mini'
+                ? 120
+                : wide
+                ? 844
+                : 845,
           );
           addTearDown(tester.view.reset);
           Future<void> paint(double scale) async {
@@ -260,6 +287,16 @@ void main() {
           }
 
           await paint(1);
+          if (name == 'tasteArtists') {
+            await tester.tap(find.text('Next'));
+            await tester.pumpAndSettle();
+            await api.commands.setTasteArtist(
+              commandId: 'artist',
+              artistId: api.taste.current.artists.first.artistId,
+              on: true,
+            );
+            await tester.pumpAndSettle();
+          }
           if (name == 'crashReports' || name == 'noCrashes') {
             await tester.tap(find.text('Crash reports'));
             await tester.pumpAndSettle();
@@ -370,8 +407,18 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+    await t.tap(find.text('When the queue ends'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Play fallback playlist'));
     await t.pumpAndSettle();
+    final revision = f.queue.current.revision;
+    await f.commands.setShuffle(
+      commandId: 'during-picker',
+      expectedRevision: revision,
+      mode: Shuffle.tracks,
+    );
+    await t.pumpAndSettle();
+    expect(f.queue.current.revision, greaterThan(revision));
     await t.tap(find.text('Slow mornings'));
     await t.pumpAndSettle();
     expect(f.queue.current.playlistId, 'slow');

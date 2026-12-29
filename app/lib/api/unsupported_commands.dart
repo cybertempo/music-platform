@@ -253,6 +253,27 @@ class UnsupportedCommands implements Commands {
       unsupported;
 
   @override
+  Future<Reply> startMoment({
+    required String commandId,
+    required String text,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> startMomentFromSongs({
+    required String commandId,
+    required List<String> trackIds,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> stopMoment({required String commandId}) async => unsupported;
+
+  @override
+  Future<Reply> previewMoment({
+    required String commandId,
+    required String text,
+  }) async => unsupported;
+
+  @override
   Future<Reply> loadExplore({
     required String commandId,
     required String section,
