@@ -1,0 +1,59 @@
+# Changelog
+
+What changed in each version, for people who use the app. Every release on GitHub also lists its pull
+requests.
+
+## Unreleased
+
+Merged since 0.1.0 and waiting for the next version.
+
+### Added
+
+- Home rows picked for you: *Made for you*, *New from your artists*, *Artists you might like* and
+  *Popular in* your languages. A slider in Settings sets how much is familiar. (#62)
+- Swipe up from the small player to open the song screen, and drag down to close it. A menu there
+  leads to the song's details, album and artist. (#71)
+- Choose your own colour in Appearance. (#71)
+- An app icon, including Android's themed icons. (#70)
+
+### Changed
+
+- Back returns to the page you came from, where you left it. (#71)
+- Crash reports name the part that failed and list every way the app was closed. (#67)
+- Updates are checked for the right app, a newer version and the right signature before the installer
+  opens. (#64)
+
+### Fixed
+
+- Pausing right after pressing play works. (#64)
+- Tapping the second copy of a song in a list starts that copy. (#64)
+- After a restart, the app opens on the last song chosen, not the one before. (#64)
+- Songs enter the history only after real listening, not after seeking. (#64)
+- Damaged pieces of a partly loaded song are fetched again. (#64)
+- Failed lyrics lookups wait before trying again. (#60)
+- The app no longer shows up twice in Android's recent apps. (#65)
+
+### For developers
+
+- Blocked songs are read back after a restart. There is no button to block a song yet. (#60)
+- First-launch setup for languages and artists: the engine and contract are in, the screens aren't. (#62)
+- CI runs every check on each pull request, scans dependencies, and uses pinned actions. (#61, #63)
+- `branding/` is the one place for the app's name and icon. (#70)
+
+## 0.1.0 (24 December 2026)
+
+The first signed release, for Android.
+
+- Search and play YouTube Music with no account and no ads. Albums, artists, playlists, charts and new
+  releases.
+- A queue you can reorder, pin, shuffle and repeat, with radio when it ends.
+- Playback in the background, with notification, lock screen and headset controls.
+- Save songs to play them offline.
+- Play your own music files from folders you choose.
+- Lyrics that follow the song, and song credits.
+- Headphone tuning for each pair, with a blind listening test, an optional hearing check and a
+  loud-volume warning.
+- 20 colours.
+- Updates from inside the app, and crash reports that stay on the phone until you share them.
+
+[Release and files](https://github.com/cybertempo/music-platform/releases/tag/v0.1.0)
