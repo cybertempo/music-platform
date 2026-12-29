@@ -25,7 +25,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use music_core::{
     AudioFilter, AudioPreference, Availability, Continuation, EngineEvent, Error, Feature,
     FilterContext, HostEnv, Origin, PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent,
-    PlaylistEntry, PlaylistId, QueueEntryId, Result, StreamLocation, Track, TrackId, compose_af,
+    PlayerReport, PlaylistEntry, PlaylistId, QueueEntryId, Result, StreamLocation, Track, TrackId,
+    compose_af,
 };
 use tokio::sync::mpsc;
 
@@ -65,6 +66,13 @@ struct PlayState {
     pace: trouble::Pace,
     /// The player said the song ended while it was being loaded again.
     ended_meanwhile: bool,
+    /// The number of the Load the player was given last; 0 after a Stop.
+    load: u32,
+    /// How many there were.
+    loads: u32,
+    /// The newest state and position reported about that load.
+    last_state: u32,
+    last_position: u32,
     /// Where the music was when the last of those tries began.
     recovering_from: u64,
     /// The length the player found, once it knows.
@@ -241,6 +249,10 @@ impl Engine {
                     recoveries: 0,
                     pace: trouble::Pace::default(),
                     ended_meanwhile: false,
+                    load: 0,
+                    loads: 0,
+                    last_state: 0,
+                    last_position: 0,
                     recovering_from: 0,
                     duration_ms: None,
                     heard: Heard::default(),
@@ -491,7 +503,11 @@ impl Engine {
             if !p.wants_playing {
                 p.state = PlaybackState::Paused;
             }
+            p.loads += 1;
+            p.load = p.loads;
+            (p.last_state, p.last_position) = (0, 0);
             self.send(PlayerCommand::Load {
+                load: p.load,
                 entry,
                 location,
                 start_ms: claim.start_ms(&p),
@@ -984,13 +1000,27 @@ impl Engine {
         }
     }
 
-    /// Feed every event from the Dart player in here.
+    /// Everything the player reports comes in here. What is about an earlier Load, or
+    /// older than what was reported since, changes nothing.
+    pub async fn on_player_report(&self, r: PlayerReport) -> Result<()> {
+        let about = About(Some((r.load, r.seq)));
+        self.on_event(about, r.event).await
+    }
+
+    /// An event about whatever is loaded now.
     pub async fn on_player_event(&self, ev: PlayerEvent) -> Result<()> {
+        self.on_event(About(None), ev).await
+    }
+
+    async fn on_event(&self, about: About, ev: PlayerEvent) -> Result<()> {
         match ev {
             PlayerEvent::State { entry, state } => {
                 {
                     let q = lock(&self.inner.queue);
                     let mut p = lock(&self.inner.play);
+                    if !about.holds(&p) || !about.is_newer(&mut p.last_state) {
+                        return Ok(());
+                    }
                     if p.loading || (entry.is_some() && entry != q.current().map(|e| e.id)) {
                         return Ok(()); // late event from a previous track
                     }
@@ -1016,7 +1046,10 @@ impl Engine {
                 let (heard, save, ended) = {
                     let q = lock(&self.inner.queue);
                     let mut p = lock(&self.inner.play);
-                    if q.current().map(|e| e.id) != Some(entry) {
+                    if q.current().map(|e| e.id) != Some(entry)
+                        || !about.holds(&p)
+                        || !about.is_newer(&mut p.last_position)
+                    {
                         return Ok(());
                     }
                     let ended = self.sample_pace(&mut p, position_ms);
@@ -1043,11 +1076,16 @@ impl Engine {
                     self.save_session();
                 }
                 if ended {
-                    self.ended(entry).await?;
+                    self.ended(about, entry).await?;
                 }
             }
             PlayerEvent::AdvancedTo { entry } => {
-                let decision = self.decide(|q, p| self.advanced(q, p, entry));
+                let decision = self.decide(|q, p| {
+                    if !about.holds(p) {
+                        return None;
+                    }
+                    self.advanced(q, p, entry)
+                });
                 match decision {
                     Some(d) => self.carry_out(d).await?,
                     None if self.is_playing(entry) => {
@@ -1060,16 +1098,16 @@ impl Engine {
             PlayerEvent::Duration { entry, duration_ms } => {
                 let q = lock(&self.inner.queue);
                 let mut p = lock(&self.inner.play);
-                if !p.loading && q.current().map(|e| e.id) == Some(entry) {
+                if about.holds(&p) && !p.loading && q.current().map(|e| e.id) == Some(entry) {
                     p.duration_ms = Some(duration_ms);
                 }
             }
-            PlayerEvent::Ended { entry } => self.ended(entry).await?,
+            PlayerEvent::Ended { entry } => self.ended(about, entry).await?,
             PlayerEvent::Error {
                 entry: Some(entry),
                 kind,
                 message,
-            } if self.is_playing(entry) => self.recover(entry, kind, message).await?,
+            } if self.is_playing(entry) => self.recover(about, entry, kind, message).await?,
             PlayerEvent::Error { message, .. } => {
                 // About an entry that isn't playing (a preload): not worth a
                 // message, the real load will report its own failure.
@@ -1080,22 +1118,23 @@ impl Engine {
     }
 
     /// The player says that `entry` ended.
-    async fn ended(&self, entry: QueueEntryId) -> Result<()> {
+    async fn ended(&self, about: About, entry: QueueEntryId) -> Result<()> {
         {
             let q = lock(&self.inner.queue);
             let mut p = lock(&self.inner.play);
-            if q.current().map(|e| e.id) != Some(entry) {
+            if !about.holds(&p) || q.current().map(|e| e.id) != Some(entry) {
                 return Ok(());
             }
             self.ends_meanwhile(&mut p);
         }
-        if self.cut_off(entry) {
-            return self.recover_cut_off(entry).await;
+        if self.cut_off(about, entry) {
+            return self.recover_cut_off(about, entry).await;
         }
         let decision = self.decide(|q, p| {
             // Only once, and not for a song that isn't the one playing any more.
             // While it is being loaded again, that was the broken stream.
-            if !p.loaded || p.loading || q.current().map(|e| e.id) != Some(entry) {
+            if !about.holds(p) || !p.loaded || p.loading || q.current().map(|e| e.id) != Some(entry)
+            {
                 return None;
             }
             Some(after_end(q, p))
@@ -1114,6 +1153,11 @@ impl Engine {
     fn advanced(&self, q: &mut Queue, p: &mut PlayState, entry: QueueEntryId) -> Option<Plan> {
         if !p.loaded || lock(&self.inner.preload).dropped == Some(entry) {
             return None; // Something else was chosen since, and it is loaded instead.
+        }
+        if q.current().map(|e| e.id) == Some(entry)
+            && lock(&self.inner.preload).entry != Some(entry)
+        {
+            return None; // Said twice.
         }
         if q.set_current(entry).is_err() {
             // Removed just as the player reached it: what is planned instead plays.
@@ -1144,6 +1188,27 @@ impl Engine {
             track: q.current().map(|e| e.track.id.clone()),
         });
         None
+    }
+}
+
+/// Which Load a report is about, and its number, if it says. Checked in the same step
+/// as what the report changes: a new Load may come at any time.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct About(Option<(u32, u32)>);
+
+impl About {
+    pub(crate) fn holds(self, p: &PlayState) -> bool {
+        self.0.is_none_or(|(load, _)| load == p.load)
+    }
+
+    /// Whether nothing newer of its kind was reported; `last` remembers the newest.
+    fn is_newer(self, last: &mut u32) -> bool {
+        let Some((_, seq)) = self.0 else { return true };
+        if seq <= *last {
+            return false;
+        }
+        *last = seq;
+        true
     }
 }
 

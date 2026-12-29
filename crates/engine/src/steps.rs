@@ -277,6 +277,7 @@ impl Engine {
         self.unload(p);
         self.forget_preload();
         p.generation += 1;
+        p.load = 0;
         p.state = PlaybackState::Idle;
         p.loading = false;
         p.wants_playing = false;
