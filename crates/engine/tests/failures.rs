@@ -1,5 +1,5 @@
 //! A song never fails silently: lookups that often clear on their own are retried
-//! once, player errors are retried once, and anything left ends in `Error` with a
+//! once, player errors a few times, and anything left ends in `Error` with a
 //! `PlaybackFailed` the UI can show.
 #![allow(clippy::unwrap_used)]
 use std::collections::HashMap;
@@ -79,13 +79,17 @@ fn track(n: &str) -> Track {
 }
 
 fn setup() -> (Engine, PlayerCommands, Arc<FlakyResolver>) {
+    setup_in(fresh_data_dir())
+}
+
+fn setup_in(data_dir: std::path::PathBuf) -> (Engine, PlayerCommands, Arc<FlakyResolver>) {
     let r = Arc::new(FlakyResolver::default());
     let reg = Registry::new().with_resolver(r.clone()).unwrap();
     let env = HostEnv {
         os: Os::Linux,
         device_id: DeviceId("test".into()),
         device_name: "test".into(),
-        data_dir: fresh_data_dir(),
+        data_dir,
         cache_dir: "/tmp/failures-c".into(),
         music_root: "/tmp/m".into(),
         library_dirs: vec![],
@@ -163,25 +167,169 @@ async fn a_skip_during_the_retry_wait_drops_the_retry() {
     assert_eq!(loads(&mut cmds), [ids[1]]);
 }
 
-#[tokio::test]
-async fn a_player_network_error_retries_once_then_reports() {
-    let (engine, mut cmds, r) = setup();
+fn broken(entry: QueueEntryId, message: &str) -> PlayerEvent {
+    PlayerEvent::Error {
+        entry: Some(entry),
+        kind: PlayerErrorKind::Network,
+        message: message.into(),
+    }
+}
+
+fn at(entry: QueueEntryId, position_ms: u64) -> PlayerEvent {
+    PlayerEvent::Position {
+        entry,
+        position_ms,
+        sampled_at_unix_ms: 0,
+    }
+}
+
+/// Where each Load sent so far starts.
+fn starts(cmds: &mut PlayerCommands) -> Vec<u64> {
+    let mut out = vec![];
+    while let Ok(c) = cmds.0.try_recv() {
+        if let PlayerCommand::Load { start_ms, .. } = c {
+            out.push(start_ms);
+        }
+    }
+    out
+}
+
+/// Seen with a real mpv: one refused connection logs two errors.
+#[tokio::test(start_paused = true)]
+async fn several_errors_about_one_failure_are_one_failure() {
+    let (engine, mut cmds, _) = setup();
     let mut events = engine.subscribe();
     let ids = engine.enqueue(vec![track("a")]);
     engine.play_entry(ids[0], 0).await.unwrap();
-    let net = || PlayerEvent::Error {
-        entry: Some(ids[0]),
-        kind: PlayerErrorKind::Network,
-        message: "connection reset".into(),
-    };
-    engine.on_player_event(net()).await.unwrap();
-    assert_eq!(r.calls("a"), 2, "looked up again");
-    assert_eq!(loads(&mut cmds), [ids[0], ids[0]], "and reloaded");
+    engine.on_player_event(at(ids[0], 83_000)).await.unwrap();
+    starts(&mut cmds);
 
-    engine.on_player_event(net()).await.unwrap();
+    let (one, two) = tokio::join!(
+        engine.on_player_event(broken(ids[0], "tcp: Connection failed")),
+        engine.on_player_event(broken(ids[0], "Failed to open")),
+    );
+    one.unwrap();
+    two.unwrap();
+    assert_eq!(starts(&mut cmds), [83_000], "loaded once, where it stopped");
+    assert_ne!(engine.playback_state(), PlaybackState::Error);
+    assert!(failures(&mut events).await.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lasting_player_error_is_reported_and_play_goes_on_from_there() {
+    let (engine, mut cmds, _) = setup();
+    let mut events = engine.subscribe();
+    let ids = engine.enqueue(vec![track("a")]);
+    engine.play_entry(ids[0], 0).await.unwrap();
+    engine.on_player_event(at(ids[0], 83_000)).await.unwrap();
+    starts(&mut cmds);
+
+    let tries = music_engine::trouble::RECOVERY_DELAYS.len();
+    for _ in 0..tries {
+        engine.on_player_event(broken(ids[0], "x")).await.unwrap();
+        assert_ne!(engine.playback_state(), PlaybackState::Error);
+    }
+    assert_eq!(starts(&mut cmds), vec![83_000; tries]);
+    engine.on_player_event(broken(ids[0], "x")).await.unwrap();
+    // The failed player winding down must not hide the error.
+    let paused = PlayerEvent::State {
+        entry: Some(ids[0]),
+        state: PlaybackState::Paused,
+    };
+    engine.on_player_event(paused).await.unwrap();
     assert_eq!(engine.playback_state(), PlaybackState::Error);
     let f = failures(&mut events).await;
     assert!(matches!(f.as_slice(), [Error::Network { .. }]));
+
+    engine.play_entry(ids[0], 0).await.unwrap();
+    assert_eq!(
+        starts(&mut cmds),
+        [83_000],
+        "the retry button keeps the place"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn trouble_that_passed_does_not_count_against_the_next() {
+    let (engine, mut cmds, _) = setup();
+    let ids = engine.enqueue(vec![track("a")]);
+    engine.play_entry(ids[0], 0).await.unwrap();
+    for i in 1..=10 {
+        engine
+            .on_player_event(at(ids[0], i * 15_000))
+            .await
+            .unwrap();
+        engine.on_player_event(broken(ids[0], "x")).await.unwrap();
+        assert_ne!(engine.playback_state(), PlaybackState::Error, "time {i}");
+    }
+    assert_eq!(starts(&mut cmds).last(), Some(&150_000));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_file_shorter_than_it_says_still_ends() {
+    let (engine, mut cmds, _) = setup();
+    let ids = engine.enqueue(vec![track("a"), track("b")]);
+    engine.play_entry(ids[0], 0).await.unwrap();
+    let length = PlayerEvent::Duration {
+        entry: ids[0],
+        duration_ms: 240_000,
+    };
+    engine.on_player_event(length).await.unwrap();
+    engine.on_player_event(at(ids[0], 180_000)).await.unwrap();
+    loads(&mut cmds);
+    let ended = || PlayerEvent::Ended { entry: ids[0] };
+    engine.on_player_event(ended()).await.unwrap();
+    engine.on_player_event(ended()).await.unwrap();
+    assert_eq!(loads(&mut cmds), ids, "tried once more, then moved on");
+}
+
+#[tokio::test(start_paused = true)]
+async fn problems_are_noted_without_saying_which_song() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, _cmds, _) = setup_in(dir.path().into());
+    let ids = engine.enqueue(vec![track("dQw4w9WgXcQ")]);
+    engine.play_entry(ids[0], 0).await.unwrap();
+    engine.on_player_event(at(ids[0], 83_000)).await.unwrap();
+    let message = "Failed to open http://127.0.0.1:4000/dQw4w9WgXcQ?key=secret [mobile data]";
+    engine
+        .on_player_event(broken(ids[0], message))
+        .await
+        .unwrap();
+
+    let noted = std::fs::read_to_string(dir.path().join("crash/playback.txt")).unwrap();
+    let what: Vec<_> = noted
+        .lines()
+        .map(|l| l.split_once(' ').unwrap().1)
+        .collect();
+    assert_eq!(
+        what,
+        [
+            "Network at 1:23: Failed to open <link> [mobile data]",
+            "loaded again"
+        ]
+    );
+}
+
+/// Seen with a real mpv: a stream cut off for good is reported as the song's end.
+#[tokio::test(start_paused = true)]
+async fn a_stream_cut_off_early_is_not_the_end_of_the_song() {
+    let (engine, mut cmds, _) = setup();
+    let ids = engine.enqueue(vec![track("a"), track("b")]);
+    engine.play_entry(ids[0], 0).await.unwrap();
+    let length = PlayerEvent::Duration {
+        entry: ids[0],
+        duration_ms: 240_000,
+    };
+    engine.on_player_event(length).await.unwrap();
+    engine.on_player_event(at(ids[0], 60_000)).await.unwrap();
+    starts(&mut cmds);
+    let ended = || PlayerEvent::Ended { entry: ids[0] };
+    engine.on_player_event(ended()).await.unwrap();
+    assert_eq!(starts(&mut cmds), [60_000], "the same song goes on");
+
+    engine.on_player_event(at(ids[0], 239_500)).await.unwrap();
+    engine.on_player_event(ended()).await.unwrap();
+    assert_eq!(loads(&mut cmds), [ids[1]], "a real end moves on");
 }
 
 #[tokio::test]

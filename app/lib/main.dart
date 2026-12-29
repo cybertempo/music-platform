@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:async';
+import 'dart:convert' show latin1;
 import 'dart:math';
 
 import 'package:app_api/brand.dart';
@@ -25,6 +26,7 @@ import 'platform/newpipe_resolver.dart';
 import 'platform/phone_volume.dart';
 import 'platform/system_back.dart';
 import 'update/updater.dart';
+import 'player/master_volume.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
 import 'src/rust/api/dto.dart';
@@ -49,11 +51,13 @@ Future<void> main() async {
   await NewPipeResolver.attach().catchError((Object e) {
     debugPrint('NewPipe not attached: $e');
   });
-  final backend = MediaKitBackend();
+  final volume = MasterVolume();
+  final backend = LimitedBackend(MediaKitBackend(), volume);
   await PlayerBridge(backend).start();
   final api = EngineAppApi(
     const FrbEnginePort(),
     player: backend,
+    volume: volume,
     crashEntries: crashes.entries,
     exportText: exportText,
     beeps: MediaKitBeepPlayer(await getTemporaryDirectory()),
@@ -75,7 +79,13 @@ Future<void> main() async {
   // Pause on unplugged headphones, calls and other players (Android).
   if (Platform.isAndroid) {
     try {
-      AudioFocus(await SystemFocusEvents.open(), api.playback, api.commands);
+      AudioFocus(
+        await SystemFocusEvents.open(),
+        api.playback,
+        api.commands,
+        volume,
+        listenerPauses: api.listenerPauses.stream,
+      );
     } on Object catch (e) {
       debugPrint('audio focus not set up: $e');
     }
@@ -172,18 +182,31 @@ Future<EngineConfig> engineConfig() async {
 /// anything about the phone or computer.
 String installId(Directory data) {
   final file = File('${data.path}/install_id');
+  var keep = true;
   try {
-    final saved = file.readAsStringSync().trim();
-    if (RegExp(r'^[0-9a-f]{32}$').hasMatch(saved)) return saved;
+    if (file.existsSync()) {
+      final saved = latin1.decode(file.readAsBytesSync()).trim();
+      if (RegExp(r'^[0-9a-f]{32}$').hasMatch(saved)) return saved;
+    }
   } on FileSystemException {
-    // First start.
+    keep =
+        false; // It is there, and may be readable next time: don't replace it.
   }
   final rnd = Random.secure();
   final id = [
     for (var i = 0; i < 16; i++)
       rnd.nextInt(256).toRadixString(16).padLeft(2, '0'),
   ].join();
-  file.writeAsStringSync(id, flush: true);
+  if (keep) {
+    // Without storage the app still starts, with an ID for this run only.
+    try {
+      final part = File('${file.path}.part');
+      part.writeAsStringSync(id, flush: true);
+      part.renameSync(file.path);
+    } on FileSystemException catch (e) {
+      debugPrint('install ID not kept: $e');
+    }
+  }
   return id;
 }
 

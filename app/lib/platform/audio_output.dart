@@ -55,7 +55,12 @@ class SystemOutputEvents implements OutputEvents {
 class OutputWatcher {
   OutputWatcher(this._events, Read<Playback> playback, this._report) {
     _subs
-      ..add(_events.changes.listen(_set))
+      ..add(
+        _events.changes.listen((d) {
+          _asked++; // What was asked before this is out of date.
+          _set(d);
+        }),
+      )
       ..add(
         playback.changes.listen((p) {
           final playing = p.status == Status.playing;
@@ -71,14 +76,18 @@ class OutputWatcher {
   bool _playing = false;
   OutputDevice? _last;
 
+  /// Numbers the questions, so only the answer to the newest one counts.
+  int _asked = 0;
+
   Future<void> refresh() async {
+    final asked = ++_asked;
     final OutputDevice? d;
     try {
       d = await _events.current();
     } on PlatformException {
       return; // Keep the last known one.
     }
-    if (d != null) _set(d);
+    if (d != null && asked == _asked) _set(d);
   }
 
   void _set(OutputDevice d) {
@@ -123,6 +132,10 @@ class LoudnessWatcher {
   double? _phone;
   bool _known = false;
 
+  /// Numbers the questions about it. An answer that comes after a newer question, or
+  /// after the sound moved to another device, is dropped.
+  int _asked = 0;
+
   void _onPlayback(Playback p) {
     final playing = p.status == Status.playing;
     if (_timer != null && (!playing || p.volume != _volume)) _account();
@@ -150,8 +163,11 @@ class LoudnessWatcher {
 
   /// False if the system didn't say; then the time counts once it does.
   Future<bool> _ask() async {
+    final asked = ++_asked;
     try {
-      _phone = await _events.volumeDb();
+      final db = await _events.volumeDb();
+      if (asked != _asked) return false;
+      _phone = db;
       return _known = true;
     } on PlatformException {
       return false; // Try again at the next one.
@@ -175,6 +191,7 @@ class LoudnessWatcher {
 
   Future<void> dispose() async {
     _timer?.cancel();
+    _timer = null;
     for (final s in _subs) {
       await s.cancel();
     }

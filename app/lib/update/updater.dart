@@ -198,6 +198,7 @@ class Updater {
   /// What is going on now, if anything. Another channel starts over, and whatever was
   /// going on is then out of date: it may not show or install anything any more.
   Object? _running;
+  int _downloads = 0;
   late UpdateView view = _initial();
 
   UpdateView _initial() => Version.tryParse(current) == null
@@ -299,20 +300,22 @@ class Updater {
   }
 
   Future<File> _download(Release r, Object me) async {
+    void stillWanted() {
+      if (me != _running) throw const _NotUsable('Another channel was chosen.');
+    }
+
+    stillWanted();
     final url = r.download, sum = r.checksum;
     if (url == null || sum == null) {
       throw const _NotUsable('This release has no Android app yet.');
     }
     _set('downloading');
-    void stillWanted() {
-      if (me != _running) throw const _NotUsable('Another channel was chosen.');
-    }
-
     final text = await host.getText(sum);
     stillWanted();
     final expected = text.trim().split(RegExp(r'\s+')).first.toLowerCase();
     _discard();
-    final apk = File('${_dir.path}/update-${r.version}.apk');
+    // Its own file each time: a download given up may still be writing to its one.
+    final apk = File('${_dir.path}/update-${r.version}-${++_downloads}.apk');
     _dir.createSync(recursive: true);
     try {
       await host.download(url, apk, (_, _) => stillWanted());
@@ -324,8 +327,12 @@ class Updater {
         );
       }
     } on Object {
-      // A newer download may be using the folder by now; that one cleans up.
-      if (me == _running) _discard();
+      // A newer download may be using the folder by now, so only this file goes then.
+      if (me == _running) {
+        _discard();
+      } else if (apk.existsSync()) {
+        apk.deleteSync();
+      }
       rethrow;
     }
     _staged = (version: r.version, digest: expected, apk: apk);
