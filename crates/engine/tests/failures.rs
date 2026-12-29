@@ -297,8 +297,17 @@ async fn problems_are_noted_without_saying_which_song() {
         .unwrap();
 
     let noted = std::fs::read_to_string(dir.path().join("crash/playback.txt")).unwrap();
-    let (_, what) = noted.trim_end().split_once(' ').unwrap();
-    assert_eq!(what, "Network at 1:23: Failed to open <link> [mobile data]");
+    let what: Vec<_> = noted
+        .lines()
+        .map(|l| l.split_once(' ').unwrap().1)
+        .collect();
+    assert_eq!(
+        what,
+        [
+            "Network at 1:23: Failed to open <link> [mobile data]",
+            "loaded again"
+        ]
+    );
 }
 
 /// Seen with a real mpv: a stream cut off for good is reported as the song's end.
@@ -321,43 +330,6 @@ async fn a_stream_cut_off_early_is_not_the_end_of_the_song() {
     engine.on_player_event(at(ids[0], 239_500)).await.unwrap();
     engine.on_player_event(ended()).await.unwrap();
     assert_eq!(loads(&mut cmds), [ids[1]], "a real end moves on");
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_listener_stays_in_charge_while_a_song_recovers() {
-    let (engine, mut cmds, _) = setup();
-    let ids = engine.enqueue(vec![track("a"), track("b")]);
-    engine.play_entry(ids[0], 0).await.unwrap();
-    engine.on_player_event(at(ids[0], 60_000)).await.unwrap();
-    while cmds.0.try_recv().is_ok() {}
-
-    // Moving the slider and pausing hold.
-    let entry = ids[0];
-    let recovering =
-        |e: Engine| tokio::spawn(async move { e.on_player_event(broken(entry, "x")).await });
-    let slow = recovering(engine.clone());
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert_eq!(engine.playback_state(), PlaybackState::Buffering);
-    engine.seek(90_000);
-    engine.pause();
-    slow.await.unwrap().unwrap();
-    let mut load = None;
-    while let Ok(c) = cmds.0.try_recv() {
-        if let PlayerCommand::Load {
-            start_ms, autoplay, ..
-        } = c
-        {
-            load = Some((start_ms, autoplay));
-        }
-    }
-    assert_eq!(load, Some((90_000, false)));
-
-    // So does a skip.
-    let slow = recovering(engine.clone());
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    engine.next().await.unwrap();
-    slow.await.unwrap().unwrap();
-    assert_eq!(loads(&mut cmds), [ids[1]]);
 }
 
 #[tokio::test]

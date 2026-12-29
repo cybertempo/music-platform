@@ -41,8 +41,9 @@ pub use queue::{
     RepeatMode, ShuffleMode, Trigger,
 };
 pub use registry::Registry;
-use steps::{Plan, Request, Token, Turn};
+use steps::{Plan, Request, Turn};
 pub use taste::{MAX_SUGGESTED_ARTISTS, MIX_LEN};
+use trouble::{Claim, Outcome};
 
 /// Wall clock in unix ms. One place so tests can reason about it.
 pub fn now_unix_ms() -> u64 {
@@ -57,6 +58,11 @@ struct PlayState {
     position_ms: u64,
     /// Tries at getting over the current trouble, see `trouble.rs`.
     retries: u8,
+    /// What is being done about it.
+    recovery: Option<trouble::Recovery>,
+    /// Numbers them.
+    recoveries: u64,
+    pace: trouble::Pace,
     /// Where the music was when the last of those tries began.
     recovering_from: u64,
     /// The length the player found, once it knows.
@@ -229,6 +235,9 @@ impl Engine {
                     state: PlaybackState::Idle,
                     position_ms: 0,
                     retries: 0,
+                    recovery: None,
+                    recoveries: 0,
+                    pace: trouble::Pace::default(),
                     recovering_from: 0,
                     duration_ms: None,
                     heard: Heard::default(),
@@ -435,22 +444,21 @@ impl Engine {
             }
             prepared = self.prepare(&track.id).await;
         }
-        self.commit_load(token, entry, &track.id, prepared, start_ms)
-            .await
+        let claim = Claim::Turn { token, start_ms };
+        self.commit_load(claim, entry, &track.id, prepared).await
     }
 
     /// The single commit point for loads: drops superseded work, turns a failure into
     /// a terminal state, otherwise swaps the Current handle and sends Load.
     async fn commit_load(
         &self,
-        token: Token,
+        claim: Claim,
         entry: QueueEntryId,
         track: &TrackId,
         prepared: Result<Prepared>,
-        start_ms: u64,
     ) -> Result<()> {
         let _commit = self.inner.commit.lock().await;
-        if !self.still(token) {
+        if !claim.holds(&lock(&self.inner.play)) {
             return Ok(());
         }
         let location = match prepared {
@@ -460,10 +468,11 @@ impl Engine {
         {
             // Checked again in the same step as the hand-over: serving took a moment.
             let mut p = lock(&self.inner.play);
-            if p.generation != token.generation {
+            if !claim.holds(&p) {
                 return Ok(());
             }
             p.loading = false;
+            p.pace = trouble::Pace::default();
             let location = match location {
                 Ok(l) => l,
                 Err(error) => {
@@ -473,6 +482,7 @@ impl Engine {
             };
             // A Load drops the player's preload, so only our record of it is reset here.
             self.forget_preload();
+            self.settle(&mut p, Outcome::Loaded);
             p.loaded = true;
             if !p.wants_playing {
                 p.state = PlaybackState::Paused;
@@ -480,7 +490,7 @@ impl Engine {
             self.send(PlayerCommand::Load {
                 entry,
                 location,
-                start_ms,
+                start_ms: claim.start_ms(&p),
                 autoplay: p.wants_playing,
             });
         }
@@ -494,6 +504,7 @@ impl Engine {
     fn fail(&self, p: &mut PlayState, track: &TrackId, error: Error) {
         self.note(track, &format!("gave up: {error}"));
         p.resume_at = Some(p.position_ms);
+        self.settle(p, Outcome::GaveUp);
         if self.unload(p) {
             self.send(PlayerCommand::Pause);
         }
@@ -663,6 +674,7 @@ impl Engine {
     fn pause_with(&self, p: &mut PlayState) {
         p.wants_playing = false;
         p.paused_at = p.request();
+        self.pause_recovery(p);
         self.send(PlayerCommand::Pause);
     }
     /// Plays again. With nothing loaded (just after start, or after a stop) it
@@ -672,6 +684,13 @@ impl Engine {
             p.wants_playing = true;
             p.paused_at = Request::default();
             match q.current().map(|e| e.id) {
+                // The song broke and waits for its next try: that is now.
+                Some(entry) if p.loaded && p.loading => {
+                    Some(Plan::Follow(Advance::RestorePrevious {
+                        entry: Some(entry),
+                        position_ms: p.position_ms,
+                    }))
+                }
                 // It plays as soon as it is there.
                 Some(_) if p.loading => None,
                 Some(entry) if !p.loaded => Some(Plan::Follow(Advance::RestorePrevious {
@@ -698,6 +717,10 @@ impl Engine {
         if p.loaded && p.loading {
             // The stream broke and is being loaded again; it starts there.
             p.position_ms = position_ms;
+        } else if !p.loaded && !p.loading && p.resume_at.is_some() {
+            // Nothing is loaded. Play starts there.
+            p.position_ms = position_ms;
+            p.resume_at = Some(position_ms);
         }
         self.send(PlayerCommand::Seek { position_ms });
     }
@@ -945,8 +968,9 @@ impl Engine {
                     if p.loading || (entry.is_some() && entry != q.current().map(|e| e.id)) {
                         return Ok(()); // late event from a previous track
                     }
-                    if p.state == PlaybackState::Error && !p.loaded {
-                        return Ok(()); // The failed player winding down isn't a pause.
+                    if !p.loaded && matches!(p.state, PlaybackState::Error | PlaybackState::Paused)
+                    {
+                        return Ok(()); // A broken stream winding down says nothing new.
                     }
                     p.state = state;
                     if state != PlaybackState::Playing {
@@ -966,7 +990,11 @@ impl Engine {
                 let (heard_ms, save) = {
                     let q = lock(&self.inner.queue);
                     let mut p = lock(&self.inner.play);
-                    if p.loading || q.current().map(|e| e.id) != Some(entry) {
+                    if q.current().map(|e| e.id) != Some(entry) {
+                        return Ok(());
+                    }
+                    self.sample_pace(&mut p, position_ms);
+                    if p.loading {
                         return Ok(());
                     }
                     p.position_ms = position_ms;
@@ -1006,8 +1034,7 @@ impl Engine {
                 }
             }
             PlayerEvent::Ended { entry } if self.cut_off(entry) => {
-                self.recover(entry, PlayerErrorKind::Network, "stream cut off".into())
-                    .await?;
+                self.recover_cut_off(entry).await?;
             }
             PlayerEvent::Ended { entry } => {
                 let decision = self.decide(|q, p| {
@@ -1052,6 +1079,8 @@ impl Engine {
         }
         // A Next that was still waiting for a song to follow has got one.
         p.generation += 1;
+        self.settle(p, Outcome::Superseded);
+        p.loading = false;
         p.position_ms = 0;
         p.retries = 0;
         p.duration_ms = None;

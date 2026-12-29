@@ -14,7 +14,10 @@ use music_core::{
     EngineEvent, Error, PlaybackState, PlayerErrorKind, QueueEntryId, Result, TrackId,
 };
 
-use crate::{Engine, lock, now_unix_ms, player_error, steps::Token, worth_retrying};
+use tokio::time::Instant;
+
+use crate::steps::Token;
+use crate::{Engine, PlayState, lock, now_unix_ms, player_error, worth_retrying};
 
 /// The waits before each try. The first is only long enough for the rest of the
 /// player's messages about the same failure to arrive; the later ones outlast a short
@@ -38,8 +41,116 @@ const SAME_PLACE_MS: u64 = 2_000;
 /// Lines kept in the journal.
 const JOURNAL_LINES: usize = 40;
 
+/// The player reports its place about once a second. One that did within this time was
+/// still playing.
+const PLAYING_WITHIN: Duration = Duration::from_millis(1_500);
+
+/// How often to look at a player that reported an error but plays on, and after how many
+/// more reports of its place (about a second each) the error didn't matter. A stream that
+/// ends later than that is noticed as cut off.
+const PLAYED_ON_STEPS: u8 = 10;
+const WATCH: Duration = Duration::from_millis(2_500);
+
+/// Two reports further apart than this are a jump, not playing.
+const LONGEST_STEP_MS: u64 = 5_000;
+
+/// What is being done about the current trouble. There is one at a time, and it is over
+/// once it isn't the one in [`crate::PlayState`] any more: the music came back, or the
+/// listener paused, skipped, stopped or chose something. Everything that waits checks
+/// that before it changes anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Recovery {
+    id: u64,
+    /// The song is being loaded again. Otherwise it still plays, and is only watched.
+    reloading: bool,
+}
+
+/// Why a [`Recovery`] is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// The error didn't stop the music.
+    PlayedOn,
+    /// The music went on before the next try.
+    CameBack,
+    /// The song was handed to the player again.
+    Loaded,
+    /// What was left in the buffer ran out, so it needs loading after all.
+    CutOff,
+    /// The listener paused.
+    Paused,
+    /// The listener skipped, stopped, pressed Play or chose something.
+    Superseded,
+    GaveUp,
+}
+
+impl Outcome {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::PlayedOn => "the music played on",
+            Self::CameBack => "the music came back by itself",
+            Self::Loaded => "loaded again",
+            Self::CutOff => "the buffer ran out",
+            Self::Paused => "try cancelled: paused",
+            Self::Superseded => "try cancelled: something else was chosen",
+            Self::GaveUp => "no tries left",
+        }
+    }
+}
+
+/// How the music moves, going by the player's reports.
+#[derive(Debug, Default)]
+pub(crate) struct Pace {
+    last_ms: Option<u64>,
+    moved_at: Option<Instant>,
+    /// Steps forward since the last trouble or jump.
+    steps: u8,
+}
+
+impl Pace {
+    fn sample(&mut self, position_ms: u64) {
+        let step = self.last_ms.map(|l| position_ms.saturating_sub(l));
+        self.last_ms = Some(position_ms);
+        if step.is_some_and(|s| (1..=LONGEST_STEP_MS).contains(&s)) {
+            self.steps = self.steps.saturating_add(1);
+            self.moved_at = Some(Instant::now());
+        } else {
+            self.steps = 0;
+        }
+    }
+
+    fn playing(&self) -> bool {
+        self.moved_at
+            .is_some_and(|at| at.elapsed() < PLAYING_WITHIN)
+    }
+}
+
+/// On whose behalf a song is loaded. The load is dropped once that is out of date.
+#[derive(Clone, Copy)]
+pub(crate) enum Claim {
+    /// It was chosen, to start here.
+    Turn { token: Token, start_ms: u64 },
+    /// It broke, and goes on from wherever the listener has it now.
+    Recovery(Recovery),
+}
+
+impl Claim {
+    pub(crate) fn holds(self, p: &PlayState) -> bool {
+        match self {
+            Self::Turn { token, .. } => p.generation == token.generation,
+            Self::Recovery(r) => p.recovery == Some(r),
+        }
+    }
+
+    pub(crate) fn start_ms(self, p: &PlayState) -> u64 {
+        match self {
+            Self::Turn { start_ms, .. } => start_ms,
+            Self::Recovery(_) => p.position_ms,
+        }
+    }
+}
+
 struct Attempt {
-    token: Token,
+    recovery: Recovery,
     track: TrackId,
     wait: Duration,
 }
@@ -53,19 +164,19 @@ impl Engine {
         kind: PlayerErrorKind,
         message: String,
     ) -> Result<()> {
-        let mut attempt = {
+        let first = {
             let q = lock(&self.inner.queue);
             let mut p = lock(&self.inner.play);
             let Some(e) = q.current().filter(|e| e.id == entry && p.loaded) else {
                 return Ok(());
             };
-            if p.loading {
+            let track = e.track.id.clone();
+            if p.recovery.is_some() {
                 // One failure makes the player log several errors ("connection refused",
-                // then "failed to open"). They are all about the try already under way.
-                self.note(&e.track.id, &format!("also: {message}"));
+                // then "failed to open"). They are all about the trouble in hand.
+                self.note(&track, &format!("also: {message}"));
                 return Ok(());
             }
-            let track = e.track.id.clone();
             self.note(
                 &track,
                 &format!(
@@ -74,55 +185,164 @@ impl Engine {
                     self.stream_problem()
                 ),
             );
-            let next = (kind != PlayerErrorKind::Decode)
-                .then(|| self.next_attempt(&mut p, &track))
-                .flatten();
-            let Some(attempt) = next else {
-                tracing::warn!(%track, ?kind, %message, "player error; giving up");
-                self.fail(&mut p, &track, player_error(kind, message));
+            if kind != PlayerErrorKind::Decode && !p.wants_playing {
+                // Nobody waits for it. Play loads it again.
+                self.park(&mut p);
+                return Ok(());
+            }
+            if kind != PlayerErrorKind::Decode && p.pace.playing() {
+                Err(self.begin(&mut p, false))
+            } else {
+                let next = (kind != PlayerErrorKind::Decode)
+                    .then(|| self.next_attempt(&mut p, &track))
+                    .flatten();
+                let Some(attempt) = next else {
+                    tracing::warn!(%track, ?kind, %message, "player error; giving up");
+                    self.fail(&mut p, &track, player_error(kind, message));
+                    return Ok(());
+                };
+                Ok(attempt)
+            }
+        };
+        let watched = match first {
+            Ok(attempt) => return self.reload(entry, attempt).await,
+            Err(watched) => watched,
+        };
+        // Not every error stops the music, and what is in the buffer plays on after one.
+        // Loading again now would only interrupt it.
+        let attempt = loop {
+            tokio::time::sleep(WATCH).await;
+            let q = lock(&self.inner.queue);
+            let mut p = lock(&self.inner.play);
+            if p.recovery != Some(watched) {
+                return Ok(());
+            }
+            if p.pace.playing() {
+                if p.pace.steps >= PLAYED_ON_STEPS {
+                    self.settle(&mut p, Outcome::PlayedOn);
+                    return Ok(());
+                }
+                continue;
+            }
+            let Some(track) = q.current().map(|e| e.track.id.clone()) else {
                 return Ok(());
             };
-            // What the player still says is about the broken stream.
-            p.loading = true;
-            p.state = PlaybackState::Buffering;
-            p.heard.interrupted();
-            self.emit(EngineEvent::PlaybackStateChanged {
-                state: PlaybackState::Buffering,
-            });
-            attempt
+            match self.next_attempt(&mut p, &track) {
+                Some(attempt) => break attempt,
+                None => {
+                    self.fail(&mut p, &track, player_error(kind, message));
+                    return Ok(());
+                }
+            }
         };
+        self.reload(entry, attempt).await
+    }
+
+    /// The stream ended long before the song does, see [`Self::cut_off`].
+    pub(crate) async fn recover_cut_off(&self, entry: QueueEntryId) -> Result<()> {
+        {
+            // Whatever was being watched has stopped now.
+            let mut p = lock(&self.inner.play);
+            self.settle(&mut p, Outcome::CutOff);
+            p.pace = Pace::default();
+        }
+        self.recover(entry, PlayerErrorKind::Network, "stream cut off".into())
+            .await
+    }
+
+    async fn reload(&self, entry: QueueEntryId, mut attempt: Attempt) -> Result<()> {
         loop {
             tokio::time::sleep(attempt.wait).await;
-            if !self.still(attempt.token) {
-                return Ok(()); // Something else was chosen meanwhile.
+            if !self.in_hand(attempt.recovery) {
+                return Ok(());
             }
             let prepared = self.prepare(&attempt.track).await;
             if let Err(e) = &prepared {
-                if !self.still(attempt.token) {
+                let mut p = lock(&self.inner.play);
+                if p.recovery != Some(attempt.recovery) {
                     return Ok(());
                 }
                 self.note(
                     &attempt.track,
                     &format!("looking the song up again failed: {e}"),
                 );
-                if worth_retrying(e) || matches!(e, Error::Offline) {
-                    let next = self.next_attempt(&mut lock(&self.inner.play), &attempt.track);
-                    if let Some(next) = next {
-                        attempt = next;
-                        continue;
-                    }
+                if (worth_retrying(e) || matches!(e, Error::Offline))
+                    && let Some(next) = self.next_attempt(&mut p, &attempt.track)
+                {
+                    attempt = next;
+                    continue;
                 }
             }
-            // Read now: the listener may have moved the slider while they waited.
-            let from = lock(&self.inner.play).position_ms;
             // A failure here was announced already, so the player's report was handled.
             let loaded = self
-                .commit_load(attempt.token, entry, &attempt.track, prepared, from)
+                .commit_load(
+                    Claim::Recovery(attempt.recovery),
+                    entry,
+                    &attempt.track,
+                    prepared,
+                )
                 .await;
             if let Err(e) = loaded {
                 tracing::warn!(error = %e, "couldn't get over a player error");
             }
             return Ok(());
+        }
+    }
+
+    fn in_hand(&self, r: Recovery) -> bool {
+        lock(&self.inner.play).recovery == Some(r)
+    }
+
+    /// Ends what is being done about the trouble. This is the only place that does.
+    pub(crate) fn settle(&self, p: &mut PlayState, outcome: Outcome) -> Option<Recovery> {
+        let over = p.recovery.take()?;
+        self.inner.journal.add(outcome.as_str());
+        Some(over)
+    }
+
+    /// Takes the trouble in hand, in place of anything done about it before.
+    fn begin(&self, p: &mut PlayState, reloading: bool) -> Recovery {
+        p.recoveries += 1;
+        p.pace.steps = 0;
+        let r = Recovery {
+            id: p.recoveries,
+            reloading,
+        };
+        p.recovery = Some(r);
+        r
+    }
+
+    /// The broken song stays where it is until the listener presses Play, which loads it
+    /// again from there.
+    fn park(&self, p: &mut PlayState) {
+        self.unload(p);
+        p.loading = false;
+        p.resume_at = Some(p.position_ms);
+        p.state = PlaybackState::Paused;
+        self.emit(EngineEvent::PlaybackStateChanged {
+            state: PlaybackState::Paused,
+        });
+    }
+
+    /// The listener paused: nothing is tried behind their back.
+    pub(crate) fn pause_recovery(&self, p: &mut PlayState) {
+        if self.settle(p, Outcome::Paused).is_some_and(|r| r.reloading) {
+            self.park(p);
+        }
+    }
+
+    /// A place the player reports. When the song that is being loaded again turns out to
+    /// play, it is left alone.
+    pub(crate) fn sample_pace(&self, p: &mut PlayState, position_ms: u64) {
+        p.pace.sample(position_ms);
+        // One step may be a report from just before the trouble.
+        if p.pace.steps >= 2 && p.recovery.is_some_and(|r| r.reloading) {
+            self.settle(p, Outcome::CameBack);
+            p.loading = false;
+            p.state = PlaybackState::Playing;
+            self.emit(EngineEvent::PlaybackStateChanged {
+                state: PlaybackState::Playing,
+            });
         }
     }
 
@@ -143,18 +363,28 @@ impl Engine {
         short && (!again || self.inner.media.recent_problem().is_some())
     }
 
-    fn next_attempt(&self, p: &mut crate::PlayState, track: &TrackId) -> Option<Attempt> {
+    /// The next try, if there is one left. What the player says from here on is about the
+    /// broken stream.
+    fn next_attempt(&self, p: &mut PlayState, track: &TrackId) -> Option<Attempt> {
         let n = usize::from(p.retries);
         if n >= self.tries(track) {
             return None;
         }
+        let wait = *RECOVERY_DELAYS.get(n)?;
         p.retries += 1;
         p.recovering_from = p.position_ms;
+        p.loading = true;
+        p.heard.interrupted();
+        if p.state != PlaybackState::Buffering {
+            p.state = PlaybackState::Buffering;
+            self.emit(EngineEvent::PlaybackStateChanged {
+                state: PlaybackState::Buffering,
+            });
+        }
         Some(Attempt {
-            // Same intent, so no new generation: a skip meanwhile supersedes it.
-            token: self.token(p),
+            recovery: self.begin(p, true),
             track: track.clone(),
-            wait: *RECOVERY_DELAYS.get(n)?,
+            wait,
         })
     }
 
