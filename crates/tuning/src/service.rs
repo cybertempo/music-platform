@@ -277,6 +277,11 @@ impl<H: Host> Service<H> {
             let mut s = self.lock();
             let (profiles, filters) = (s.profiles.clone(), s.filters());
             let out = f(&mut s)?;
+            // Neither makes sense on a speaker, however the output became one.
+            if !s.on_ears() {
+                s.check = None;
+                s.safety.stopped();
+            }
             if s.profiles != profiles {
                 self.host.save(&s.profiles);
             }

@@ -9,12 +9,13 @@ use std::time::Duration;
 use std::sync::Arc;
 
 use music_core::{
-    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Continuation, EngineEvent, Error, Feature,
-    MusicSource, Page, PlaybackState, Playlist, PlaylistId, Result, SearchItem, SearchQuery, Shelf,
-    SourceId, Track, TrackId,
+    AlbumDetails, AlbumId, ArtistDetails, ArtistId, Continuation, Error, Feature, MusicSource,
+    Page, PlaybackState, PlayerCommand, Playlist, PlaylistId, Result, SearchItem, SearchQuery,
+    Shelf, SourceId, Track, TrackId,
 };
 
-use crate::{Engine, ShuffleMode, lock};
+use crate::steps::Plan;
+use crate::{Advance, Engine, ShuffleMode, lock};
 
 /// A slow source must not hold up the others' results.
 pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -24,6 +25,8 @@ pub const RESTART_THRESHOLD_MS: u64 = 3_000;
 
 /// How long one album, artist or playlist page may take before we give up.
 pub const BROWSE_TIMEOUT: Duration = Duration::from_secs(20);
+/// All pages of one album or playlist together. What has arrived by then is shown.
+pub const COLLECTION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Most tracks read for one album or playlist. Bounds memory and time for huge
 /// playlists; the rest can be loaded on demand later.
@@ -145,11 +148,20 @@ impl Engine {
         if ids.is_empty() {
             return Err(Error::invalid("nothing to play"));
         }
-        let start_id = ids.get(start).unwrap_or(&ids[0]).clone();
+        let start = if start < ids.len() { start } else { 0 };
+        let request = self.request();
         let mut tracks = Vec::with_capacity(ids.len());
-        for id in ids {
+        // Which of `tracks` to start with. A place in the list, not an ID: the same song
+        // can be in it twice. If that one can't be found, it's the next one that can.
+        let mut first = None;
+        for (i, id) in ids.iter().enumerate() {
             match self.track(id).await {
-                Ok(t) => tracks.push(t),
+                Ok(t) => {
+                    if i >= start && first.is_none() {
+                        first = Some(tracks.len());
+                    }
+                    tracks.push(t);
+                }
                 Err(e) => tracing::warn!(track = %id, error = %e, "left out of the queue"),
             }
         }
@@ -158,17 +170,18 @@ impl Engine {
                 what: "any of these tracks".into(),
             });
         }
-        // One queue edit that never restarts playback by itself: a separate
-        // "current changed, play it" here raced the explicit play below, and the
-        // first song could win over the one that was tapped.
-        let (first, rev) = {
+        // One queue edit that claims playback too: a separate "current changed, play it"
+        // here raced the explicit play, and the first song could win over the one that was
+        // tapped.
+        let turn = {
             let mut q = lock(&self.inner.queue);
+            if !self.is_latest(request) {
+                return Ok(()); // The listener chose something else meanwhile.
+            }
             let shuffle = q.snapshot().shuffle;
             q.clear(None)?;
-            let entries = q.append(tracks.clone());
-            let first = tracks
-                .iter()
-                .position(|t| t.id == start_id)
+            let entries = q.append(tracks);
+            let first = first
                 .and_then(|i| entries.get(i))
                 .or(entries.first())
                 .copied()
@@ -178,28 +191,33 @@ impl Engine {
             if shuffle != ShuffleMode::Off {
                 q.set_shuffle(None, shuffle, crate::now_unix_ms())?;
             }
-            (first, q.revision())
+            self.claim(&mut q, first, request)?
         };
-        self.emit(EngineEvent::QueueUpdated { revision: rev });
-        self.play_entry(first, 0).await
+        self.load(turn).await
     }
 
     /// Restarts the song after a few seconds of play, otherwise goes to the previous
     /// entry (or restarts when there is none).
     pub async fn previous(&self) -> Result<()> {
-        let (state, position) = {
-            let p = lock(&self.inner.play);
-            (p.state, p.position_ms)
-        };
-        let prev = lock(&self.inner.queue).peek_previous();
-        match prev {
-            Some(e) if position <= RESTART_THRESHOLD_MS || state == PlaybackState::Idle => {
-                self.play_entry(e, 0).await
+        let decision = self.decide(|q, p| match q.peek_previous() {
+            Some(entry)
+                if p.position_ms <= RESTART_THRESHOLD_MS || p.state == PlaybackState::Idle =>
+            {
+                let r = p.request();
+                p.land(r);
+                Some(Plan::Follow(Advance::RestorePrevious {
+                    entry: Some(entry),
+                    position_ms: 0,
+                }))
             }
             _ => {
-                self.seek(0);
-                Ok(())
+                self.send(PlayerCommand::Seek { position_ms: 0 });
+                None
             }
+        });
+        match decision {
+            Some(d) => self.carry_out(d).await,
+            None => Ok(()),
         }
     }
 }
@@ -221,8 +239,10 @@ impl Engine {
         let src = self.source_for(id.source())?;
         let mut details = timed(src.album(id)).await?;
         let mut next = details.tracks.next.take();
+        let mut pages = Pages::new();
         while let Some(token) = next {
-            if details.tracks.items.len() >= MAX_COLLECTION_TRACKS {
+            let enough = details.tracks.items.len() >= MAX_COLLECTION_TRACKS;
+            if enough || !pages.goes_on(details.tracks.items.len(), &token) {
                 details.tracks.next = Some(token);
                 break;
             }
@@ -247,19 +267,7 @@ impl Engine {
     pub async fn playlist(&self, id: &PlaylistId) -> Result<PlaylistView> {
         let src = self.source_for(id.source())?;
         let playlist = timed(src.playlist(id)).await?;
-        let mut tracks = Vec::new();
-        let mut next: Option<Continuation> = None;
-        let truncated = loop {
-            let page = timed(src.playlist_tracks(id, next.as_ref())).await?;
-            tracks.extend(page.items);
-            match page.next {
-                Some(_) if tracks.len() >= MAX_COLLECTION_TRACKS => break true,
-                Some(token) => next = Some(token),
-                None => break false,
-            }
-        };
-        let truncated = truncated || tracks.len() > MAX_COLLECTION_TRACKS;
-        tracks.truncate(MAX_COLLECTION_TRACKS);
+        let (tracks, truncated) = playlist_songs(src.as_ref(), id, MAX_COLLECTION_TRACKS).await?;
         self.remember(&tracks);
         Ok(PlaylistView {
             playlist,
@@ -267,6 +275,74 @@ impl Engine {
             truncated,
         })
     }
+}
+
+/// Whether the pages of a list get anywhere. A source can keep answering with a next page
+/// and never finish, so a list ends when a page comes round again, when a few in a row
+/// bring nothing new, or when it has taken [`COLLECTION_TIMEOUT`].
+struct Pages {
+    seen: std::collections::HashSet<String>,
+    started: tokio::time::Instant,
+    items: usize,
+    without_news: usize,
+}
+
+/// Empty pages in a row before a list is taken to be stuck. One or two do happen, when all
+/// songs on a page were removed.
+const MAX_EMPTY_PAGES: usize = 3;
+
+impl Pages {
+    fn new() -> Self {
+        Self {
+            seen: Default::default(),
+            started: tokio::time::Instant::now(),
+            items: 0,
+            without_news: 0,
+        }
+    }
+
+    /// Whether to fetch the page behind `token`, with `items` there so far.
+    fn goes_on(&mut self, items: usize, token: &Continuation) -> bool {
+        self.without_news = if items > self.items {
+            0
+        } else {
+            self.without_news + 1
+        };
+        self.items = items;
+        self.seen.insert(token.0.clone())
+            && self.without_news < MAX_EMPTY_PAGES
+            && self.started.elapsed() < COLLECTION_TIMEOUT
+    }
+}
+
+/// The songs of a playlist, up to `max`, and whether some are missing. Fails, so it can be
+/// tried again, if the source kept the list going without giving a single song.
+pub(crate) async fn playlist_songs(
+    src: &dyn MusicSource,
+    id: &PlaylistId,
+    max: usize,
+) -> Result<(Vec<Track>, bool)> {
+    let mut tracks = Vec::new();
+    let mut next: Option<Continuation> = None;
+    let mut pages = Pages::new();
+    loop {
+        let page = timed(src.playlist_tracks(id, next.as_ref())).await?;
+        tracks.extend(page.items);
+        let Some(token) = page.next else { break };
+        if tracks.len() >= max || !pages.goes_on(tracks.len(), &token) {
+            if tracks.is_empty() {
+                return Err(Error::Network {
+                    message: "the source never sent the playlist's songs".into(),
+                });
+            }
+            tracks.truncate(max);
+            return Ok((tracks, true));
+        }
+        next = Some(token);
+    }
+    let truncated = tracks.len() > max;
+    tracks.truncate(max);
+    Ok((tracks, truncated))
 }
 
 /// Runs one source call with [`BROWSE_TIMEOUT`].

@@ -1133,21 +1133,53 @@ fn user_version(conn: &Connection) -> Result<u32> {
 
 /// Copies an older library to `<file>.v<N>.bak` before it is upgraded, so a
 /// failed or faulty migration never costs the listener their library. One copy
-/// per old version is kept; a new database needs none.
+/// per old version is kept; a new database needs none. An earlier copy is replaced
+/// only once the new one is complete and checked.
 fn backup_before_upgrade(conn: &Connection, path: &Path) -> Result<()> {
     let current = user_version(conn)?;
     if current == 0 || current >= schema::LATEST {
         return Ok(());
     }
-    let mut name = path.as_os_str().to_owned();
-    name.push(format!(".v{current}.bak"));
-    let backup = std::path::PathBuf::from(name);
-    if backup.exists() {
-        std::fs::remove_file(&backup)?;
+    let named = |end: &str| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".v{current}.{end}"));
+        std::path::PathBuf::from(name)
+    };
+    let (backup, unfinished) = (named("bak"), named("bak.tmp"));
+    if unfinished.exists() {
+        std::fs::remove_file(&unfinished)?;
     }
-    conn.execute("VACUUM INTO ?1", params![backup.to_string_lossy()])
-        .map_err(db)?;
+    let written = conn
+        .execute("VACUUM INTO ?1", params![unfinished.to_string_lossy()])
+        .map_err(db)
+        .and_then(|_| check_backup(&unfinished, current))
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&unfinished)?
+                .sync_all()?;
+            Ok(std::fs::rename(&unfinished, &backup)?)
+        });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&unfinished);
+    }
+    written?;
     tracing::info!(from = current, "library backed up before upgrading");
+    Ok(())
+}
+
+/// Fails unless the copy at `path` is a whole library at `version`.
+fn check_backup(path: &Path, version: u32) -> Result<()> {
+    let copy = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(db)?;
+    let state: String = copy
+        .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
+        .map_err(db)?;
+    if state != "ok" || user_version(&copy)? != version {
+        return Err(Error::internal(format!(
+            "the library's backup is damaged: {state}"
+        )));
+    }
     Ok(())
 }
 
@@ -1399,6 +1431,40 @@ mod upgrade_tests {
             ],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_failed_backup_keeps_the_one_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        first_schema_library(&path);
+        let backup = dir.path().join("library.db.v1.bak");
+        std::fs::copy(&path, &backup).unwrap();
+        // What a backup that was cut off left behind doesn't get in the way.
+        std::fs::write(dir.path().join("library.db.v1.bak.tmp"), b"half").unwrap();
+        let before = std::fs::read(&backup).unwrap();
+        let files = || {
+            let mut names: Vec<_> = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|e| e.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("BEGIN IMMEDIATE").unwrap(); // VACUUM fails in a transaction.
+            assert!(backup_before_upgrade(&c, &path).is_err());
+        }
+        assert_eq!(std::fs::read(&backup).unwrap(), before);
+        assert_eq!(files(), ["library.db", "library.db.v1.bak"]);
+
+        // The real upgrade replaces it with a whole copy.
+        std::fs::write(&backup, b"an old one").unwrap();
+        Library::open(&path, "device").unwrap();
+        check_backup(&backup, 1).unwrap();
+        assert!(files().iter().all(|f| !f.ends_with(".tmp")));
+        assert!(check_backup(&backup, 2).is_err());
     }
 
     #[test]

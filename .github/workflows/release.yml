@@ -40,6 +40,9 @@ jobs:
   prepare:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       version: ${{ steps.v.outputs.version }}
       number: ${{ steps.v.outputs.number }}
@@ -56,6 +59,20 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "number=${VERSION%%-*}" >> "$GITHUB_OUTPUT"
           [[ "$VERSION" == *-* ]] && echo "prerelease=true" >> "$GITHUB_OUTPUT" || echo "prerelease=false" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      # Phones refuse an update with a lower build number, see the script.
+      - name: Versions and build numbers grow together
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | "\(.tag_name) \(.published_at)"' > "$RUNNER_TEMP/releases"
+          .github/scripts/check-release-order.sh "$VERSION" "$created" < "$RUNNER_TEMP/releases"
 
   # Nothing ships unless the tests pass on exactly this commit.
   tests:
@@ -90,7 +107,8 @@ jobs:
         shell: bash
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
-      # Android versionCode must always grow; this workflow's run number does.
+      # Android versionCode must always grow; this workflow's run number does, and
+      # check-release-order.sh keeps the versions in step with it.
       BUILD_ARGS: >-
         --release
         --build-name=${{ needs.prepare.outputs.number }}
@@ -190,6 +208,7 @@ jobs:
     needs: [prepare, build, sign-android]
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
       id-token: write
       attestations: write
@@ -202,6 +221,21 @@ jobs:
           pattern: "{build-macos,build-windows,signed-android}"
           path: dist
           merge-multiple: true
+      # Again: this job may run long after the first check, or be started again on its own.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: repo
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Versions and build numbers grow together
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft | not) | "\(.tag_name) \(.published_at)"' > "$RUNNER_TEMP/releases"
+          repo/.github/scripts/check-release-order.sh "$VERSION" "$created" < "$RUNNER_TEMP/releases"
       - name: Checksums
         working-directory: dist
         run: |
