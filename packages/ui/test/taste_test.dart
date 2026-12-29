@@ -64,10 +64,11 @@ void main() {
     FakeAppApi api, {
     double scale = 1,
     double width = 384,
+    double height = 845,
   }) async {
     addTearDown(api.dispose);
     t.view.devicePixelRatio = 1;
-    t.view.physicalSize = Size(width, 845);
+    t.view.physicalSize = Size(width, height);
     addTearDown(t.view.reset);
     await t.pumpWidget(
       MaterialApp(
@@ -228,9 +229,21 @@ void main() {
       expect(find.text('Home'), findsOneWidget);
     },
   );
-  for (final width in [320.0, 1120.0]) {
-    testWidgets('large type setup $width', (t) async {
-      await launch(t, FakeAppApi()..startTasteSetup(), scale: 2, width: width);
+  for (final (width, height, scale) in [
+    (320.0, 845.0, 2.0),
+    (360.0, 640.0, 1.0),
+    (360.0, 640.0, 2.0),
+    (384.0, 845.0, 2.0),
+    (1120.0, 845.0, 2.0),
+  ]) {
+    testWidgets('setup $width x $height at scale $scale', (t) async {
+      await launch(
+        t,
+        FakeAppApi()..startTasteSetup(),
+        scale: scale,
+        width: width,
+        height: height,
+      );
       await tap(t, 'Next');
       expect(find.text('Done'), findsOneWidget);
       await tap(t, 'Done');
