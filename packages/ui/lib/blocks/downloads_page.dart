@@ -22,7 +22,7 @@ Widget downloadsPage(BuildContext c, Luma l) => watch(
           top(c, 'Downloads', settings: l),
           const SizedBox(height: LumaTokens.headingGap),
           if (tiles.isEmpty)
-            const Text('Tap Download on a song to save it here.'),
+            const Text('Tap Save offline on a song to save it here.'),
         ],
         count: (tiles.length / cols).ceil(),
         row: (ctx, index) => Padding(
@@ -107,7 +107,7 @@ Widget downloadsPage(BuildContext c, Luma l) => watch(
                         ),
                         Text(
                           t.total == 0
-                              ? 'Tap Download on a song to save it here.'
+                              ? 'Tap Save offline on a song to save it here.'
                               : t.ready == t.total
                               ? (t.total == 1 ? '1 song' : '${t.total} songs')
                               : '${t.ready} of ${t.total} ready',

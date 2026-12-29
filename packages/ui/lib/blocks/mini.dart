@@ -4,8 +4,6 @@ Widget mini(BuildContext c, Luma l) => watch(l.api.playback, (p) {
   final track = p.track;
   if (track == null) return const SizedBox.shrink();
   final error = p.status == Status.error;
-  final busy = p.status == Status.loading || p.status == Status.buffering;
-  final playing = p.status == Status.playing;
   final info = [
     ?track.romanizedTitle,
     ...track.artists.map((a) => a.name),
@@ -28,7 +26,12 @@ Widget mini(BuildContext c, Luma l) => watch(l.api.playback, (p) {
                       padding: EdgeInsets.only(left: c.tokens.spaceS),
                       child: Row(
                         children: [
-                          _artwork(c, l, track, LumaTokens.miniCoverSize),
+                          l.parts.artwork(
+                            c,
+                            l,
+                            track,
+                            LumaTokens.miniCoverSize,
+                          ),
                           SizedBox(width: c.tokens.spaceM),
                           Expanded(
                             child: MediaQuery.withClampedTextScaling(
@@ -73,39 +76,13 @@ Widget mini(BuildContext c, Luma l) => watch(l.api.playback, (p) {
                     ),
                   ),
                 ),
-                if (error)
-                  action('Retry', Icons.refresh, () => _retry(c, l, p))
-                else ...[
-                  if (busy)
-                    SizedBox.square(
-                      dimension: 48,
-                      child: Center(
-                        child: SizedBox.square(
-                          dimension: c.tokens.spinnerSize,
-                          child: CircularProgressIndicator(
-                            semanticsLabel: _displayLabel(p.status.name),
-                            strokeWidth: c.tokens.spinnerStroke,
-                          ),
-                        ),
-                      ),
-                    )
-                  else
-                    action(
-                      playing ? 'Pause' : 'Play',
-                      playing ? Icons.pause : Icons.play_arrow,
-                      () => send(
-                        c,
-                        playing
-                            ? l.cmd.pause(commandId: l.id)
-                            : l.cmd.resume(commandId: l.id),
-                      ),
-                    ),
+                l.parts.playButton(c, l, p, compact: true),
+                if (!error)
                   action(
                     'Next',
                     Icons.skip_next,
                     () => send(c, l.cmd.next(commandId: l.id)),
                   ),
-                ],
               ],
             ),
           ),

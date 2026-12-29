@@ -385,6 +385,14 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Play fallback playlist'));
     await t.pumpAndSettle();
+    final revision = f.queue.current.revision;
+    await f.commands.setShuffle(
+      commandId: 'during-picker',
+      expectedRevision: revision,
+      mode: Shuffle.tracks,
+    );
+    await t.pumpAndSettle();
+    expect(f.queue.current.revision, greaterThan(revision));
     await t.tap(find.text('Slow mornings'));
     await t.pumpAndSettle();
     expect(f.queue.current.playlistId, 'slow');

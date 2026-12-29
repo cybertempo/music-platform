@@ -27,8 +27,19 @@ class _PositionState extends State<_Position>
   int? ackAt;
   bool pending = false;
   int generation = 0;
+  VoidCallback? stopClock;
   void sync() {
-    if (widget.p.status == Status.playing) {
+    final playing = widget.p.status == Status.playing;
+    if (playing && widget.compact) {
+      stopClock ??= Stream<int>.periodic(
+        const Duration(seconds: 1),
+        (i) => i,
+      ).listen((_) => setState(() {})).cancel;
+    } else {
+      stopClock?.call();
+      stopClock = null;
+    }
+    if (playing && !widget.compact) {
       if (!ticker.isActive) {
         last = Duration.zero;
         ticker.start();
@@ -59,6 +70,7 @@ class _PositionState extends State<_Position>
 
   @override
   void dispose() {
+    stopClock?.call();
     ticker.dispose();
     super.dispose();
   }

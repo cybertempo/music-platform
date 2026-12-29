@@ -375,7 +375,7 @@ class _TuningState extends State<_TuningPanel> with WidgetsBindingObserver {
                       ),
                       SizedBox(height: c.tokens.spaceS),
                       Text(
-                        "Xendale can't switch the mode. Change it on your earbuds, then pick the same one here. Each mode keeps its own tuning.",
+                        "$appName can't switch the mode. Change it on your earbuds, then pick the same one here. Each mode keeps its own tuning.",
                         style: c.detail,
                       ),
                     ],

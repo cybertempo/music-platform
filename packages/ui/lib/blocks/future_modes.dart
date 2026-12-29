@@ -57,6 +57,9 @@ Widget futureModes(BuildContext c, Luma l) => watch(
               MediaQuery.sizeOf(c).width >= c.tokens.desktop)
             Card(
               child: ListTile(
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: c.tokens.spaceL,
+                ),
                 leading: const Icon(Icons.graphic_eq),
                 title: Text(row.key),
                 subtitle: Text(

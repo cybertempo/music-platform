@@ -259,18 +259,23 @@ class _ShellState extends State<LumaShell> {
                           Icon(icon, size: LumaTokens.phoneTabIconSize),
                           const SizedBox(height: 4),
                           Flexible(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textScaler: scaler,
-                                style: TextStyle(
-                                  fontSize: LumaTokens.phoneTabTextSize,
-                                  color: tab == slot
-                                      ? c.colors.primary
-                                      : c.colors.onSurfaceVariant,
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: c.tokens.spaceXs,
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textScaler: scaler,
+                                  style: TextStyle(
+                                    fontSize: LumaTokens.phoneTabTextSize,
+                                    color: tab == slot
+                                        ? c.colors.primary
+                                        : c.colors.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
                             ),

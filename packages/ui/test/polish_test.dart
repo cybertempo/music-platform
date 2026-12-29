@@ -14,12 +14,14 @@ class _Fixed<T> implements Read<T> {
 }
 
 class _LongTitle extends FakeAppApi {
+  _LongTitle({this.playing = false});
+  final bool playing;
   @override
   late final Read<Playback> playback = _Fixed((
-    status: Status.paused,
+    status: playing ? Status.playing : Status.paused,
     entryId: 'test',
     positionMs: 85000,
-    sampledAt: 0,
+    sampledAt: playing ? DateTime.now().millisecondsSinceEpoch : 0,
     durationMs: 224000,
     volume: 80,
     outputRouteName: 'This device',
@@ -73,9 +75,11 @@ void main() {
     Size size = const Size(384, 845),
     double scale = 1,
     bool long = false,
+    bool playing = false,
+    Parts parts = const Parts(),
     bool motion = true,
   }) async {
-    f = long ? _LongTitle() : FakeAppApi();
+    f = long || playing ? _LongTitle(playing: playing) : FakeAppApi();
     addTearDown(f.dispose);
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = size;
@@ -85,6 +89,7 @@ void main() {
       (h) => long
           ? Image.asset('assets/cover1.jpg', fit: BoxFit.cover)
           : const SizedBox(),
+      parts: parts,
     );
     await t.pumpWidget(
       MaterialApp(
@@ -104,7 +109,11 @@ void main() {
         ),
       ),
     );
-    await t.pumpAndSettle();
+    await t.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 5),
+    );
   }
 
   Future<void> tap(WidgetTester t, Finder finder) async {
@@ -136,6 +145,68 @@ void main() {
     await t.pumpAndSettle();
     expect(find.byTooltip('More options'), findsOneWidget);
   }
+
+  testWidgets('mini player respects replacement artwork and play button', (
+    t,
+  ) async {
+    await mount(
+      t,
+      parts: Parts(
+        artwork: (c, l, track, size) => const Text('art'),
+        playButton: (c, l, p, {bool compact = false}) =>
+            Text(compact ? 'compact' : 'full'),
+      ),
+    );
+    expect(find.text('compact'), findsOneWidget);
+    expect(find.text('art'), findsWidgets);
+  });
+
+  testWidgets('Home settles between compact progress ticks while playing', (
+    t,
+  ) async {
+    await mount(t, playing: true);
+    expect(find.byTooltip('Pause'), findsOneWidget);
+    await t.pump(const Duration(seconds: 1));
+    expect(t.binding.hasScheduledFrame, isFalse);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('song menu keeps text and icons inside the page margins', (
+    t,
+  ) async {
+    await mount(t);
+    await open(t);
+    await tap(t, find.byTooltip('More options'));
+    for (final type in [Icon, Text]) {
+      final items = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(type),
+      );
+      expect(items, findsWidgets);
+      for (final e in items.evaluate()) {
+        final rect = t.getRect(find.byWidget(e.widget));
+        expect(rect.left, greaterThanOrEqualTo(20));
+        expect(rect.right, lessThanOrEqualTo(364));
+      }
+    }
+    await expectLater(
+      find.byType(Overlay).first,
+      matchesGoldenFile('goldens/song-menu-phone-dark.png'),
+    );
+  }, tags: ['golden']);
+
+  testWidgets('Settings end with crash reports', (t) async {
+    await mount(t);
+    f.setCrashes(['Closed unexpectedly']);
+    await tap(t, find.byTooltip('Settings'));
+    await t.drag(find.byType(ListView).first, const Offset(0, -1500));
+    await t.pumpAndSettle();
+    expect(find.text('Crash reports').hitTestable(), findsOneWidget);
+    await expectLater(
+      find.byType(Overlay).first,
+      matchesGoldenFile('goldens/settings-end-phone-dark.png'),
+    );
+  }, tags: ['golden']);
 
   testWidgets('one back history restores settings and returns tabs to Home', (
     t,
@@ -359,6 +430,11 @@ void main() {
     t,
   ) async {
     await mount(t, scale: 2);
+    final label = t.renderObject<RenderBox>(find.text('Downloads').last);
+    expect(
+      label.localToGlobal(label.size.topRight(Offset.zero)).dx,
+      lessThanOrEqualTo(380.01),
+    );
     for (final name in ['Home', 'Search', 'Queue', 'Library', 'Downloads']) {
       await tap(t, find.text(name).last);
       expect(find.byTooltip('Settings'), findsOneWidget);
