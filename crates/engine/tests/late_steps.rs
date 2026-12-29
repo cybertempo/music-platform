@@ -735,3 +735,304 @@ async fn play_starts_the_last_song_again_when_the_radio_after_it_was_dropped() {
     let again = |c: &PlayerCommand| matches!(c, PlayerCommand::Load { entry: e, start_ms: 0, .. } if *e == entry);
     assert!(a.sent.iter().any(again), "{:?}", a.sent);
 }
+
+async fn hold_retry(a: &mut App) -> tokio::task::JoinHandle<()> {
+    a.play(&["a", "b"]).await;
+    let entry = a.current();
+    a.e.on_player_event(PlayerEvent::Position {
+        entry,
+        position_ms: 12000,
+        sampled_at_unix_ms: 1000,
+    })
+    .await
+    .unwrap();
+    a.settle().await;
+    a.sent.clear();
+    a.gate.close(&["a"]);
+    let e = a.e.clone();
+    let job = tokio::spawn(async move {
+        e.on_player_event(PlayerEvent::Error {
+            entry: Some(entry),
+            kind: PlayerErrorKind::Network,
+            message: "temporary".into(),
+        })
+        .await
+        .unwrap();
+    });
+    a.blocked().await;
+    job
+}
+
+#[tokio::test]
+async fn aborted_recovery_does_not_stay_buffering() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut app) = app();
+    let job = hold_retry(&mut app).await;
+    let entry = app.current();
+    job.abort();
+    assert!(job.await.unwrap_err().is_cancelled());
+    app.gate.open();
+    app.settle().await;
+    assert_eq!(app.current(), entry);
+    assert_eq!(app.e.playback_state(), PlaybackState::Paused);
+}
+
+#[tokio::test]
+async fn end_while_retry_waits_is_not_lost_when_retry_is_cancelled_by_progress() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut app) = app();
+    app.play(&["a", "b"]).await;
+    app.settle().await;
+    let entry = app.current();
+    app.report(PlayerEvent::Position {
+        entry,
+        position_ms: 12_000,
+        sampled_at_unix_ms: 1_000,
+    })
+    .await;
+    app.gate.close(&["a"]);
+    let engine = app.e.clone();
+    let job = tokio::spawn(async move {
+        engine
+            .on_player_event(PlayerEvent::Error {
+                entry: Some(entry),
+                kind: PlayerErrorKind::Network,
+                message: "temporary".into(),
+            })
+            .await
+            .unwrap();
+    });
+    app.blocked().await;
+    app.report(PlayerEvent::Ended { entry }).await;
+    for position_ms in [58_000, 59_000] {
+        app.report(PlayerEvent::Position {
+            entry,
+            position_ms,
+            sampled_at_unix_ms: position_ms,
+        })
+        .await;
+    }
+    app.gate.open();
+    job.await.unwrap();
+    app.settle().await;
+    assert_eq!(app.current(), app.entry("b"));
+}
+
+/// An error that doesn't stop the music is only watched. That can be dropped too.
+#[tokio::test]
+async fn an_error_after_a_dropped_watch_is_still_handled() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut a) = app();
+    a.play(&["a", "b"]).await;
+    a.settle().await;
+    let entry = a.current();
+    let playing = PlayerEvent::State {
+        entry: Some(entry),
+        state: PlaybackState::Playing,
+    };
+    a.report(playing).await;
+    a.report(at(entry, 1_000)).await;
+    a.report(at(entry, 2_000)).await;
+    let e = a.e.clone();
+    let event = broken(entry);
+    let watch = tokio::spawn(async move { e.on_player_event(event).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    watch.abort();
+    let _ = watch.await;
+    assert_eq!(a.e.playback_state(), PlaybackState::Playing);
+    // The music has stopped by now.
+    tokio::time::sleep(Duration::from_millis(1_600)).await;
+    a.sent.clear();
+    a.report(broken(entry)).await;
+    a.settle().await;
+    assert_eq!(a.starts(), [2_000]);
+}
+
+/// The song ends while it is loaded again. Where the player was tells which end it was.
+#[tokio::test]
+async fn an_end_during_a_retry_counts_only_at_the_end_of_the_song() {
+    let _alone = ALONE.lock().await;
+    for (place, late, next) in [
+        // The buffer lasted to the end.
+        (239_000, None, true),
+        (100_000, Some(239_000), true),
+        // The broken stream gave up.
+        (100_000, None, false),
+        (235_000, None, false),
+        (100_000, Some(101_000), false),
+    ] {
+        let (_dir, mut a) = app();
+        a.play(&["a", "b"]).await;
+        a.settle().await;
+        let entry = a.current();
+        let length = PlayerEvent::Duration {
+            entry,
+            duration_ms: 240_000,
+        };
+        a.report(length).await;
+        a.report(at(entry, place)).await;
+        a.gate.close(&["a"]);
+        let e = a.e.clone();
+        let event = broken(entry);
+        tokio::spawn(async move { e.on_player_event(event).await });
+        a.blocked().await;
+        a.sent.clear();
+        let e = a.e.clone();
+        let reports = tokio::spawn(async move {
+            let event = PlayerEvent::Ended { entry };
+            e.on_player_event(event).await.unwrap();
+            if let Some(place) = late {
+                let event = at(entry, place);
+                e.on_player_event(event).await.unwrap();
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        a.gate.open();
+        reports.await.unwrap();
+        tokio::time::sleep(Duration::from_millis(2_300)).await;
+        a.settle().await;
+        let about = format!("at {place}, then {late:?}");
+        assert_eq!(a.now(), if next { "b" } else { "a" }, "{about}");
+        assert_eq!(a.heard(), Some((a.current(), true)), "{about}");
+        let from = if next { 0 } else { late.unwrap_or(place) };
+        assert_eq!(a.starts(), [from], "{about}");
+    }
+}
+
+fn at(entry: QueueEntryId, position_ms: u64) -> PlayerEvent {
+    PlayerEvent::Position {
+        entry,
+        position_ms,
+        sampled_at_unix_ms: position_ms,
+    }
+}
+
+fn broken(entry: QueueEntryId) -> PlayerEvent {
+    PlayerEvent::Error {
+        entry: Some(entry),
+        kind: PlayerErrorKind::Network,
+        message: "cut".into(),
+    }
+}
+
+impl App {
+    async fn report(&self, event: PlayerEvent) {
+        self.e.on_player_event(event).await.unwrap();
+    }
+
+    fn starts(&self) -> Vec<u64> {
+        let start = |c: &PlayerCommand| match c {
+            PlayerCommand::Load { start_ms, .. } => Some(*start_ms),
+            _ => None,
+        };
+        self.sent.iter().filter_map(start).collect()
+    }
+}
+
+/// Next, while the song is being loaded again, has to fetch radio, and that is dropped.
+#[tokio::test]
+async fn next_into_radio_from_a_broken_song_dropped() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut a) = app();
+    let job = hold_retry_one(&mut a).await;
+    let e = a.e.clone();
+    a.gate.close(&["a", "radio"]);
+    let next = tokio::spawn(async move { e.next().await });
+    a.blocked().await;
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    next.abort();
+    let _ = next.await;
+    a.gate.open();
+    let _ = job.await;
+    a.settle().await;
+    let s = a.e.playback_state();
+    assert!(
+        !matches!(s, PlaybackState::Loading | PlaybackState::Buffering),
+        "stuck in {s:?}"
+    );
+}
+
+async fn hold_retry_one(a: &mut App) -> tokio::task::JoinHandle<()> {
+    a.play(&["a"]).await;
+    a.e.edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Radio))
+        .unwrap();
+    a.gate.open();
+    a.settle().await;
+    // Empty the queue after `a` again, so that Next has to fetch.
+    let entries = a.e.queue_snapshot();
+    let cur = entries.current.unwrap();
+    for e in entries.entries.iter().filter(|e| e.id != cur) {
+        let id = e.id;
+        a.gate.close(&["radio"]);
+        let _ = a.e.edit_queue(|q| q.remove(None, id));
+    }
+    a.gate.close(&["a", "radio"]);
+    let e = a.e.clone();
+    let job = tokio::spawn(async move {
+        let _ = e.on_player_event(broken(cur)).await;
+    });
+    a.blocked().await;
+    job
+}
+
+/// The network drops 9 s before the end. The player says error, then "completed".
+#[tokio::test]
+async fn a_stream_that_breaks_near_the_end_is_not_the_end() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut a) = app();
+    a.play(&["a", "b"]).await;
+    a.settle().await;
+    let entry = a.current();
+    a.report(PlayerEvent::Duration {
+        entry,
+        duration_ms: 240_000,
+    })
+    .await;
+    a.report(at(entry, 231_000)).await;
+    a.sent.clear();
+    let e = a.e.clone();
+    let job = tokio::spawn(async move {
+        e.on_player_event(broken(entry)).await.unwrap();
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    a.report(PlayerEvent::Ended { entry }).await;
+    job.await.unwrap();
+    a.settle().await;
+    assert_eq!(
+        (a.now().as_str(), a.starts()),
+        ("a", vec![231_000]),
+        "the last 9 s are lost"
+    );
+}
+
+/// Seek back during a retry; then what the player had said before arrives.
+#[tokio::test]
+async fn a_seek_during_a_retry_survives_late_reports() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut a) = app();
+    a.play(&["a", "b"]).await;
+    a.settle().await;
+    let entry = a.current();
+    a.report(PlayerEvent::Duration {
+        entry,
+        duration_ms: 240_000,
+    })
+    .await;
+    a.report(at(entry, 230_000)).await;
+    a.gate.close(&["a"]);
+    a.sent.clear();
+    let e = a.e.clone();
+    tokio::spawn(async move { e.on_player_event(broken(entry)).await });
+    a.blocked().await;
+    a.e.seek(30_000);
+    a.report(at(entry, 238_000)).await;
+    a.report(PlayerEvent::Ended { entry }).await;
+    a.gate.open();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    a.settle().await;
+    assert_eq!(
+        (a.now().as_str(), a.starts()),
+        ("a", vec![30_000]),
+        "the listener went back to 0:30"
+    );
+}

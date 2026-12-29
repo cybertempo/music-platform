@@ -81,8 +81,12 @@ impl Drop for Unfinished<'_> {
         let mut p = lock(&self.engine.inner.play);
         // Work that got to its end has cleared `loading`, or was replaced. A song the
         // player has already is none of its business, whatever happens to that since.
-        if p.generation != self.token.generation || !p.loading || p.loaded {
+        if p.generation != self.token.generation || !p.loading || p.plays_on() {
             return;
+        }
+        if self.engine.unload(&mut p) {
+            // A broken stream that was left for the next song.
+            self.engine.send(PlayerCommand::Pause);
         }
         p.generation += 1;
         p.loading = false;
@@ -99,6 +103,12 @@ impl Drop for Unfinished<'_> {
 }
 
 impl PlayState {
+    /// Whether the player has a song that plays, or that is being loaded again to do so.
+    /// Not a broken one the listener left while the next is fetched.
+    fn plays_on(&self) -> bool {
+        self.loaded && (!self.loading || self.recovery.is_some())
+    }
+
     pub(crate) fn request(&mut self) -> Request {
         self.asked += 1;
         Request(self.asked)
@@ -408,6 +418,7 @@ mod tests {
             let mut p = lock(&e.inner.play);
             p.loaded = true;
             p.wants_playing = true;
+            e.begin(&mut p, true);
         }
         drop(done);
         let p = lock(&e.inner.play);

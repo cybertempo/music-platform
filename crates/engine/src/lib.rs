@@ -63,6 +63,8 @@ struct PlayState {
     /// Numbers them.
     recoveries: u64,
     pace: trouble::Pace,
+    /// The player said the song ended while it was being loaded again.
+    ended_meanwhile: bool,
     /// Where the music was when the last of those tries began.
     recovering_from: u64,
     /// The length the player found, once it knows.
@@ -238,6 +240,7 @@ impl Engine {
                     recovery: None,
                     recoveries: 0,
                     pace: trouble::Pace::default(),
+                    ended_meanwhile: false,
                     recovering_from: 0,
                     duration_ms: None,
                     heard: Heard::default(),
@@ -581,12 +584,10 @@ impl Engine {
             .media
             .asset(Arc::downgrade(&self.inner.registry), id, &pref, stream)
             .await?;
-        let cached = tokio::spawn(async move { asset.save().await })
+        let (me, song) = (self.clone(), id.clone());
+        let (dest, bytes) = tokio::spawn(async move { me.copy_from_cache(&song, &asset).await })
             .await
-            .map_err(|e| Error::internal(e.to_string()))?
-            .map_err(media::cache_error)?;
-        let dest = self.saved_path(id, &cached);
-        let bytes = copy_whole(&cached, &dest).await?;
+            .map_err(|e| Error::internal(e.to_string()))??;
         let library = &self.inner.library;
         library.pin(&track, &music_library::PinReason::Manual)?;
         library.update_download(
@@ -597,12 +598,33 @@ impl Engine {
                 bytes,
                 format: Some(format),
                 failure: None,
-                // The cache checked length and checksum before publishing, and the
-                // copy's length matches.
+                // The copy has the checksum the cache noted.
                 verified: true,
             },
         )?;
         Ok(dest)
+    }
+
+    /// Fills `asset` and copies it to where `id` is saved. The copy is what is checked, not
+    /// the cached file: that can be damaged in between. If it was, it is repaired and copied
+    /// again. Returns where the song is and its length.
+    async fn copy_from_cache(
+        &self,
+        id: &TrackId,
+        asset: &music_cache::Asset,
+    ) -> Result<(std::path::PathBuf, u64)> {
+        for _ in 0..3 {
+            let cached = asset.save().await.map_err(media::cache_error)?;
+            let Some(sha) = asset.sha256().await else {
+                continue; // Found damaged just now.
+            };
+            let dest = self.saved_path(id, &cached);
+            if let Some(bytes) = copy_whole(&cached, &dest, sha).await? {
+                return Ok((dest, bytes));
+            }
+            tracing::warn!("a cached song changed while it was copied");
+        }
+        Err(Error::internal("the cached song keeps changing on disk"))
     }
 
     /// Why the library on disk couldn't be opened, if it couldn't. The engine then
@@ -716,8 +738,11 @@ impl Engine {
         let mut p = lock(&self.inner.play);
         p.heard.interrupted();
         if p.loaded && p.loading {
-            // The stream broke and is being loaded again; it starts there.
+            // The stream broke and is being loaded again; it starts there. Where the
+            // player was, or that it ended, says nothing any more.
             p.position_ms = position_ms;
+            p.pace = trouble::Pace::left();
+            p.ended_meanwhile = false;
         } else if !p.loaded && !p.loading && p.resume_at.is_some() {
             // Nothing is loaded. Play starts there.
             p.position_ms = position_ms;
@@ -988,13 +1013,13 @@ impl Engine {
                 position_ms,
                 sampled_at_unix_ms,
             } => {
-                let (heard, save) = {
+                let (heard, save, ended) = {
                     let q = lock(&self.inner.queue);
                     let mut p = lock(&self.inner.play);
                     if q.current().map(|e| e.id) != Some(entry) {
                         return Ok(());
                     }
-                    self.sample_pace(&mut p, position_ms);
+                    let ended = self.sample_pace(&mut p, position_ms);
                     if p.loading {
                         return Ok(());
                     }
@@ -1009,13 +1034,16 @@ impl Engine {
                     let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
                     // Taken here: by the time it is stored, the queue may have moved on.
                     let heard = heard_ms.and_then(|ms| Some((q.current()?.clone(), ms)));
-                    (heard, save)
+                    (heard, save, ended)
                 };
                 if let Some((entry, played_ms)) = heard {
                     self.record_listen(entry, played_ms);
                 }
                 if save {
                     self.save_session();
+                }
+                if ended {
+                    self.ended(entry).await?;
                 }
             }
             PlayerEvent::AdvancedTo { entry } => {
@@ -1036,22 +1064,7 @@ impl Engine {
                     p.duration_ms = Some(duration_ms);
                 }
             }
-            PlayerEvent::Ended { entry } if self.cut_off(entry) => {
-                self.recover_cut_off(entry).await?;
-            }
-            PlayerEvent::Ended { entry } => {
-                let decision = self.decide(|q, p| {
-                    // Only once, and not for a song that isn't the one playing any more.
-                    // While it is being loaded again, that was the broken stream.
-                    if !p.loaded || p.loading || q.current().map(|e| e.id) != Some(entry) {
-                        return None;
-                    }
-                    Some(after_end(q, p))
-                });
-                if let Some(d) = decision {
-                    self.carry_out(d).await?;
-                }
-            }
+            PlayerEvent::Ended { entry } => self.ended(entry).await?,
             PlayerEvent::Error {
                 entry: Some(entry),
                 kind,
@@ -1062,6 +1075,33 @@ impl Engine {
                 // message, the real load will report its own failure.
                 tracing::debug!(%message, "player error for another entry");
             }
+        }
+        Ok(())
+    }
+
+    /// The player says that `entry` ended.
+    async fn ended(&self, entry: QueueEntryId) -> Result<()> {
+        {
+            let q = lock(&self.inner.queue);
+            let mut p = lock(&self.inner.play);
+            if q.current().map(|e| e.id) != Some(entry) {
+                return Ok(());
+            }
+            self.ends_meanwhile(&mut p);
+        }
+        if self.cut_off(entry) {
+            return self.recover_cut_off(entry).await;
+        }
+        let decision = self.decide(|q, p| {
+            // Only once, and not for a song that isn't the one playing any more.
+            // While it is being loaded again, that was the broken stream.
+            if !p.loaded || p.loading || q.current().map(|e| e.id) != Some(entry) {
+                return None;
+            }
+            Some(after_end(q, p))
+        });
+        if let Some(d) = decision {
+            self.carry_out(d).await?;
         }
         Ok(())
     }
@@ -1249,19 +1289,33 @@ impl Engine {
 }
 
 /// Copies `from` to `to` through a temporary file, so a half-written copy is
-/// never mistaken for a saved song. Returns the length.
-async fn copy_whole(from: &std::path::Path, to: &std::path::Path) -> Result<u64> {
+/// never mistaken for a saved song. Returns the length, or `None` if the copy's checksum
+/// isn't `sha256`.
+async fn copy_whole(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    sha256: String,
+) -> Result<Option<u64>> {
     let io = |e: std::io::Error| Error::internal(format!("saving the file: {e}"));
     if let Some(dir) = to.parent() {
         tokio::fs::create_dir_all(dir).await.map_err(io)?;
     }
     let part = to.with_extension("part");
-    let copied = tokio::fs::copy(from, &part).await.map_err(io)?;
-    let expected = tokio::fs::metadata(from).await.map_err(io)?.len();
-    if copied != expected {
+    let copied = match tokio::fs::copy(from, &part).await {
+        Ok(n) => n,
+        // Found damaged just now, by the player.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(e)),
+    };
+    let copy = part.clone();
+    let got = tokio::task::spawn_blocking(move || music_cache::file_sha256(&copy))
+        .await
+        .map_err(|e| Error::internal(e.to_string()))?
+        .map_err(io)?;
+    if got != sha256 {
         let _ = tokio::fs::remove_file(&part).await;
-        return Err(Error::internal("the saved copy came out short"));
+        return Ok(None);
     }
     tokio::fs::rename(&part, to).await.map_err(io)?;
-    Ok(copied)
+    Ok(Some(copied))
 }
