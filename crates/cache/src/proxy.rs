@@ -39,6 +39,8 @@ struct Registry {
     max: usize,
     assets: HashMap<String, Arc<Asset>>,
     order: VecDeque<String>,
+    /// Why the last stream was cut off, and when.
+    problem: Option<(std::time::Instant, String)>,
 }
 
 type Shared = Arc<Mutex<Registry>>;
@@ -56,6 +58,7 @@ impl Proxy {
             max: max_handles,
             assets: HashMap::new(),
             order: VecDeque::new(),
+            problem: None,
         }));
         let app = Router::new()
             .route("/a/{token}", get(serve))
@@ -98,6 +101,14 @@ impl Proxy {
         let mut reg = lock(&self.registry);
         reg.order.retain(|t| t != token);
         reg.assets.remove(token).is_some()
+    }
+
+    /// Why the last stream was cut off, if that was less than `within` ago. The player
+    /// only sees its connection close.
+    pub fn recent_problem(&self, within: std::time::Duration) -> Option<String> {
+        let reg = lock(&self.registry);
+        let (at, why) = reg.problem.as_ref()?;
+        (at.elapsed() < within).then(|| why.clone())
     }
 
     pub fn open_handles(&self) -> usize {
@@ -183,8 +194,8 @@ async fn serve(
     // begin before chunk 0 has fully arrived.
     // `epoch` is set once head bytes were sent; if it changes, those bytes were wrong.
     let stream = futures_util::stream::unfold(
-        (asset, start, end + 1, None::<u64>),
-        move |(asset, pos, stop, epoch)| async move {
+        (asset, start, end + 1, None::<u64>, reg),
+        move |(asset, pos, stop, epoch, reg)| async move {
             if pos >= stop || body_len == 0 {
                 return None;
             }
@@ -208,11 +219,12 @@ async fn serve(
             match read {
                 Ok(bytes) => Some((
                     Ok::<Bytes, CacheError>(bytes),
-                    (asset, piece_end, stop, epoch),
+                    (asset, piece_end, stop, epoch, reg),
                 )),
                 Err(e) => {
                     tracing::warn!(error = %e, "proxy read failed");
-                    Some((Err(e), (asset, stop, stop, epoch)))
+                    lock(&reg).problem = Some((std::time::Instant::now(), e.to_string()));
+                    Some((Err(e), (asset, stop, stop, epoch, reg)))
                 }
             }
         },
