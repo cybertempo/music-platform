@@ -70,8 +70,8 @@ object OutputChannel {
         return when (val kind = device?.let { kind(it.type) }) {
             // A plug says nothing about what is on it, so all wired headphones share one.
             "headphones" -> output("headphones", "Wired headphones", kind)
-            null, "speaker" -> output("speaker", "This device", "speaker")
-            else -> output("$kind:$name", name.ifEmpty { kind }, kind)
+            null, "speaker" -> output("speaker", "Phone speaker", "speaker")
+            else -> output("$kind:$name", name.ifEmpty { unnamed(kind) }, kind)
         }
     }
 
@@ -92,6 +92,12 @@ object OutputChannel {
 
     private fun output(id: String, name: String, kind: String) =
         mapOf("id" to id, "name" to name, "kind" to kind)
+
+    private fun unnamed(kind: String): String = when (kind) {
+        "bluetooth" -> "Bluetooth device"
+        "usb" -> "USB audio"
+        else -> "HDMI output"
+    }
 
     private val ORDER = listOf("bluetooth", "usb", "headphones", "hdmi", "speaker")
 
