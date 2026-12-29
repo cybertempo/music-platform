@@ -92,6 +92,14 @@ void main() {
       autoplay: true,
     ),
   );
+  /// An error is told only after the real network cards were read, which can take
+  /// longer than the event queue on a busy computer.
+  Future<void> untilError() async {
+    while (!engine.heard.any((e) => e is PlayerEventDto_Error)) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+  }
+
   Future<void> says(BackendEvent e) async {
     player.events$.add(e);
     await pumpEventQueue();
@@ -190,7 +198,7 @@ void main() {
     () async {
       await load(a);
       player.opens[0].completeError('no such file');
-      await pumpEventQueue();
+      await untilError();
       expect(engine.heard.single, isA<PlayerEventDto_Error>());
       await load(a);
       player.opens[1].complete();
@@ -222,7 +230,7 @@ void main() {
     scheduleMicrotask(
       () => scheduleMicrotask(() => player.opens[1].complete()),
     );
-    await pumpEventQueue();
+    await untilError();
     final index = engine.heard.indexWhere((e) => e is PlayerEventDto_Error);
     expect(index, isNot(-1));
     expect(engine.numbers[index].$1, 1);
