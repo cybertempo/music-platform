@@ -767,6 +767,7 @@ async fn the_player_and_the_queue_agree_after_any_order() {
 
 #[tokio::test]
 async fn play_starts_a_song_again_whose_lookup_was_dropped() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.gate.close(&["b"]);
     a.play(&["a", "b", "c"]).await;
@@ -789,6 +790,7 @@ async fn play_starts_a_song_again_whose_lookup_was_dropped() {
 
 #[tokio::test]
 async fn a_dropped_lookup_leaves_a_newer_choice_alone() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.gate.close(&["b"]);
     a.play(&["a", "b", "c"]).await;
@@ -807,6 +809,7 @@ async fn a_dropped_lookup_leaves_a_newer_choice_alone() {
 
 #[tokio::test]
 async fn play_starts_the_last_song_again_when_the_radio_after_it_was_dropped() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.gate.close(&["radio"]);
     a.play(&["a"]).await;
@@ -1120,6 +1123,7 @@ async fn an_end_during_a_retry_counts_only_at_the_end_of_the_song() {
 /// What a late or repeated report can say about an earlier Load.
 #[tokio::test]
 async fn reports_about_an_earlier_load_change_nothing() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.play(&["a", "b", "c"]).await;
     let (first, b, c) = (a.current(), a.entry("b"), a.entry("c"));
@@ -1170,6 +1174,7 @@ async fn reports_about_an_earlier_load_change_nothing() {
 
 #[tokio::test]
 async fn an_older_position_or_state_does_not_replace_a_newer_one() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.play(&["a", "b"]).await;
     a.settle().await;
@@ -1206,6 +1211,7 @@ async fn an_older_position_or_state_does_not_replace_a_newer_one() {
 /// The player says twice that it went on to the preloaded song.
 #[tokio::test]
 async fn going_on_twice_to_the_same_song_does_not_start_its_count_again() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.play(&["a", "b", "c"]).await;
     a.settle().await;
@@ -1396,6 +1402,7 @@ async fn a_seek_during_a_retry_survives_late_reports() {
 /// that off.
 #[tokio::test]
 async fn next_goes_on_after_pause_and_play_while_it_is_fetching() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.gate.close(&["radio"]);
     a.play(&["a"]).await;
