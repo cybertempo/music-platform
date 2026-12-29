@@ -126,4 +126,5 @@ A bug fix comes with a test that fails without it.
   or network.
 - Update the docs in the same pull request: [what goes where](README.md#keeping-this-current).
 
-Publishing a version is described in [Releasing](releasing.md).
+Publishing a version is described in [Releasing](releasing.md). A release builds only Android unless
+the **desktop** option is ticked when the workflow starts.
