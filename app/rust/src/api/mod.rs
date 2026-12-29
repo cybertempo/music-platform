@@ -6,5 +6,6 @@ pub mod equalizer;
 pub mod host;
 pub mod info;
 pub mod local;
+pub mod players;
 pub mod taste;
 pub mod tuning;

@@ -432,3 +432,109 @@ async fn a_decode_error_from_the_broken_stream_does_not_end_the_recovery() {
     assert_eq!(rig.errors_shown().await, 1);
     assert_eq!(rig.engine.playback_state(), PlaybackState::Error);
 }
+
+/// Android can end the app's window and player and keep the process. The next window
+/// brings a new player, which has nothing loaded.
+#[tokio::test(start_paused = true)]
+async fn a_new_player_gets_the_song_again_from_its_place() {
+    let mut rig = Rig::new().await;
+    rig.engine.pause();
+    rig.say(rig.state(PlaybackState::Paused)).await;
+    rig.engine.player_replaced();
+    rig.sent();
+    assert_eq!(rig.engine.playback_state(), PlaybackState::Paused);
+    assert_eq!(rig.play(), [(rig.ids[0], MINUTE)]);
+}
+
+struct Quieter(&'static str);
+
+impl AudioFilter for Quieter {
+    fn id(&self) -> &str {
+        self.0
+    }
+    fn order(&self) -> i32 {
+        0
+    }
+    fn enabled(&self) -> bool {
+        true
+    }
+    fn segments(&self, _: &FilterContext) -> Vec<FilterSegment> {
+        vec![FilterSegment::gain(self.0, -3.0)]
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_player_gets_the_filters_and_does_not_start_by_itself() {
+    let mut rig = Rig::new().await;
+    for id in ["tuning", "equalizer"] {
+        rig.engine.set_filter(Arc::new(Quieter(id))).unwrap();
+    }
+    rig.sent();
+    rig.engine.player_replaced();
+    rig.long_after().await;
+    match &rig.sent()[..] {
+        [PlayerCommand::SetFilters { af }] => assert_eq!(af.matches("g=-3.00").count(), 2),
+        other => panic!("expected every filter in one chain, got {other:?}"),
+    }
+    assert_eq!(rig.engine.playback_state(), PlaybackState::Paused);
+}
+
+/// At the first start there is nothing to put back.
+#[tokio::test(start_paused = true)]
+async fn the_first_player_changes_nothing() {
+    let rig = Rig::new().await;
+    let (engine, mut cmds) = engine_in(rig.data_dir.join("new"), rig.resolver.clone());
+    engine.player_replaced();
+    assert!(cmds.0.try_recv().is_err());
+    assert_eq!(engine.playback_state(), PlaybackState::Idle);
+}
+
+/// The new player numbers its reports from 1 again. They must not pass for old ones.
+#[tokio::test(start_paused = true)]
+async fn a_new_player_is_heard_although_the_last_one_said_much_more() {
+    let mut rig = Rig::new().await;
+    let entry = rig.ids[0];
+    let position = |load, seq, position_ms| PlayerReport {
+        load,
+        seq,
+        event: PlayerEvent::Position {
+            entry,
+            position_ms,
+            sampled_at_unix_ms: 0,
+        },
+    };
+    let state = |load, seq, state| PlayerReport {
+        load,
+        seq,
+        event: PlayerEvent::State {
+            entry: Some(entry),
+            state,
+        },
+    };
+    let e = rig.engine.clone();
+    e.on_player_report(position(1, 5_000, MINUTE))
+        .await
+        .unwrap();
+    e.pause();
+    e.player_replaced();
+    // The last player's words arrive late.
+    e.on_player_report(position(1, 5_001, 5)).await.unwrap();
+    rig.sent();
+    e.resume();
+    let load = 'load: {
+        for _ in 0..1_000 {
+            for c in rig.sent() {
+                if let PlayerCommand::Load { load, start_ms, .. } = c {
+                    assert_eq!(start_ms, MINUTE);
+                    break 'load load;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("nothing was loaded");
+    };
+    e.on_player_report(state(load, 1, PlaybackState::Playing))
+        .await
+        .unwrap();
+    assert_eq!(e.playback_state(), PlaybackState::Playing);
+}
