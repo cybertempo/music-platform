@@ -888,6 +888,12 @@ abstract interface class AppApi {
   Read<Tuning> get tuning;
   Read<TuningChoices> get tuningChoices;
   Read<HearingCheck> get hearing;
+
+  /// A call, an alarm, another app or unplugged headphones stopped the running listening
+  /// test or hearing check. It keeps its place and goes on only when the listener says so:
+  /// `resume` for the listening test, `replayHearingBeep` for the hearing check. Until then
+  /// answers are rejected. Going on is rejected with `unavailable` during a call.
+  Read<bool> get testInterrupted;
   Read<Loudness> get loudness;
   Read<List<SourceStatus>> get sources;
   Read<Session> get session;

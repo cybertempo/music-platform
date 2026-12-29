@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:app_api/app_api.dart';
 
+import '../platform/audio_focus.dart';
 import '../platform/beep_player.dart';
 import '../platform/phone_volume.dart';
 import '../platform/crash_log.dart';
@@ -1109,8 +1110,9 @@ class EngineAppApi implements AppApi {
   Read<Loudness> get loudness => loudnessValue;
 
   void onTuning(TuningDto t) {
-    tuningValue.set(tuningView(t));
     final checked = _hearing?.step != null;
+    final tested = testing;
+    tuningValue.set(tuningView(t));
     _hearing = t.hearing;
     _showHearing();
     // However it ended: finished, closed, or the headphones were taken off.
@@ -1118,6 +1120,9 @@ class EngineAppApi implements AppApi {
       setBeepPlaying(false);
       unawaited(beeps?.stop());
       unawaited(checkVolume.end());
+    }
+    if (tested && !testing) {
+      unawaited(focus?.endTest());
     }
     loudnessValue.set((
       on: t.loudness.on_,
@@ -1152,6 +1157,23 @@ class EngineAppApi implements AppApi {
         hearingView(h, playing: _beepPlaying, phoneVolume: _phoneVolume),
       );
     }
+  }
+
+  /// Asks the phone for quiet during a headphone test, and hears of calls and alarms.
+  /// Null: not needed (desktop).
+  AudioFocus? focus;
+
+  /// A listening test or a hearing check is running.
+  bool get testing =>
+      hearing.current.step != null || tuning.current.test != null;
+
+  final _testInterrupted = Value<bool>(false);
+  @override
+  Read<bool> get testInterrupted => _testInterrupted;
+
+  void onTest({required bool interrupted}) {
+    _testInterrupted.set(interrupted);
+    if (interrupted) unawaited(commands.silenceBeep());
   }
 
   void setBeepPlaying(bool playing) {

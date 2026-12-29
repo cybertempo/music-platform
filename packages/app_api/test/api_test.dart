@@ -324,6 +324,10 @@ void main() {
     expect(f.hearing.current.settingVolume, isTrue);
     await c.answerHearingCheck(commandId: '1w', heard: true);
     expect(f.hearing.current.settingVolume, isFalse);
+    f.interruptTest();
+    expect(f.testInterrupted.current, isTrue);
+    await c.replayHearingBeep(commandId: '1i');
+    expect(f.testInterrupted.current, isFalse);
     f.changeHearingVolume();
     expect(f.hearing.current.volumeChanged, isTrue);
     await c.answerHearingCheck(commandId: '1x', heard: true);

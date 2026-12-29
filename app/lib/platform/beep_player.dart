@@ -13,9 +13,19 @@ abstract interface class BeepPlayer {
 }
 
 class MediaKitBeepPlayer implements BeepPlayer {
-  MediaKitBeepPlayer(this._dir);
+  MediaKitBeepPlayer(
+    this._dir, {
+    this.create = Player.new,
+    this.write = _write,
+  });
 
   final Directory _dir;
+  final Player Function() create;
+  final Future<void> Function(File file, Uint8List wav) write;
+
+  static Future<void> _write(File file, Uint8List wav) =>
+      file.writeAsBytes(wav, flush: true);
+
   static const _limit = Duration(seconds: 5);
 
   /// Made for the first beep: most listeners never take the check.
@@ -25,19 +35,46 @@ class MediaKitBeepPlayer implements BeepPlayer {
   /// Two files take turns, so one is never overwritten while it plays.
   int _turn = 0;
 
-  @override
-  Future<void> play(Uint8List wav, {required void Function() onDone}) =>
-      // All of it: a phone that never answers must not leave the buttons waiting.
-      _play(wav, onDone).timeout(_limit);
+  /// Goes up with every beep and every stop. What was still being prepared then must
+  /// not be heard any more.
+  int _seq = 0;
+  Completer<void>? _starting;
 
-  Future<void> _play(Uint8List wav, void Function() onDone) async {
+  @override
+  Future<void> play(Uint8List wav, {required void Function() onDone}) {
+    final started = _replace();
+    // All of it: a phone that never answers must not leave the buttons waiting.
+    return _play(_seq, started, wav, onDone).timeout(_limit);
+  }
+
+  Completer<void> _replace() {
+    _seq++;
+    final old = _starting;
+    if (old != null && !old.isCompleted) {
+      old.completeError(const BeepReplaced());
+    }
+    final next = _starting = Completer<void>();
+    // An error can come while the file is still being prepared.
+    next.future.ignore();
+    return next;
+  }
+
+  Future<void> _play(
+    int seq,
+    Completer<void> started,
+    Uint8List wav,
+    void Function() onDone,
+  ) async {
+    void check() {
+      if (seq != _seq) throw const BeepReplaced();
+    }
+
     final file = File('${_dir.path}/hearing_beep_${_turn ^= 1}.wav');
-    await file.writeAsBytes(wav, flush: true);
-    final p = _player ??= Player();
+    await write(file, wav);
+    check();
     await _unsubscribe();
-    final started = Completer<void>();
-    // An error can come while the file is still being opened.
-    started.future.ignore();
+    check();
+    final p = _player ??= create();
     _subs
       ..add(
         p.stream.error.listen((e) {
@@ -63,9 +100,10 @@ class MediaKitBeepPlayer implements BeepPlayer {
 
   @override
   Future<void> stop() async {
-    await _unsubscribe();
+    _replace();
     final p = _player;
     _player = null;
+    await _unsubscribe();
     await p?.dispose().timeout(_limit);
   }
 
@@ -76,4 +114,9 @@ class MediaKitBeepPlayer implements BeepPlayer {
       await s.cancel();
     }
   }
+}
+
+/// A newer beep or a stop came before this one could be heard.
+class BeepReplaced implements Exception {
+  const BeepReplaced();
 }

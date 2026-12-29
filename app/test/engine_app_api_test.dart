@@ -5,15 +5,19 @@ import 'dart:typed_data';
 
 import 'package:app_api/app_api.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:audio_session/audio_session.dart';
 import 'package:music_app/api/check_volume.dart';
 import 'package:music_app/api/engine_app_api.dart';
 import 'package:music_app/api/engine_port.dart';
 import 'package:music_app/api/value.dart';
+import 'package:music_app/platform/audio_focus.dart';
 import 'package:music_app/platform/beep_player.dart';
 import 'package:music_app/platform/crash_log.dart';
 import 'package:music_app/platform/phone_volume.dart';
 import 'package:music_app/player/master_volume.dart';
 import 'package:music_app/player/player_backend.dart';
+
+import 'audio_focus_test.dart' show FakeEvents;
 
 class FakePhone implements PhoneVolume {
   String output = 'buds';
@@ -1793,6 +1797,206 @@ void main() {
     phone.step = 14;
     await open().outputChanged();
     expect(phone.step, 14);
+  });
+
+  group('during a headphone test', () {
+    late FakeBeeps beeps;
+    late FakePhone phone;
+    late FakeEvents events;
+    late EngineAppApi api;
+    final call = AudioInterruptionEvent(true, AudioInterruptionType.pause);
+    final callEnds = AudioInterruptionEvent(false, AudioInterruptionType.pause);
+
+    void playback(PlaybackStateDto state) => port.events$.add(
+      EngineEventDto.playbackStateChanged(seq: BigInt.two, state: state),
+    );
+    TuningDto comparing(bool on) => TuningDto(
+      mode: TuningModeDto.normal,
+      enabled: false,
+      comparing: false,
+      savedModes: const [],
+      hasTaste: false,
+      speaker: false,
+      test: on
+          ? const TuningTestDto(
+              round: 2,
+              rounds: 16,
+              focus: TuningFocusDto.bass,
+              sideB: false,
+            )
+          : null,
+      hearing: checking(null).hearing,
+      loudness: checking(null).loudness,
+    );
+
+    setUp(() {
+      beeps = FakeBeeps();
+      phone = FakePhone();
+      events = FakeEvents();
+      api = EngineAppApi(
+        port,
+        player: backend,
+        beeps: beeps,
+        phoneVolume: phone,
+      )..start();
+      api.focus = AudioFocus(
+        events,
+        api.playback,
+        api.commands,
+        listenerPauses: api.listenerPauses.stream,
+        onTest: api.onTest,
+      );
+      addTearDown(api.checkVolume.end);
+    });
+
+    Future<void> startCheck() async {
+      expect(await api.commands.startHearingCheck(commandId: '1'), isA<Ack>());
+      api.onTuning(checking(0, beep: 3));
+      expect(beeps.done.length, 1);
+      expect(events.tests.last, isTrue);
+    }
+
+    for (final (name, event) in [
+      ('a call', call),
+      ('an alarm', AudioInterruptionEvent(true, AudioInterruptionType.duck)),
+      (
+        'another player',
+        AudioInterruptionEvent(true, AudioInterruptionType.unknown),
+      ),
+      ('unplugging', null),
+    ]) {
+      test('$name stops the beeps until the listener goes on', () async {
+        await startCheck();
+        event == null ? events.noisy.add(null) : events.inter.add(event);
+        await settle();
+        expect(api.testInterrupted.current, isTrue);
+        expect(beeps.stops, 1);
+        expect(api.hearing.current.playing, isFalse);
+        // An answer to a beep that was cut off doesn't count.
+        final reply = await api.commands.answerHearingCheck(
+          commandId: '2',
+          heard: false,
+        );
+        expect(reply, isA<Rejected>());
+        expect(port.calls, isNot(contains(startsWith('hearingAnswer'))));
+        // Nothing comes back by itself.
+        events.inter.add(callEnds);
+        await settle();
+        expect(api.testInterrupted.current, isTrue);
+        expect(beeps.done.length, 1);
+
+        await api.commands.replayHearingBeep(commandId: '3');
+        expect(api.testInterrupted.current, isFalse);
+        expect(beeps.done.length, 2);
+        expect(api.hearing.current.beep, 3);
+        expect(port.calls, isNot(contains('hearingCancel')));
+        expect(port.calls, isNot(contains('hearingVolumeChanged')));
+      });
+    }
+
+    test('it neither starts nor goes on while a call lasts', () async {
+      events.refuse = true;
+      final no = await api.commands.startHearingCheck(commandId: '1');
+      expect((no as Rejected).reason, ErrorCode.unavailable);
+      expect(port.calls, isNot(contains('hearingStart')));
+      events.refuse = false;
+      await startCheck();
+      events.inter.add(call);
+      await settle();
+      events.refuse = true;
+      final wait = await api.commands.replayHearingBeep(commandId: '2');
+      expect((wait as Rejected).reason, ErrorCode.unavailable);
+      expect(api.testInterrupted.current, isTrue);
+      expect(beeps.done.length, 1);
+    });
+
+    test('a volume changed during a call starts the check over', () async {
+      await startCheck();
+      events.inter.add(call);
+      await settle();
+      phone.step = 15;
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(port.calls, contains('hearingVolumeChanged'));
+      expect(beeps.done.length, 1, reason: 'silent until the listener goes on');
+      port.calls.clear();
+      phone.step = 16; // Just before going on.
+      await api.commands.replayHearingBeep(commandId: '2');
+      expect(port.calls, contains('hearingVolumeChanged'));
+      expect(beeps.done.length, 2);
+    });
+
+    test('no beep on another output after an interruption', () async {
+      await startCheck();
+      events.noisy.add(null);
+      await settle();
+      phone.output = 'speaker';
+      await api.commands.replayHearingBeep(commandId: '2');
+      expect(beeps.done.length, 1);
+      expect(port.calls, contains('hearingCancel'));
+    });
+
+    for (final (name, event) in [
+      ('a call', call),
+      ('an alarm', AudioInterruptionEvent(true, AudioInterruptionType.duck)),
+    ]) {
+      test('$name pauses the listening test at its question', () async {
+        playback(PlaybackStateDto.playing);
+        await settle();
+        expect(events.tests, [false]);
+        await api.commands.startTuningTest(commandId: '1');
+        api.onTuning(comparing(true));
+        expect(events.tests.last, isTrue);
+        final volume = backend.volume;
+        events.inter.add(event);
+        await settle();
+        expect(port.calls.last, 'pause');
+        expect(backend.volume, volume, reason: 'paused, never lowered');
+        playback(PlaybackStateDto.paused);
+        events.inter.add(callEnds);
+        await settle();
+        expect(port.calls, isNot(contains('resume')));
+        port.calls.clear();
+        await api.commands.answerTuningTest(
+          commandId: '2',
+          answer: TuningAnswer.a,
+        );
+        await api.commands.playTuningTestSide(
+          commandId: '3',
+          side: TuningSide.b,
+        );
+        expect(port.calls, isEmpty);
+        expect(api.tuning.current.test!.round, 2);
+
+        // The listener presses play.
+        events.refuse = true;
+        final no = await api.commands.resume(commandId: 'x');
+        expect((no as Rejected).reason, ErrorCode.unavailable);
+        expect(port.calls, isEmpty);
+        events.refuse = false;
+        await api.commands.resume(commandId: 'y');
+        expect(port.calls, ['resume']);
+        playback(PlaybackStateDto.playing);
+        await settle();
+        expect(api.testInterrupted.current, isFalse);
+        expect(events.tests.last, isTrue);
+        await api.commands.answerTuningTest(
+          commandId: '4',
+          answer: TuningAnswer.a,
+        );
+        expect(port.calls, isNotEmpty);
+
+        // Afterwards calls are treated as usual.
+        api.onTuning(comparing(false));
+        await settle();
+        expect(events.tests.last, isFalse);
+        events.inter.add(call);
+        await settle();
+        playback(PlaybackStateDto.paused);
+        events.inter.add(callEnds);
+        await settle();
+        expect(port.calls.last, 'resume');
+      });
+    }
   });
 
   test('music that starts during a hearing check ends it', () async {

@@ -92,15 +92,25 @@ class CheckVolume {
     _owe(now.output, null);
   });
 
-  Future<void> _look() async {
-    if (!_running) return;
+  /// Looks at the volume now. False if the sound goes to another output than before.
+  Future<bool> look() async {
+    var same = true;
+    await _next(() async => same = await _look());
+    return same;
+  }
+
+  Future<bool> _look() async {
+    final before = _before;
+    if (!_running || before == null) return true;
     final v = await _read();
+    if (v == null) return true;
     // Another output has a volume of its own. The check ends as soon as the app is told.
-    if (v == null || v.output != _before?.output) return;
+    if (v.output != before.output) return false;
     final moved = v.step != _last?.step;
     _last = v;
-    if (moved) _owe(v.output, (before: _before!.step, left: v.step));
+    if (moved) _owe(v.output, (before: before.step, left: v.step));
     onRead(v.step / v.top, moved: moved);
+    return true;
   }
 
   void _owe(String output, ({int before, int left})? owed) {

@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.10, 2026-12-28. Changes to this file go through a pull request and bump the version.
+Status: draft v0.11, 2026-12-29. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -140,6 +140,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `tuning` | the selected output's headphone tuning: noise-cancelling mode (normal, noise cancelling, transparency), enabled, comparing (the original is playing, equally loud), the saved tuning for this mode (estimate or measured, device, target or the listener's own sound, who measured them, difference in dB before and after, bass limited), modes that have one, the running listening test (round, rounds, what to listen for, side playing), whether the last test was applied, whether the listener's own sound is known, whether this output is marked as a speaker |
 | `tuningChoices` | search text, matching headphones (name, form, who measured it), guesses for the connected output, headphones worth imitating (name, expected difference before and after, bass limited), loading |
 | `hearing` | the hearing check (not a medical test): saved, helping the weaker ear, the running check (step of steps, which ear, which beep of this step, overall progress that grows with every answer, whether the beeps are playing now), the step before it where the listener sets the phone's own volume (and whether that is because it changed during the check), the phone's volume, how the last one ended (changes the sound or not, large difference between the ears, or the problem: volume too loud, too quiet, guessing) |
+| `testInterrupted` | a call, an alarm, another app or unplugged headphones stopped the running listening test or hearing check. It keeps its place and rejects answers until the listener goes on: `resume` for the listening test, `replayHearingBeep` for the hearing check |
 | `loudness` | estimated listening level: warnings on, limit in dB, level now, share of a week's safe listening used, the warning to show (too loud, week used up). Always an estimate: never call a level safe |
 | `lyrics(trackId)` | none, plain text, or synced lines (start ms, text, optional second line for romanization or translation); source label; offset ms |
 
