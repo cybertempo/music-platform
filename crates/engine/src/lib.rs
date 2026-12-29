@@ -102,6 +102,8 @@ struct PlayState {
     /// A song that finishes loading starts only if this still holds, so Pause
     /// during a slow lookup (from the lock screen or a headset) isn't lost.
     wants_playing: bool,
+    /// The filters the player was given last.
+    filters: Option<String>,
     /// Position at the last session save, so saves happen every few seconds of
     /// play rather than on every position tick.
     saved_position_ms: u64,
@@ -245,6 +247,7 @@ impl Engine {
                     state: PlaybackState::Idle,
                     position_ms: 0,
                     retries: 0,
+                    filters: None,
                     recovery: None,
                     recoveries: 0,
                     pace: trouble::Pace::default(),
@@ -315,6 +318,7 @@ impl Engine {
     /// Replaces the player's filter chain. It stays in place across songs.
     pub fn set_filters(&self, filters: &[&dyn AudioFilter]) -> Result<()> {
         let af = compose_af(filters, &FilterContext::default())?;
+        lock(&self.inner.play).filters = Some(af.clone());
         self.send(PlayerCommand::SetFilters { af });
         Ok(())
     }
