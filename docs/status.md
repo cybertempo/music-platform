@@ -85,12 +85,11 @@
 
 ## Next
 
-Written and reviewed, planned for the update after 0.1.1:
+Merged on main after 0.1.1, for the next version:
 
-- Late "song ended", repeated "next song" and out-of-order position reports from the player are ignored.
-- The fixes from the third review, and one more: pressing Pause and then Play while the next song is still
-  being fetched no longer forgets the next song. Downloads wait for their turn after this.
-- Saved songs as normal files in `Music/Xendale`.
+- Fixes for damaged cached songs, ends during a retry, dropped retries and late player reports
+  ([PR 76](https://github.com/cybertempo/music-platform/pull/76)). Not released yet.
+- Saved songs as normal files in `Music/Xendale`. Downloads wait for their turn after this.
 
 In review, not released:
 
@@ -130,16 +129,12 @@ Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
   The listening test pauses for a call, but goes on while a navigation prompt lowers the sound, which
   can spoil an answer.
 
-## Found after 0.1.1, not yet fixed in a release
+## Found after 0.1.1
 
-These need rare timing or a damaged file. Fixes are written and have passed review. They are planned for
-the update after 0.1.1.
+Fixed on main in [PR 76](https://github.com/cybertempo/music-platform/pull/76), and in the next release:
 
-- If the file of a streamed song is damaged while the app has it open, the damage can be played, and
-  copied when the song is saved.
-- If a song reaches its real end while the app is trying to recover its stream, the queue can stay on
-  the finished song.
-- A recovery that is dropped partway can leave the song on "buffering". Pressing Play starts it again.
-- If the same song is started again right after an error, the old error can be counted against the new
-  start.
-- Pressing Pause and then Play while the next song is being fetched can forget the next song.
+- A damaged file of a streamed song could be played and copied when the song was saved.
+- A song's real end during a retry could leave the queue on the finished song.
+- A dropped retry could leave the song on "buffering".
+- An old error could count against a new start of the same song.
+- Pressing Pause and then Play while the next song is being fetched could forget the next song.

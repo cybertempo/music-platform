@@ -5,7 +5,15 @@ requests.
 
 ## Unreleased
 
-Nothing yet. Changes for the next version are added here.
+Merged after 0.1.1 and waiting for the next version.
+
+### Fixed
+
+- A saved song that is damaged while it plays is no longer played from the damaged part. That part is fetched again. (#76)
+- When a song really ends while its stream is loaded again, the queue goes on to the next song. (#76)
+- A recovery that is dropped half-way no longer leaves the song loading for ever. (#76)
+- Pressing Pause and then Play while more songs are fetched no longer forgets the next song. (#76)
+- Old reports from the player, such as an old "ended", a repeated "next song", an old position or an old error, no longer change the song that is playing now. (#76)
 
 ## 0.1.1 (29 December 2026)
 
