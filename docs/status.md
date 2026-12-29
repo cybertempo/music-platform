@@ -22,7 +22,7 @@
 | Reopening where you left off | Released |
 | Swipe to open and close the song screen, song menu | Next update |
 | [Recovery when a stream breaks](https://github.com/cybertempo/music-platform/pull/73): up to four tries, from the same place in the song | In review |
-| Volume that never goes up by itself, and is remembered after a restart | Being built. Written, not in the repository yet. |
+| [Volume that never goes up by itself](https://github.com/cybertempo/music-platform/pull/74), and is remembered after a restart | In review |
 | Queue song menu, linked playlists, stop and loop points | Being built |
 | Sleep timer | Being built |
 | Playing without a gap between songs | Planned. The engine already looks up the next song early. |
@@ -81,13 +81,16 @@
 
 ## Before 0.1.1
 
-The next version waits for three things:
+The next version waits for two pull requests:
 
 1. [Recovery when a stream breaks](https://github.com/cybertempo/music-platform/pull/73).
-2. Fixes from the 29 December audits, including songs saved damaged when storage is nearly full. Most
-   are written, but not in the repository yet.
-3. The [volume rule](decisions.md#nothing-automatic-raises-the-volume). Its fix is written and comes with
-   the audit fixes. It has been tested with simulated players only, not on a phone.
+2. [Fixes from the 29 December audits](https://github.com/cybertempo/music-platform/pull/74), including songs saved
+   damaged when storage is nearly full, and the
+   [volume rule](decisions.md#nothing-automatic-raises-the-volume). Calls, unplugging and volume were tested with
+   simulated events only, not on a phone.
+
+Two smaller fixes follow once both have merged: late "song ended" and position reports from the player,
+and one unreadable crash log hiding the others.
 
 The new hearing check comes after 0.1.1. It will limit how loud its beeps can be, and both headphone
 tests will stop for calls, alarms and unplugged headphones until the listener continues. That part is

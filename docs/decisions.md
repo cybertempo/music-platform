@@ -75,7 +75,7 @@ too loud", but it never says that a level is safe.
 
 ## Nothing automatic raises the volume
 
-*December 2026. Being built, and 0.1.1 waits for it.* The volume the listener last chose is the ceiling
+*December 2026. In review, and 0.1.1 waits for it.* The volume the listener last chose is the ceiling
 for music, and muting counts as a choice. A sudden jump can hurt, so a prompt may lower the music for a
 moment, but ending it must not bring back an older, louder level. The choice is saved across restarts.
 If the saved value can't be read, music starts at 30%.
