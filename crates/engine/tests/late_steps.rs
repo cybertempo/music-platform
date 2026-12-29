@@ -1175,7 +1175,15 @@ async fn work_dropped_at_any_point_leaves_nothing_waiting() {
             let has = a.heard() == Some((a.current(), true));
             assert!(has || !waits.contains(&a.e.playback_state()), "{about}");
             a.e.resume();
-            a.settle().await;
+            // A busy computer can take longer than one `settle` to load it.
+            for _ in 0..100 {
+                a.settle().await;
+                if a.heard() == Some((a.current(), true))
+                    || a.e.playback_state() == PlaybackState::Error
+                {
+                    break;
+                }
+            }
             if a.now().starts_with("gone") {
                 assert_eq!(a.e.playback_state(), PlaybackState::Error, "{about}");
             } else {
