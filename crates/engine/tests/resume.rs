@@ -19,6 +19,9 @@ impl StreamResolver for Resolver {
         true
     }
     async fn resolve(&self, t: &TrackId, _: &AudioPreference) -> Result<ResolvedStream> {
+        if t.local() == "unattached" {
+            return Err(Error::unsupported("not attached yet"));
+        }
         if t.local() == "slow" {
             std::future::pending::<()>().await;
         }
@@ -379,5 +382,52 @@ async fn removing_the_paused_song_leaves_the_next_one_paused() {
         }
     }
     assert_eq!(loads, [(ids[1], false)]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Swiped away while it played, or paused: the phone may end the app without a word. The
+/// app saves when its window goes out of sight.
+#[tokio::test]
+async fn the_place_survives_the_app_being_closed_while_playing_or_paused() {
+    for last in [PlaybackState::Playing, PlaybackState::Paused] {
+        let dir = tmp(&format!("swiped-{last:?}"));
+        let id = {
+            let (e, _cmds) = open(&dir);
+            let id = e.enqueue(vec![track("a")])[0];
+            e.play_entry(id, 0).await.unwrap();
+            // The second is too close to the first to be saved by itself.
+            for ms in [40_000, 47_000] {
+                e.on_player_event(position(id, ms, 0)).await.unwrap();
+            }
+            e.on_player_event(PlayerEvent::State {
+                entry: Some(id),
+                state: last,
+            })
+            .await
+            .unwrap();
+            assert_eq!(e.playback_position_ms(), 47_000);
+            e.save_session();
+            id
+        };
+        let (e, mut cmds) = open(&dir);
+        assert_eq!(e.playback_position_ms(), 47_000, "{last:?}");
+        e.resume();
+        assert_eq!(e.playback_position_ms(), 47_000, "while it loads");
+        settle().await;
+        assert_eq!(last_load(&mut cmds), Some((id, 47_000)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// "Unsupported" is for features that don't exist yet.
+#[tokio::test]
+async fn a_song_nothing_can_look_up_is_a_fault_and_keeps_its_place() {
+    let dir = tmp("unattached");
+    let (e, _cmds) = open(&dir);
+    let id = e.enqueue(vec![track("unattached")])[0];
+    let error = e.play_entry(id, 30_000).await.unwrap_err();
+    assert!(matches!(error, Error::Internal { .. }), "{error:?}");
+    assert_eq!(e.playback_state(), PlaybackState::Error);
+    assert_eq!(e.playback_position_ms(), 30_000);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -79,6 +79,12 @@ abstract interface class EnginePort {
   Stream<EngineEventDto> events();
   QueueDto queueSnapshot();
 
+  /// Where the current song is, or where Play will start it, in milliseconds.
+  int playbackPosition();
+
+  /// Keeps the queue and the place in the song, in case the app is closed now.
+  void saveSession();
+
   Future<List<SourceResultsDto>> search(
     String text,
     SearchKindDto kind, {
@@ -201,6 +207,10 @@ class FrbEnginePort implements EnginePort {
   Stream<EngineEventDto> events() => rust_engine.engineEvents();
   @override
   QueueDto queueSnapshot() => rust_engine.queueSnapshot();
+  @override
+  int playbackPosition() => rust_engine.playbackPosition().toInt();
+  @override
+  void saveSession() => rust_engine.saveSession();
 
   @override
   Future<List<SourceResultsDto>> search(

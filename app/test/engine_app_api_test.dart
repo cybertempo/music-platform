@@ -210,6 +210,11 @@ class FakePort implements EnginePort {
   Stream<EngineEventDto> events() => events$.stream;
   @override
   QueueDto queueSnapshot() => queue;
+  int position = 0;
+  @override
+  int playbackPosition() => position;
+  @override
+  void saveSession() => check('saveSession');
   @override
   Future<List<SourceResultsDto>> search(
     String text,
@@ -827,6 +832,74 @@ void main() {
     await settle();
     expect(timed.playback.current.positionMs, 62000);
     await timed.dispose();
+  });
+
+  group('after the app was closed', () {
+    late EngineAppApi again;
+
+    setUp(() async {
+      port.queue = QueueDto(
+        revision: BigInt.one,
+        entries: [
+          QueueEntryDto(
+            entryId: BigInt.from(7),
+            track: t('a'),
+            origin: EntryOriginDto.manual,
+            pinned: false,
+          ),
+        ],
+        current: BigInt.from(7),
+        shuffled: false,
+        repeat: const RepeatDto.off(),
+        end: const EndBehaviourDto.stop(),
+        temporary: false,
+      );
+      port.position = 47000;
+      again = EngineAppApi(port, player: backend, now: () => 1000)..start();
+    });
+    tearDown(() => again.dispose());
+
+    Future<void> state(PlaybackStateDto s) async {
+      port.events$.add(
+        EngineEventDto.playbackStateChanged(seq: BigInt.one, state: s),
+      );
+      await settle();
+    }
+
+    test(
+      'the song shows the place it was left at, also while it loads',
+      () async {
+        expect(again.playback.current.track!.title, 'Song a');
+        expect(again.playback.current.positionMs, 47000);
+        // The new player has nothing loaded.
+        backend.events$.add(const BackendPosition(Duration.zero));
+        await settle();
+        expect(again.playback.current.positionMs, 47000);
+        await state(PlaybackStateDto.loading);
+        expect(again.playback.current.positionMs, 47000);
+      },
+    );
+
+    test('a failed song keeps its place', () async {
+      await state(PlaybackStateDto.loading);
+      await state(PlaybackStateDto.error);
+      expect(again.playback.current.positionMs, 47000);
+    });
+
+    test('moving in the song shows before it is loaded', () async {
+      await again.commands.seek(commandId: 'c', ms: 90000);
+      expect(again.playback.current.positionMs, 90000);
+      await again.commands.seekBy(commandId: 'd', ms: -10000);
+      expect(again.playback.current.positionMs, 80000);
+      expect(port.calls, containsAll(['seek 90000', 'seek 80000']));
+    });
+
+    test('the place is saved when the window goes out of sight', () {
+      again.onHidden();
+      expect(port.calls, contains('saveSession'));
+      port.fail = blocked;
+      again.onHidden(); // Doesn't throw.
+    });
   });
 
   test('a failed track shows the typed reason', () async {

@@ -225,15 +225,18 @@ class MusicApp extends StatefulWidget {
 
 class _MusicAppState extends State<MusicApp> {
   final back = SystemBack();
+  late final AppLifecycleListener _window;
 
   @override
   void initState() {
     super.initState();
     back.attach();
+    _window = AppLifecycleListener(onHide: widget.api.onHidden);
   }
 
   @override
   void dispose() {
+    _window.dispose();
     back.detach();
     super.dispose();
   }
