@@ -66,6 +66,8 @@ class CrashLog {
       final e = CrashEntry.parse(kind, f.readAsStringSync());
       if (e != null) out.add(e);
     }
+    final playback = playbackProblems(File('${dir.path}/playback.txt'));
+    if (playback != null) out.add(playback);
     if (_android) {
       try {
         final exits =
@@ -136,7 +138,12 @@ class CrashLog {
 
   /// Forget everything recorded (after the listener has shared it).
   void clear() {
-    for (final n in const ['dart-last.txt', 'rust-last.txt', 'jvm-last.txt']) {
+    for (final n in const [
+      'dart-last.txt',
+      'rust-last.txt',
+      'jvm-last.txt',
+      'playback.txt',
+    ]) {
       try {
         File('${dir.path}/$n').deleteSync();
       } on Object {
@@ -191,6 +198,33 @@ class CrashEntry {
       text: nl < 0 ? '' : raw.substring(nl + 1),
     );
   }
+}
+
+/// The songs that stopped or needed another try, as the engine noted them
+/// (`trouble.rs`): one `<ms> <what happened>` line each. Null when there are none.
+CrashEntry? playbackProblems(File file) {
+  final List<String> lines;
+  try {
+    lines = file.readAsLinesSync();
+  } on FileSystemException {
+    return null;
+  }
+  final found = <(int, String)>[];
+  for (final l in lines) {
+    final space = l.indexOf(' ');
+    final ms = space < 0 ? null : int.tryParse(l.substring(0, space));
+    if (ms != null) found.add((ms, l.substring(space + 1)));
+  }
+  if (found.isEmpty) return null;
+  return CrashEntry(
+    kind: 'Playback problems',
+    timeMs: found.last.$1,
+    text: [
+      for (final (ms, what) in found.reversed)
+        '${DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toIso8601String()} $what',
+    ].join('\n'),
+    expected: true, // The app stayed open.
+  );
 }
 
 /// The text the listener copies. Web addresses keep only their site (stream
