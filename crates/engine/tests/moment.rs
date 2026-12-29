@@ -1093,3 +1093,16 @@ async fn only_the_shared_play_stays_out_of_history() {
     a.hear().await;
     assert_eq!(a.heard(), 0);
 }
+
+#[tokio::test]
+async fn switching_to_a_moment_without_songs_keeps_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(&dir);
+    a.play(&["old", "old2"]).await;
+    a.e.start_moment_from_songs(&[track("m1").id])
+        .await
+        .unwrap();
+    a.e.start_moment_from_songs(&[]).await.unwrap();
+    a.e.stop_moment().unwrap();
+    assert!(a.queue().contains(&"old2".into()), "got {:?}", a.queue());
+}
