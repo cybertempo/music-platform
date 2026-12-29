@@ -46,6 +46,9 @@ pub enum Error {
     /// you're not a bot"). Saved, local and server music still play.
     #[error("the provider is blocking this network (bot check)")]
     BlockedByProvider { retry_after_ms: Option<u64> },
+    /// The listener allows this only on Wi-Fi, and the device is on mobile data.
+    #[error("waiting for Wi-Fi")]
+    NeedsWifi,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

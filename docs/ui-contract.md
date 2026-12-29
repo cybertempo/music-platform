@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.10, 2026-12-28. Changes to this file go through a pull request and bump the version.
+Status: draft v0.12, 2026-12-28. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -114,6 +114,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `downloads` | playlist tiles only: Offline Library first (computed: every verified track), then each downloaded playlist; per tile ready/total ("38 of 40 ready"), missing items with reasons; per track: ready, partial, queued, failed + reason, pin reasons (manual, playlist IDs, automatic); storage used and limit |
 | `offlineExtras(trackId)` | per extra saved with the song: artwork, lyrics, metadata and credits, analysis and waveform overview, offline radio features, artist and album info; each ready, missing (with reason) or turned off; storage used per extra. Audio readiness never waits on extras |
 | `downloadSettings` | quality (best available, data saver), Wi-Fi only on/off, storage limit, per-extra switches (all on by default) |
+| `dataSaver` | available (false: not in this build, show nothing), mode (off, on mobile data, always; off by default), active (data is being saved right now), knows-connection (false: the device can't tell mobile data from Wi-Fi, so don't offer that mode). Lowers streamed audio and covers only; saved songs are always the best quality |
 | `storage` | totals by kind (downloads, temporary cache, extras, local index), and per file why it is kept (pins, cache, in queue) |
 | `servers` | server profiles: server ID, kind (Navidrome, hub later), display name, address label, signed in (yes/no), reachability (reachable, unreachable, unknown) + last check, writable share for Save to server yes/no (M2a) |
 | `serverJobs` | Save to server jobs: job ID (kept through retries), track, server, state (queued, copying, published, indexing, done, failed + reason, waiting for share) (M2a) |
@@ -199,7 +200,7 @@ liked (true/false), in Listen Later (from M2a).
 | Folders and tags (M2a) | `createFolder(name, parentId?)`, `renameFolder(folderId, name)`, `deleteFolder(folderId)` (playlists move up), `moveToFolder(playlistId or folderId, folderId?)`, `createTag(name)`, `renameTag(tagId, name)`, `deleteTag(tagId)`, `tag(trackIds, tagId)`, `untag(trackIds, tagId)` |
 | Listen Later (M2a) | `addToListenLater(trackIds)`, `removeFromListenLater(trackIds)` |
 | Smart playlists (M2b) | `previewSmartPlaylist(rules)`, `createSmartPlaylist(name, rules, options)`, `updateSmartPlaylist(id, rules, options)`, `refreshSmartPlaylist(id)` |
-| Save | `save(trackId)`, `unsave(trackId)`, `cancelSave(trackId)`, `savePlaylist(playlistId)`, `unsavePlaylist(playlistId)` (keeps other pins), `retryMissing(playlistId)`, `setOfflineExtra(kind, on, applyToExisting)` (all on by default; off can delete saved copies, on can fetch for past downloads), `setDownloadQuality(best, dataSaver)`, `setWifiOnly(on)`, `setStorageLimit(bytes)`, `clearTemporaryCache` |
+| Save | `save(trackId)`, `unsave(trackId)`, `cancelSave(trackId)`, `savePlaylist(playlistId)`, `unsavePlaylist(playlistId)` (keeps other pins), `retryMissing(playlistId)`, `setOfflineExtra(kind, on, applyToExisting)` (all on by default; off can delete saved copies, on can fetch for past downloads), `setDownloadQuality(best, dataSaver)`, `setWifiOnly(on)`, `setDataSaver(off, mobileData, always)`, `setStorageLimit(bytes)`, `clearTemporaryCache` |
 | Local files (M1) | `addLocalFolder()` (shell opens the picker), `removeLocalFolder(folderId)`, `rescanLocalFolder(folderId)` |
 | Servers (M2a) | `addServer(kind, address)`, `signInServer(serverId, username, password)` (password passed once, stored in the OS keychain), `testServer(serverId)`, `removeServer(serverId)`, `saveToServer(trackIds, serverId)`, `retryServerJob(jobId)`, `cancelServerJob(jobId)` |
 | Link import | `previewImport(link, kindHint)`, `chooseImportMatch(previewId, rowId, trackId or skip)`, `addImportToLibrary(previewId, localName)` (saves references only, never downloads), `refreshImport(playlistId)` |
@@ -253,7 +254,8 @@ first, then the songs the listener added in the moment, each once.
 `source_down` (browsing or audio), `extractor_outdated`, `forbidden`, `storage_full`, `cancelled`,
 `unsupported`, `stale_revision`, `invalid`, `internal`, `needs_sign_in`, `server_unreachable`,
 `permission_needed`, `cycle_rejected`, `blocked_by_provider` (YouTube is blocking this network; saved, local and
-Navidrome music still play; the app retries later and never hammers the provider). The UI maps each to its own wording.
+Navidrome music still play; the app retries later and never hammers the provider), `needs_wifi` (songs are
+set to save only on Wi-Fi, and the device is on mobile data). The UI maps each to its own wording.
 
 ## Feature map
 
@@ -284,6 +286,7 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Likes | M1 | `TrackView.liked` | `like`, `unlike` |
 | Save and downloads (playlist tiles, Offline Library) | M1 | `downloads` | Save |
 | Everything about a song saved with it | M1 | `offlineExtras`, `downloadSettings` | `setOfflineExtra` |
+| Data saver | M1 | `dataSaver` | `setDataSaver` |
 | Download quality, Wi-Fi only, storage limit | M1 | `downloadSettings`, `storage` | Save |
 | Storage view (why each file is kept) | after core | `storage` | `clearTemporaryCache` |
 | Local folders | M1 | `localFolders`, `library` | Local files |

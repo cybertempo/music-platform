@@ -10,6 +10,7 @@ import '../player/player_backend.dart';
 import '../update/updater.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
+import 'data_saver.dart';
 import 'moment_mode.dart';
 import 'taste_setup.dart';
 import 'value.dart';
@@ -175,6 +176,7 @@ class EngineAppApi implements AppApi {
     }
     tasteSetup.start(on: has('taste_setup'));
     momentMode.start(on: has('moment_mode'));
+    dataSaverControl.start(on: has('data_saver'));
     try {
       libraryProblem = port.libraryProblem();
       if (libraryProblem case final p?) {
@@ -294,6 +296,7 @@ class EngineAppApi implements AppApi {
   }
 
   Future<void> dispose() async {
+    dataSaverControl.dispose();
     for (final s in _subs) {
       // FRB stream cancels complete only when Rust drops the sink; don't await.
       unawaited(s.cancel());
@@ -558,6 +561,9 @@ class EngineAppApi implements AppApi {
 
   // ---- playback and queue ------------------------------------------------------
 
+  /// Shown only until the shell says where the sound comes out.
+  static const _unknownOutput = 'This device';
+
   late final playbackValue = Value<Playback>(_idlePlayback);
   static const Playback _idlePlayback = (
     status: Status.idle,
@@ -567,7 +573,7 @@ class EngineAppApi implements AppApi {
     sampledAt: 0,
     durationMs: 0,
     volume: 100,
-    outputRouteName: 'This device',
+    outputRouteName: _unknownOutput,
     errorCode: null,
   );
   @override
@@ -592,7 +598,7 @@ class EngineAppApi implements AppApi {
       sampledAt: sampledAt,
       durationMs: playerDurationMs ?? e?.track.durationMs?.toInt() ?? 0,
       volume: masterVolume.chosen,
-      outputRouteName: 'This device',
+      outputRouteName: outputs.current.available.single.name,
       errorCode: errorCode,
     ));
   }
@@ -1020,7 +1026,7 @@ class EngineAppApi implements AppApi {
   /// output switcher.
   late final outputsValue = Value<({List<Output> available, String selected})>((
     available: const [
-      (id: 'device', name: 'This device', kind: 'speaker', eqProfile: 'Flat'),
+      (id: 'device', name: _unknownOutput, kind: 'speaker', eqProfile: 'Flat'),
     ],
     selected: 'device',
   ));
@@ -1068,6 +1074,7 @@ class EngineAppApi implements AppApi {
       available: [(id: o.id, name: o.name, kind: o.kind, eqProfile: 'Flat')],
       selected: o.id,
     ));
+    publishPlayback(); // The player names the output too.
   }
 
   late final hearingValue = Value<HearingCheck>((
@@ -1235,6 +1242,9 @@ class EngineAppApi implements AppApi {
   late final momentMode = MomentMode(this);
   @override
   Read<Moment> get moment => momentMode.value;
+  late final dataSaverControl = DataSaverControl(this);
+  @override
+  Read<DataSaver> get dataSaver => dataSaverControl.value;
   @override
   late final Read<List<Shelf>> explore = fixed(const []);
   @override
@@ -1303,7 +1313,8 @@ class EngineAppApi implements AppApi {
     errors: List.unmodifiable(f.errors),
   );
   @override
-  late final Read<DownloadSettings> downloadSettings = fixed((
+  Read<DownloadSettings> get downloadSettings => downloadSettingsValue;
+  late final downloadSettingsValue = Value<DownloadSettings>((
     quality: Quality.best,
     wifiOnly: false,
     storageLimit: 0,

@@ -6,6 +6,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart';
 
 import '../api/value.dart';
+import '../cover_size.dart';
 
 /// Keeps the CPU (and Wi-Fi, when used) awake while audio plays with the
 /// screen off. The foreground media service keeps the process alive, but on
@@ -105,7 +106,9 @@ class MediaSession extends BaseAudioHandler with SeekHandler {
           duration: t.durationMs > 0
               ? Duration(milliseconds: t.durationMs)
               : null,
-          artUri: art is UrlArt ? Uri.tryParse(art.url) : null,
+          artUri: art is UrlArt
+              ? Uri.tryParse(resizedCover(art.url, notificationCoverPx))
+              : null,
         ),
       );
     } else if (t == null && _shownTrack != null) {
