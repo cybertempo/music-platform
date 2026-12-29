@@ -11,7 +11,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use music_core::{
-    EngineEvent, Error, PlaybackState, PlayerErrorKind, QueueEntryId, Result, TrackId,
+    EngineEvent, Error, PlaybackState, PlayerCommand, PlayerErrorKind, QueueEntryId, Result,
+    TrackId,
 };
 
 use tokio::time::Instant;
@@ -76,6 +77,8 @@ pub(crate) enum Outcome {
     Loaded,
     /// What was left in the buffer ran out, so it needs loading after all.
     CutOff,
+    /// Whoever was at it stopped before it was done.
+    Dropped,
     /// The listener paused.
     Paused,
     /// The listener skipped, stopped, pressed Play or chose something.
@@ -90,6 +93,7 @@ impl Outcome {
             Self::CameBack => "the music came back by itself",
             Self::Loaded => "loaded again",
             Self::CutOff => "the buffer ran out",
+            Self::Dropped => "try dropped",
             Self::Paused => "try cancelled: paused",
             Self::Superseded => "try cancelled: something else was chosen",
             Self::GaveUp => "no tries left",
@@ -145,6 +149,30 @@ impl Claim {
         match self {
             Self::Turn { start_ms, .. } => start_ms,
             Self::Recovery(_) => p.position_ms,
+        }
+    }
+}
+
+/// Watches over the work on a [`Recovery`]. If that work is dropped before it is done, the
+/// recovery is over, so the song doesn't wait for a try that never comes.
+struct AtWork<'a> {
+    engine: &'a Engine,
+    recovery: Recovery,
+}
+
+impl Drop for AtWork<'_> {
+    fn drop(&mut self) {
+        let mut p = lock(&self.engine.inner.play);
+        if p.recovery != Some(self.recovery) {
+            return;
+        }
+        self.engine.settle(&mut p, Outcome::Dropped);
+        // Otherwise the song still plays.
+        if self.recovery.reloading {
+            p.wants_playing = false;
+            if self.engine.park(&mut p) {
+                self.engine.send(PlayerCommand::Pause);
+            }
         }
     }
 }
@@ -214,6 +242,10 @@ impl Engine {
         };
         // Not every error stops the music, and what is in the buffer plays on after one.
         // Loading again now would only interrupt it.
+        let work = AtWork {
+            engine: self,
+            recovery: watched,
+        };
         let attempt = loop {
             tokio::time::sleep(WATCH).await;
             let q = lock(&self.inner.queue);
@@ -239,6 +271,7 @@ impl Engine {
                 }
             }
         };
+        drop(work);
         self.reload(entry, attempt).await
     }
 
@@ -263,6 +296,10 @@ impl Engine {
     }
 
     async fn reload(&self, entry: QueueEntryId, mut attempt: Attempt) -> Result<()> {
+        let mut work = AtWork {
+            engine: self,
+            recovery: attempt.recovery,
+        };
         loop {
             tokio::time::sleep(attempt.wait).await;
             if !self.in_hand(attempt.recovery) {
@@ -282,6 +319,7 @@ impl Engine {
                     && let Some(next) = self.next_attempt(&mut p, &attempt.track)
                 {
                     attempt = next;
+                    work.recovery = attempt.recovery;
                     continue;
                 }
             }
@@ -316,6 +354,7 @@ impl Engine {
     fn begin(&self, p: &mut PlayState, reloading: bool) -> Recovery {
         p.recoveries += 1;
         p.pace.steps = 0;
+        p.ended_meanwhile = false;
         let r = Recovery {
             id: p.recoveries,
             reloading,
@@ -325,15 +364,16 @@ impl Engine {
     }
 
     /// The broken song stays where it is until the listener presses Play, which loads it
-    /// again from there.
-    fn park(&self, p: &mut PlayState) {
-        self.unload(p);
+    /// again from there. Returns whether the player had it.
+    fn park(&self, p: &mut PlayState) -> bool {
+        let loaded = self.unload(p);
         p.loading = false;
         p.resume_at = Some(p.position_ms);
         p.state = PlaybackState::Paused;
         self.emit(EngineEvent::PlaybackStateChanged {
             state: PlaybackState::Paused,
         });
+        loaded
     }
 
     /// The listener paused: nothing is tried behind their back.
@@ -344,18 +384,50 @@ impl Engine {
     }
 
     /// A place the player reports. When the song that is being loaded again turns out to
-    /// play, it is left alone.
-    pub(crate) fn sample_pace(&self, p: &mut PlayState, position_ms: u64) {
+    /// play, it is left alone. True if the player said before that it has ended, which only
+    /// counts now.
+    pub(crate) fn sample_pace(&self, p: &mut PlayState, position_ms: u64) -> bool {
         p.pace.sample(position_ms);
-        // One step may be a report from just before the trouble.
-        if p.pace.steps >= 2 && p.recovery.is_some_and(|r| r.reloading) {
-            self.settle(p, Outcome::CameBack);
-            p.loading = false;
-            p.state = PlaybackState::Playing;
-            self.emit(EngineEvent::PlaybackStateChanged {
-                state: PlaybackState::Playing,
-            });
+        self.came_back(p)
+    }
+
+    /// The song that is being loaded again ended. That is the broken stream giving up, or
+    /// what was in the buffer played to the song's end; reports of its place that are still
+    /// on their way can tell. True if it is known already.
+    pub(crate) fn ends_meanwhile(&self, p: &mut PlayState) -> bool {
+        if !p.recovery.is_some_and(|r| r.reloading) {
+            return false;
         }
+        p.ended_meanwhile = true;
+        self.came_back(p)
+    }
+
+    fn came_back(&self, p: &mut PlayState) -> bool {
+        if !p.recovery.is_some_and(|r| r.reloading) {
+            return false;
+        }
+        let last = p.pace.last_ms.unwrap_or(p.position_ms);
+        let at_the_end = p
+            .duration_ms
+            .is_some_and(|d| last.saturating_add(CUT_OFF_MS) >= d);
+        // One step may be a report from just before the trouble. If it ended too, `cut_off`
+        // looks whether that was the end of the song.
+        if p.pace.steps < 2 && !(p.ended_meanwhile && (at_the_end || p.pace.steps > 0)) {
+            return false;
+        }
+        self.settle(p, Outcome::CameBack);
+        p.loading = false;
+        p.position_ms = last;
+        p.state = PlaybackState::Playing;
+        self.emit(EngineEvent::PlaybackStateChanged {
+            state: PlaybackState::Playing,
+        });
+        let ended = std::mem::take(&mut p.ended_meanwhile);
+        if ended {
+            // The player never got this try, so an end here is the first one at this place.
+            p.retries = p.retries.saturating_sub(1);
+        }
+        ended
     }
 
     /// Whether the player's "ended" really is a stream cut off long before its end. The

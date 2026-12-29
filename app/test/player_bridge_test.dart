@@ -21,6 +21,7 @@ class FakeEngine implements RustLibApi {
     heard.add(event);
     numbers.add((load, seq));
   }
+
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -130,21 +131,36 @@ void main() {
     expect(engine.heard.last, PlayerEventDto.ended(entryId: b));
   });
 
-  test('every report says which load it is about, and which is newer', () async {
-    await says(const BackendStateChanged(playing: false, buffering: false, completed: false));
-    await load(a);
-    player.opens[0].complete();
-    await pumpEventQueue();
-    await says(at200);
-    await load(a); // The same song from the start.
-    player.opens[1].complete();
-    await pumpEventQueue();
-    await says(over);
-    await send(const PlayerCommandDto.stop());
-    await says(const BackendStateChanged(playing: false, buffering: false, completed: false));
-    expect([for (final (l, _) in engine.numbers) l], [0, 1, 1, 2, 2, 0]);
-    expect([for (final (_, s) in engine.numbers) s], [1, 2, 3, 4, 5, 6]);
-  });
+  test(
+    'every report says which load it is about, and which is newer',
+    () async {
+      await says(
+        const BackendStateChanged(
+          playing: false,
+          buffering: false,
+          completed: false,
+        ),
+      );
+      await load(a);
+      player.opens[0].complete();
+      await pumpEventQueue();
+      await says(at200);
+      await load(a); // The same song from the start.
+      player.opens[1].complete();
+      await pumpEventQueue();
+      await says(over);
+      await send(const PlayerCommandDto.stop());
+      await says(
+        const BackendStateChanged(
+          playing: false,
+          buffering: false,
+          completed: false,
+        ),
+      );
+      expect([for (final (l, _) in engine.numbers) l], [0, 1, 1, 2, 2, 0]);
+      expect([for (final (_, s) in engine.numbers) s], [1, 2, 3, 4, 5, 6]);
+    },
+  );
 
   test('only the newest of several quick loads speaks', () async {
     await load(a);
@@ -183,6 +199,34 @@ void main() {
       expect(engine.heard.last, PlayerEventDto.ended(entryId: a));
     },
   );
+
+  test('an error from a same-entry reload keeps its original load', () async {
+    await load(a);
+    player.opens[0].complete();
+    await pumpEventQueue();
+
+    // Put both deliveries ahead of the asynchronous connection lookup.
+    player.events$.add(const BackendError('old stream failed', network: true));
+    engine.commands.add(
+      PlayerCommandDto.load(
+        load: ++loads,
+        entryId: a,
+        source: const MediaSourceDto(
+          url: 'https://example.invalid/retry',
+          headers: [],
+        ),
+        startMs: BigInt.zero,
+        autoplay: true,
+      ),
+    );
+    scheduleMicrotask(
+      () => scheduleMicrotask(() => player.opens[1].complete()),
+    );
+    await pumpEventQueue();
+    final index = engine.heard.indexWhere((e) => e is PlayerEventDto_Error);
+    expect(index, isNot(-1));
+    expect(engine.numbers[index].$1, 1);
+  });
 
   test('the kind of connection comes from the network card names', () {
     expect(connectionKind([]), 'no connection');

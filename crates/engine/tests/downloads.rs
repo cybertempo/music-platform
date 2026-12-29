@@ -1095,8 +1095,8 @@ async fn a_file_swapped_in_before_a_song_is_rewritten_stays() {
     let seen = swap_at(&app, FileStep::MoveAside);
     off(&app).await.unwrap();
     until(|| seen.lock().unwrap().is_some()).await;
-    until(|| mine(&path)).await;
-    assert!(app.engine.saved_tracks().is_empty());
+    // It is moved aside, looked at, and put back.
+    until(|| mine(&path) && app.engine.saved_tracks().is_empty()).await;
 
     // Before the new one is made, or while it is written: the song takes another name.
     for (step, strict) in [
@@ -1686,4 +1686,138 @@ async fn without_strict_renames_nothing_is_lost_either() {
     assert_eq!(files(&app.music()), ["Singer - Song.opus"]);
     assert_eq!(digest(&path), original());
     assert_eq!(app.engine.saved_tracks(), [t.id]);
+}
+
+/// Changes one byte of the song in the cache, wherever it is.
+fn damage_cache(app: &App) -> usize {
+    let cache = app.dir.path().join("cache");
+    let mut dirs = vec![cache];
+    let mut n = 0;
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = f.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|e| e == "webm" || e == "part") {
+                let mut data = std::fs::read(&p).unwrap();
+                let at = data.len() / 2;
+                data[at] ^= 0x55;
+                std::fs::write(&p, data).unwrap();
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[tokio::test]
+async fn a_song_damaged_in_the_cache_is_never_saved() {
+    // Between two saves.
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    app.save(&t).await;
+    app.engine.unsave(&t.id).await.unwrap();
+    assert_eq!(damage_cache(&app), 1);
+    assert_eq!(digest(&app.save(&t).await), original());
+
+    // While the save waits for the lyrics, when the audio is there already.
+    let app = App::started().await;
+    let t = app.track("a", "Song");
+    app.info.silent.store(true, SeqCst);
+    let (e, id) = (app.engine.clone(), t.id.clone());
+    let save = tokio::spawn(async move { e.save(&id).await });
+    let mut n = 0;
+    until(|| {
+        let whole = std::fs::read_dir(app.dir.path().join("cache")).is_ok();
+        whole && app.asked.load(SeqCst) > 0
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    n += damage_cache(&app);
+    app.info.silent.store(false, SeqCst);
+    let path = save.await.unwrap().unwrap();
+    assert_eq!(n, 1);
+    assert_eq!(digest(&path), original());
+}
+
+/// The app is killed at any step, and at the next start the folder isn't there (a card taken
+/// out, access withdrawn). Nothing is given up, and once it is back everything is finished.
+#[tokio::test]
+async fn a_folder_that_is_gone_after_a_kill_costs_nothing() {
+    for job in ["save", "rewrite", "remove"] {
+        for strict in [true, false] {
+            // All steps at once, as each may wait for the app to try again.
+            let all = (0..16).map(|n| tokio::spawn(kill_and_hide(job, strict, n)));
+            let mut stopped = 0;
+            for one in all.collect::<Vec<_>>() {
+                stopped += usize::from(one.await.unwrap());
+            }
+            assert!(
+                (2..16).contains(&stopped),
+                "{job} was stopped {stopped} times"
+            );
+        }
+    }
+}
+
+async fn kill_and_hide(job: &str, strict: bool, n: usize) -> bool {
+    let mut app = App::started().await;
+    if !strict {
+        app.engine.without_strict_renames();
+    }
+    let t = app.track("a", "Song");
+    let keep = app.track("k", "Keep");
+    app.save(&keep).await;
+    if job != "save" {
+        app.save(&t).await;
+    }
+    let killed = kill_at(&app, n);
+    match job {
+        "save" => drop(app.engine.save(&t.id).await),
+        "remove" => drop(app.engine.unsave(&t.id).await),
+        _ => {
+            let e = &app.engine;
+            e.set_download_extra(ExtraKind::Lyrics, false, false)
+                .await
+                .unwrap();
+            let _ = e.set_download_extra(ExtraKind::Lyrics, false, true).await;
+            until(|| killed.load(SeqCst) || app.nothing_to_rewrite()).await;
+        }
+    }
+    if !killed.load(SeqCst) {
+        return false;
+    }
+    let about = format!("{job}, strict {strict}, step {n}");
+    let away = app.dir.path().join("away");
+    std::fs::rename(app.music(), &away).unwrap();
+    app.reopen_strict(strict);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    // What the app made in its place meanwhile is empty.
+    if app.music().exists() {
+        assert!(files(&app.music()).is_empty(), "{about}");
+        std::fs::remove_dir_all(app.music()).unwrap();
+    }
+    std::fs::rename(&away, app.music()).unwrap();
+    // The app itself comes back to a change the listener asked for.
+    if job != "rewrite" {
+        app.reopen_strict(strict);
+    }
+    no_jobs(&app).await;
+    app.rewritten().await;
+    assert!(app.engine.saved_tracks().contains(&keep.id), "{about}");
+    assert_eq!(digest(&app.save(&keep).await), original(), "{about}");
+    if job != "remove" {
+        let path = app.save(&t).await;
+        assert_eq!(digest(&path), original(), "{about}");
+        assert!(app.engine.saved_tracks().contains(&t.id), "{about}");
+        if job == "rewrite" {
+            for t in [&t, &keep] {
+                let lyrics = tag(&app.save(t).await);
+                assert_eq!(lyrics.get_string(ItemKey::Lyrics), None, "{about}");
+            }
+        }
+    } else {
+        assert!(!app.engine.saved_tracks().contains(&t.id), "{about}");
+    }
+    true
 }

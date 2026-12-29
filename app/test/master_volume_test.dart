@@ -11,8 +11,12 @@ class LoudPlayer implements PlayerBackend {
   Completer<void>? slow;
   bool broken = false;
 
+  /// Every level it was set to, when that began.
+  final asked = <double>[];
+
   @override
   Future<void> setVolume(double v) async {
+    asked.add(v);
     await slow?.future;
     if (broken) throw StateError('no');
     volume = v;
@@ -121,4 +125,43 @@ void main() {
     await volume.setShare(Quieter.prompt, double.nan);
     expect(player.volume, 0);
   });
+
+  test(
+    'a prompt, a fade and the listener at once never make it louder',
+    () async {
+      await volume.choose(80);
+      // The engine's fade, while a prompt is spoken and the player is slow to answer.
+      var limit = 0.8;
+      void check() {
+        for (final v in player.asked) {
+          expect(v, lessThanOrEqualTo(limit + 1e-9));
+        }
+        player.asked.clear();
+      }
+
+      check();
+      player.slow = Completer();
+      final all = [
+        limited.setVolume(0.5),
+        volume.setShare(Quieter.prompt, 0.3),
+        limited.setVolume(0.4),
+      ];
+      await pumpEventQueue();
+      check();
+      // Turned down while the last write is still on its way, then both end.
+      all.add(volume.choose(10));
+      limit = 0.1;
+      all
+        ..add(volume.setShare(Quieter.prompt, 1))
+        ..add(limited.setVolume(1));
+      player.slow!.complete();
+      player.slow = null;
+      await Future.wait(all);
+      check();
+      expect(player.volume, closeTo(0.1, 1e-9));
+      // And a load that waits for its turn has the newest level.
+      await limited.open('b');
+      expect(player.log.last, 'open 0.1');
+    },
+  );
 }

@@ -659,3 +659,28 @@ async fn a_late_position_from_an_earlier_load_does_not_start_the_fade() {
         .unwrap();
     assert!(!volumes(&r.sent().await).is_empty());
 }
+
+#[tokio::test]
+async fn an_ended_timer_cannot_restore_volume_during_the_replacement_fade() {
+    let mut r = Rig::playing(&["a", "b"]).await;
+    r.sleep(SOON, false);
+    r.ended(1).await;
+
+    r.sleep(SleepAfter::EndOfSong, true);
+    r.report(PlaybackState::Paused).await;
+    let entry = r.current();
+    r.engine
+        .on_player_event(PlayerEvent::Duration {
+            entry,
+            duration_ms: 60_000,
+        })
+        .await
+        .unwrap();
+    r.at(58_000).await;
+    let initial = volumes(&r.sent().await);
+    assert!(initial.iter().any(|&v| v > 0.0 && v < 1.0), "{initial:?}");
+
+    tokio::time::sleep(Duration::from_millis(550)).await;
+    assert!(r.engine.sleep_timer().borrow().timer.is_some());
+    assert!(!volumes(&r.sent().await).contains(&1.0));
+}

@@ -75,6 +75,8 @@ struct PlayState {
     /// Numbers them.
     recoveries: u64,
     pace: trouble::Pace,
+    /// The player said the song ended while it was being loaded again.
+    ended_meanwhile: bool,
     /// The number of the Load the player was given last; 0 after a Stop.
     load: u32,
     /// How many there were.
@@ -96,6 +98,8 @@ struct PlayState {
     asked: u64,
     /// The newest choice that plays, or has played.
     landed: Request,
+    /// The newest choice of a song or a collection, not just Next or Play.
+    picked: Request,
     /// The last Pause, until Play is pressed.
     paused_at: Request,
     /// Where the restored session left off; the first Play starts there.
@@ -266,6 +270,7 @@ impl Engine {
                     recovery: None,
                     recoveries: 0,
                     pace: trouble::Pace::default(),
+                    ended_meanwhile: false,
                     load: 0,
                     loads: 0,
                     last_state: 0,
@@ -281,6 +286,7 @@ impl Engine {
                     loading: false,
                     asked: 0,
                     landed: Request::default(),
+                    picked: Request::default(),
                     paused_at: Request::default(),
                     wants_playing: false,
                 }),
@@ -439,7 +445,7 @@ impl Engine {
             };
             q.set_current(entry).is_ok().then(|| {
                 let r = p.request();
-                p.land(r);
+                p.pick(r);
                 Plan::Follow(Advance::RestorePrevious {
                     entry: Some(entry),
                     position_ms: start_ms,
@@ -682,8 +688,11 @@ impl Engine {
         let mut p = lock(&self.inner.play);
         p.heard.interrupted();
         if p.loaded && p.loading {
-            // The stream broke and is being loaded again; it starts there.
+            // The stream broke and is being loaded again; it starts there. Where the
+            // player was, or that it ended, says nothing any more.
             p.position_ms = position_ms;
+            p.pace = trouble::Pace::default();
+            p.ended_meanwhile = false;
         } else if !p.loaded && !p.loading && p.resume_at.is_some() {
             // Nothing is loaded. Play starts there.
             p.position_ms = position_ms;
@@ -1037,6 +1046,7 @@ impl Engine {
                     before,
                     heard,
                     save,
+                    ended,
                 }) = self.listen(about, entry, position_ms, sampled_at_unix_ms)
                 else {
                     return Ok(());
@@ -1049,6 +1059,9 @@ impl Engine {
                 }
                 if save {
                     self.save_session();
+                }
+                if ended {
+                    self.ended(about, entry).await?;
                 }
             }
             PlayerEvent::AdvancedTo { entry } => {
@@ -1078,26 +1091,7 @@ impl Engine {
                     p.duration_ms = Some(duration_ms);
                 }
             }
-            PlayerEvent::Ended { entry } if self.cut_off(about, entry) => {
-                self.recover_cut_off(about, entry).await?;
-            }
-            PlayerEvent::Ended { entry } => {
-                let decision = self.decide(|q, p| {
-                    // Only once, and not for a song that isn't the one playing any more.
-                    // While it is being loaded again, that was the broken stream.
-                    if !about.holds(p)
-                        || !p.loaded
-                        || p.loading
-                        || q.current().map(|e| e.id) != Some(entry)
-                    {
-                        return None;
-                    }
-                    Some(self.after_end(q, p))
-                });
-                if let Some(d) = decision {
-                    self.carry_out(d).await?;
-                }
-            }
+            PlayerEvent::Ended { entry } => self.ended(about, entry).await?,
             PlayerEvent::Error {
                 entry: Some(entry),
                 kind,
@@ -1108,6 +1102,34 @@ impl Engine {
                 // message, the real load will report its own failure.
                 tracing::debug!(%message, "player error for another entry");
             }
+        }
+        Ok(())
+    }
+
+    /// The player says that `entry` ended.
+    async fn ended(&self, about: About, entry: QueueEntryId) -> Result<()> {
+        {
+            let q = lock(&self.inner.queue);
+            let mut p = lock(&self.inner.play);
+            if !about.holds(&p) || q.current().map(|e| e.id) != Some(entry) {
+                return Ok(());
+            }
+            self.ends_meanwhile(&mut p);
+        }
+        if self.cut_off(about, entry) {
+            return self.recover_cut_off(about, entry).await;
+        }
+        let decision = self.decide(|q, p| {
+            // Only once, and not for a song that isn't the one playing any more.
+            // While it is being loaded again, that was the broken stream.
+            if !about.holds(p) || !p.loaded || p.loading || q.current().map(|e| e.id) != Some(entry)
+            {
+                return None;
+            }
+            Some(self.after_end(q, p))
+        });
+        if let Some(d) = decision {
+            self.carry_out(d).await?;
         }
         Ok(())
     }
@@ -1224,6 +1246,8 @@ struct Sampled {
     heard: Option<Listen>,
     /// Whether the session should be saved.
     save: bool,
+    /// The song had ended before this arrived.
+    ended: bool,
 }
 
 impl Engine {
@@ -1250,7 +1274,7 @@ impl Engine {
             sampled_at_unix_ms,
         };
         self.sleep_hears(&ev, Some(entry));
-        self.sample_pace(&mut p, position_ms);
+        let ended = self.sample_pace(&mut p, position_ms);
         if p.loading {
             return None;
         }
@@ -1267,6 +1291,7 @@ impl Engine {
             before,
             heard,
             save,
+            ended,
         })
     }
 

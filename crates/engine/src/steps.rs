@@ -133,6 +133,12 @@ impl Drop for Unfinished<'_> {
 }
 
 impl PlayState {
+    /// The listener chose the song that plays now, with `r`.
+    pub(crate) fn pick(&mut self, r: Request) {
+        self.picked = self.picked.max(r);
+        self.land(r);
+    }
+
     pub(crate) fn request(&mut self) -> Request {
         self.asked += 1;
         Request(self.asked)
@@ -163,7 +169,7 @@ impl Engine {
         self.wake_up();
         let mut p = lock(&self.inner.play);
         let turn = self.claim_with(q, &mut p, entry, 0)?;
-        p.land(r);
+        p.pick(r);
         Ok(turn)
     }
 

@@ -929,3 +929,50 @@ async fn a_finished_file_from_another_source_is_not_reused() {
     let a = open(dir.path(), &origin).await;
     assert!(a.progress().await.published);
 }
+
+#[tokio::test]
+async fn published_same_length_damage_is_not_returned_by_save_or_read() {
+    let d = tempfile::tempdir().unwrap();
+    let data = wav();
+    let origin = Origin::new(data.clone());
+    let asset = open(d.path(), &origin).await;
+    let path = asset.save().await.unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), data);
+    let mut damaged = data.clone();
+    damaged[1025] ^= 1;
+    std::fs::write(&path, damaged).unwrap();
+
+    let saved = asset.save_while(|| true).await;
+    let read = asset.read(1025, 1).await;
+    let save_ok = match saved {
+        Ok(Some(path)) => std::fs::read(path).unwrap() == data,
+        _ => true,
+    };
+    let read_ok = read.map_or(true, |bytes| bytes.as_ref() == &data[1025..1026]);
+    assert!(
+        save_ok && read_ok,
+        "safe save={save_ok}, safe read={read_ok}"
+    );
+}
+
+#[tokio::test]
+async fn repair_obeys_the_save_transfer_gate() {
+    let d = tempfile::tempdir().unwrap();
+    let origin = Origin::new(wav());
+    let asset = open(d.path(), &origin).await;
+    asset.read(CHUNK, 1).await.unwrap();
+    asset.read(0, 1).await.unwrap();
+    drop(asset);
+    let path = d.path().join("track-1.part");
+    let mut damaged = std::fs::read(&path).unwrap();
+    damaged[1025] ^= 1;
+    std::fs::write(path, damaged).unwrap();
+    let asset = open(d.path(), &origin).await;
+    let before = origin.requests();
+    assert!(asset.save_while(|| false).await.unwrap().is_none());
+    assert_eq!(
+        origin.requests(),
+        before,
+        "a repair fetched bytes after permission was withdrawn"
+    );
+}

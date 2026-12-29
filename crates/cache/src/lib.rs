@@ -21,7 +21,7 @@ mod open_files;
 mod proxy;
 mod prune;
 
-pub use asset::{Asset, AssetConfig, CacheError, HEAD_BYTES, Progress};
+pub use asset::{Asset, AssetConfig, CacheError, HEAD_BYTES, Progress, file_sha256};
 pub use complete::complete_copy;
 pub use fetch::{
     AssetIdentity, ChunkFetcher, FetchError, HttpFetcher, RangeMode, Source, http_client,

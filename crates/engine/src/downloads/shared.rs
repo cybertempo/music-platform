@@ -75,7 +75,7 @@ pub(super) enum Look {
 }
 
 /// Looks whether all of the audio in the file at `path` is `audio`.
-fn look(path: &Path, audio: Audio) -> Look {
+pub(super) fn look(path: &Path, audio: Audio) -> Look {
     // A link is never something the app made.
     match std::fs::symlink_metadata(path) {
         Ok(m) if m.is_file() => {}
@@ -277,6 +277,13 @@ impl Engine {
             _ => false,
         };
         jobs.iter().any(needs)
+    }
+
+    /// Whether the song's file may still be under the name it was moved aside to.
+    pub(super) fn is_being_replaced(&self, id: &TrackId) -> bool {
+        let jobs = self.jobs();
+        let is = |j: &Job| matches!(&j.does, Does::Replace { id: i, .. } if i == id);
+        jobs.iter().any(is)
     }
 
     /// For a job that failed: keeps `work` if it is still needed.
@@ -603,7 +610,7 @@ impl Engine {
     /// name in the new one.
     fn put_back(&self, aside: &Path, path: &Path) -> bool {
         self.step(FileStep::PutBack, path);
-        match self.rename_new(aside, path) {
+        match patiently(|| self.rename_new(aside, path)) {
             Ok(()) => true,
             Err(e) => {
                 tracing::warn!(error = %e, "a file that was moved aside stays there");

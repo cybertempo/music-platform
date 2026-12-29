@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::{SEARCH_TIMEOUT, personal};
 use crate::queue::{EndBehaviour, EntryOrigin, Queue, Reason};
+use crate::steps::Request;
 use crate::taste::{DAY_MS, in_parallel};
 use crate::{Engine, lock, now_unix_ms, runtime};
 
@@ -387,6 +388,17 @@ impl Engine {
         Ok(self.inner.moment.turn.fetch_add(1, SeqCst) + 1)
     }
 
+    /// Fails if the listener chose something else while a moment's songs were looked up:
+    /// another moment, none, or a song. Next and Play don't call the moment off. Call with
+    /// the queue held, before changing it.
+    fn still_wanted(&self, turn: u64, request: Request) -> Result<()> {
+        if self.inner.moment.turn.load(SeqCst) == turn && lock(&self.inner.play).picked <= request {
+            Ok(())
+        } else {
+            Err(Error::Cancelled)
+        }
+    }
+
     fn before(&self) -> Option<Before> {
         self.library()
             .setting::<Option<Before>>(BEFORE_KEY)
@@ -438,9 +450,6 @@ impl Engine {
         let m = Moment::understand(text)
             .ok_or_else(|| Error::invalid("name a mood, a style, a language or an artist"))?;
         let lists = self.fetch_moment(&m).await?;
-        if self.inner.moment.turn.load(SeqCst) != turn {
-            return Err(Error::Cancelled);
-        }
         let songs = self.pick_for_words(&m, &lists, &HashSet::new());
         if songs.is_empty() {
             return Err(Error::NotFound {
@@ -450,6 +459,7 @@ impl Engine {
         let loose = !lists.iter().any(|l| l.exact);
         let (first, rev) = {
             let mut q = lock(&self.inner.queue);
+            self.still_wanted(turn, request)?;
             let kind = MomentKind::Words(m.clone());
             self.replace_queue(&mut q, Active::new(kind, loose), false)?;
             q.append_picks(with_reason(&m.text, songs));
@@ -484,13 +494,11 @@ impl Engine {
         for id in ids.iter().take(MAX_PICKS) {
             songs.push(self.track(id).await?);
         }
-        if self.inner.moment.turn.load(SeqCst) != turn {
-            return Err(Error::Cancelled);
-        }
         let mut active = Active::new(MomentKind::Songs(songs.clone()), false);
         if songs.is_empty() {
             {
                 let q = lock(&self.inner.queue);
+                self.still_wanted(turn, request)?;
                 active.since = q.mark();
                 self.change_moment(|a| {
                     active.replaced = a.as_ref().is_some_and(|a| a.replaced);
@@ -503,6 +511,7 @@ impl Engine {
         }
         let (first, plays_on, rev) = {
             let mut q = lock(&self.inner.queue);
+            self.still_wanted(turn, request)?;
             let plays_on = q.current().is_some_and(|e| e.track.id == songs[0].id);
             self.replace_queue(&mut q, active, plays_on)?;
             q.append(songs.split_off(usize::from(plays_on)));
@@ -527,8 +536,12 @@ impl Engine {
     /// Turns the mode off and forgets it. The song that is playing finishes; after it the
     /// queue from before goes on or, if nothing is left in it, "Made for you".
     pub fn stop_moment(&self) -> Result<()> {
-        self.inner.moment.turn.fetch_add(1, SeqCst);
-        let was = self.change_moment(Option::take)?;
+        let was = {
+            // Held so that this can't come between `still_wanted` and what follows it.
+            let _q = lock(&self.inner.queue);
+            self.inner.moment.turn.fetch_add(1, SeqCst);
+            self.change_moment(Option::take)?
+        };
         self.forget_fetched();
         match was {
             Some(a) if a.replaced => self.go_back(),

@@ -40,7 +40,7 @@ use tokio::time::Instant;
 
 use crate::{Engine, Prepared, lock, media, runtime};
 pub use shared::FileStep;
-use shared::{Audio, Place, Purpose, Song, Taken, Work, rename_private, write_private};
+use shared::{Audio, Look, Place, Purpose, Song, Taken, Work, rename_private, write_private};
 
 const FOLDER_KEY: &str = "downloads.folder";
 const EXTRAS_KEY: &str = "downloads.extras";
@@ -377,21 +377,9 @@ impl Engine {
             .media
             .asset(Arc::downgrade(&self.inner.registry), id, &pref, stream)
             .await?;
-        let me = self.clone();
         let (here, until) = watch::channel(None);
         let transfer = async {
-            let saved = tokio::spawn(async move {
-                // Wi-Fi may drop halfway: what is here already stays for the next try.
-                let saved = asset.save_while(|| me.may_save_now().is_ok()).await;
-                match saved {
-                    Ok(Some(path)) => Ok(path),
-                    Ok(None) => Err(Error::NeedsWifi),
-                    Err(e) => Err(me.may_save_now().err().unwrap_or(media::cache_error(e))),
-                }
-            })
-            .await
-            .map_err(|e| Error::internal(e.to_string()))
-            .flatten();
+            let saved = self.fill(&asset).await;
             let wait = if saved.is_ok() {
                 EXTRAS_WAIT
             } else {
@@ -402,7 +390,7 @@ impl Engine {
         };
         let want = |k| self.wants_extra(k);
         let (cached, looked) = tokio::join!(transfer, self.look_up(&track, want, Some(until)));
-        let cached = cached?;
+        cached?;
 
         let path = {
             let _files = self.inner.downloads.files.lock().await;
@@ -419,7 +407,12 @@ impl Engine {
                 extras,
                 ..Purpose::default()
             };
-            let Some((new, job)) = self.publish(&cached, &track, Some(tags), &why).await? else {
+            let copy = self.copy_whole(&asset).await?;
+            let placed = self.publish(copy.path(), &track, Some(tags), &why).await;
+            if placed.is_err() {
+                self.drop_work(copy);
+            }
+            let Some((new, job)) = placed? else {
                 return Err(Error::internal("the song wasn't put anywhere"));
             };
             self.finish_publish(&track, &new, &why)?;
@@ -431,6 +424,50 @@ impl Engine {
             self.spawn_extras(id.clone());
         }
         Ok(path)
+    }
+
+    /// Downloads what is missing of `asset`, and returns its file.
+    async fn fill(&self, asset: &Arc<music_cache::Asset>) -> Result<PathBuf> {
+        let (me, asset) = (self.clone(), asset.clone());
+        tokio::spawn(async move {
+            // Wi-Fi may drop halfway: what is here already stays for the next try.
+            let saved = asset.save_while(|| me.may_save_now().is_ok()).await;
+            match saved {
+                Ok(Some(path)) => Ok(path),
+                Ok(None) => Err(Error::NeedsWifi),
+                Err(e) => Err(me.may_save_now().err().unwrap_or(media::cache_error(e))),
+            }
+        })
+        .await
+        .map_err(|e| Error::internal(e.to_string()))
+        .flatten()
+    }
+
+    /// A private copy of the song in `asset`. What was copied is checked, not the cached
+    /// file: that can change in between. If it did, it is repaired and copied again.
+    async fn copy_whole(&self, asset: &Arc<music_cache::Asset>) -> Result<Work> {
+        for _ in 0..3 {
+            let from = self.fill(asset).await?;
+            let Some(sha) = asset.sha256().await else {
+                continue; // Found damaged just now.
+            };
+            let dir = self.work_dir();
+            let copy = blocking(move || {
+                let work = Work::new(&dir, &extension(&from))?;
+                match copy_over(&from, work.path()) {
+                    // Found damaged just now, by the player.
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                    copied => copied?,
+                }
+                let whole = music_cache::file_sha256(work.path())? == sha;
+                Ok(whole.then_some(work))
+            });
+            if let Some(work) = copy.await? {
+                return Ok(work);
+            }
+            tracing::warn!("a cached song changed while it was copied");
+        }
+        Err(Error::internal("the cached song keeps changing on disk"))
     }
 
     /// Writes down where the file of `track` is now. Safe to repeat.
@@ -691,6 +728,20 @@ impl Engine {
             // It can't be read now, which says nothing about later.
             Err(_) => None,
         }
+    }
+
+    /// Whether `id` surely has no file any more. One that can't be read now, or is still to
+    /// be put back after an interruption, isn't lost.
+    fn lost_its_file(&self, id: &TrackId) -> bool {
+        let Ok(record) = self.inner.library.download(id) else {
+            return false;
+        };
+        let Some(path) = record.and_then(|d| (d.state == DownloadState::Ready).then_some(d.path?))
+        else {
+            return true;
+        };
+        let is = shared::look(Path::new(&path), self.audio_of(id).unwrap_or_default());
+        matches!(is, Look::Gone | Look::NotOurs) && !self.is_being_replaced(id)
     }
 
     /// The cover saved with `id`, for showing it with no network.
@@ -1077,7 +1128,13 @@ impl Engine {
     async fn try_add_extras(&self, id: &TrackId) -> Result<()> {
         if self.listed_file(id).is_none() {
             let _files = self.inner.downloads.files.lock().await;
-            return self.rewrite_done(id);
+            self.settle_jobs().await?;
+            if self.lost_its_file(id) {
+                return self.rewrite_done(id);
+            }
+            if self.listed_file(id).is_none() {
+                return Err(Error::internal("the saved song can't be read now"));
+            }
         }
         let track = self.track(id).await?;
         let want = |k| self.song_wants(id, k);

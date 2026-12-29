@@ -268,7 +268,7 @@ impl Engine {
             }
             self.pause_with(&mut p);
         }
-        self.restore_level().await;
+        self.restore_level(turn + 1).await;
     }
 
     /// Ends timer `turn`; false if it isn't the one running any more.
@@ -285,10 +285,14 @@ impl Engine {
         true
     }
 
-    async fn restore_level(&self) {
+    /// Once the pause is through. `turn` is what the end of the timer made it: a timer set
+    /// since has its own level.
+    async fn restore_level(&self, turn: u64) {
         tokio::time::sleep(RESTORE_DELAY).await;
         let mut s = lock(&self.inner.sleep.state);
-        self.set_level(&mut s, 1.0);
+        if s.turn == turn {
+            self.set_level(&mut s, 1.0);
+        }
     }
 
     // ---- hooks in playback ---------------------------------------------------------
@@ -396,6 +400,7 @@ impl Engine {
 
     fn restore_level_soon(&self) {
         let me = self.clone();
-        runtime::spawn(async move { me.restore_level().await });
+        let turn = lock(&self.inner.sleep.state).turn;
+        runtime::spawn(async move { me.restore_level(turn).await });
     }
 }

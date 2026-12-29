@@ -98,11 +98,14 @@ class PlayerBridge {
 
   Future<void> _report(BackendEvent e) async {
     if (_opening) return;
-    final entry = _entry;
+    // Taken now: by the time the report is ready, another load may have begun.
+    final entry = _entry, load = _number, seq = ++_reports;
+    Future<void> send(PlayerEventDto e) =>
+        reportPlayerEvent(load: load, seq: seq, event: e);
     if (e is BackendStateChanged && e.completed) {
       if (entry == null || _endedFor == entry) return;
       _endedFor = entry;
-      await _send(PlayerEventDto.ended(entryId: entry));
+      await send(PlayerEventDto.ended(entryId: entry));
       return;
     }
     final PlayerEventDto? dto = switch (e) {
@@ -143,11 +146,8 @@ class PlayerBridge {
         ),
       _ => null,
     };
-    if (dto != null) await _send(dto);
+    if (dto != null) await send(dto);
   }
-
-  Future<void> _send(PlayerEventDto e) =>
-      reportPlayerEvent(load: _number, seq: ++_reports, event: e);
 
   /// The kind of connection the phone or computer has now, by the names its network
   /// cards go by (no permission needed). For the crash report.
