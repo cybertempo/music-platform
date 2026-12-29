@@ -14,12 +14,14 @@ class _Fixed<T> implements Read<T> {
 }
 
 class _LongTitle extends FakeAppApi {
+  _LongTitle({this.playing = false});
+  final bool playing;
   @override
   late final Read<Playback> playback = _Fixed((
-    status: Status.paused,
+    status: playing ? Status.playing : Status.paused,
     entryId: 'test',
     positionMs: 85000,
-    sampledAt: 0,
+    sampledAt: playing ? DateTime.now().millisecondsSinceEpoch : 0,
     durationMs: 224000,
     volume: 80,
     outputRouteName: 'This device',
@@ -73,9 +75,11 @@ void main() {
     Size size = const Size(384, 845),
     double scale = 1,
     bool long = false,
+    bool playing = false,
+    Parts parts = const Parts(),
     bool motion = true,
   }) async {
-    f = long ? _LongTitle() : FakeAppApi();
+    f = long || playing ? _LongTitle(playing: playing) : FakeAppApi();
     addTearDown(f.dispose);
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = size;
@@ -85,6 +89,7 @@ void main() {
       (h) => long
           ? Image.asset('assets/cover1.jpg', fit: BoxFit.cover)
           : const SizedBox(),
+      parts: parts,
     );
     await t.pumpWidget(
       MaterialApp(
@@ -104,7 +109,11 @@ void main() {
         ),
       ),
     );
-    await t.pumpAndSettle();
+    await t.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 5),
+    );
   }
 
   Future<void> tap(WidgetTester t, Finder finder) async {
@@ -124,18 +133,80 @@ void main() {
   Future<void> appearance(WidgetTester t) async {
     await tap(t, find.byTooltip('Settings'));
     await t.scrollUntilVisible(
-      find.text('Appearance'),
+      find.text('Colour'),
       260,
       scrollable: find.byType(Scrollable).first,
     );
-    await tap(t, find.text('Appearance'));
+    await tap(t, find.text('Colour'));
   }
 
   Future<void> open(WidgetTester t) async {
-    await t.drag(find.text('Mazha').last, const Offset(0, -65));
+    await t.drag(find.textContaining('Mazha').last, const Offset(0, -65));
     await t.pumpAndSettle();
     expect(find.byTooltip('More options'), findsOneWidget);
   }
+
+  testWidgets('mini player respects replacement artwork and play button', (
+    t,
+  ) async {
+    await mount(
+      t,
+      parts: Parts(
+        artwork: (c, l, track, size) => const Text('art'),
+        playButton: (c, l, p, {bool compact = false}) =>
+            Text(compact ? 'compact' : 'full'),
+      ),
+    );
+    expect(find.text('compact'), findsOneWidget);
+    expect(find.text('art'), findsWidgets);
+  });
+
+  testWidgets('Home settles between compact progress ticks while playing', (
+    t,
+  ) async {
+    await mount(t, playing: true);
+    expect(find.byTooltip('Pause'), findsOneWidget);
+    await t.pump(const Duration(seconds: 1));
+    expect(t.binding.hasScheduledFrame, isFalse);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('song menu keeps text and icons inside the page margins', (
+    t,
+  ) async {
+    await mount(t);
+    await open(t);
+    await tap(t, find.byTooltip('More options'));
+    for (final type in [Icon, Text]) {
+      final items = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(type),
+      );
+      expect(items, findsWidgets);
+      for (final e in items.evaluate()) {
+        final rect = t.getRect(find.byWidget(e.widget));
+        expect(rect.left, greaterThanOrEqualTo(20));
+        expect(rect.right, lessThanOrEqualTo(364));
+      }
+    }
+    await expectLater(
+      find.byType(Overlay).first,
+      matchesGoldenFile('goldens/song-menu-phone-dark.png'),
+    );
+  }, tags: ['golden']);
+
+  testWidgets('Settings end with crash reports', (t) async {
+    await mount(t);
+    f.setCrashes(['Closed unexpectedly']);
+    await tap(t, find.byTooltip('Settings'));
+    await t.drag(find.byType(ListView).first, const Offset(0, -1500));
+    await t.pumpAndSettle();
+    expect(find.text('Crash reports').hitTestable(), findsOneWidget);
+    await expectLater(
+      find.byType(Overlay).first,
+      matchesGoldenFile('goldens/settings-end-phone-dark.png'),
+    );
+  }, tags: ['golden']);
 
   testWidgets('one back history restores settings and returns tabs to Home', (
     t,
@@ -145,7 +216,7 @@ void main() {
     await appearance(t);
     expect(canPop(t), isFalse);
     await back(t);
-    expect(find.text('Appearance').hitTestable(), findsOneWidget);
+    expect(find.text('Colour').hitTestable(), findsOneWidget);
     await back(t);
     expect(canPop(t), isTrue);
     await tap(t, find.byTooltip('Library'));
@@ -165,8 +236,7 @@ void main() {
       await t.drag(list, const Offset(0, 4000));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
-      expect(find.text('App updates').hitTestable(), findsOneWidget);
-      expect(find.text('Crash reports').hitTestable(), findsOneWidget);
+      expect(find.text('Colour').hitTestable(), findsOneWidget);
     }
 
     Future<void> visit(String page) async {
@@ -178,12 +248,18 @@ void main() {
     }
 
     await tap(t, find.byTooltip('Settings'));
-    for (final page in ['Appearance', 'Equalizer', 'Source status']) {
+    for (final page in ['Colour', 'Equalizer', 'Source status']) {
       await visit(page);
     }
     // Opened folds, then leaving at once: the page must still come back.
-    await tap(t, find.text('Release notes'));
+    await t.scrollUntilVisible(
+      find.text('Crash reports'),
+      260,
+      scrollable: list,
+    );
     await tap(t, find.text('Crash reports'));
+    await t.drag(list, const Offset(0, 4000));
+    await t.pumpAndSettle();
     await tap(t, find.byTooltip('Home'));
     await tap(t, find.byTooltip('Settings'));
     expect(t.takeException(), isNull);
@@ -199,7 +275,7 @@ void main() {
       value: 'custom',
     );
     await t.pumpAndSettle();
-    await visit('Appearance');
+    await visit('Colour');
   });
   testWidgets('Queue returns to player and a sheet closes first', (t) async {
     await mount(t, motion: false);
@@ -389,6 +465,48 @@ void main() {
     expect(t.widget<Slider>(hue).value, isNot(initial));
     await back(t);
     expect(f.uiPrefs.current[customColourKey], isNull);
+  });
+  testWidgets('handle dismisses the picker without applying a colour', (
+    t,
+  ) async {
+    await mount(t);
+    await appearance(t);
+    await tap(t, find.text('Your colour'));
+    final sheet = find.byType(BottomSheet);
+    final start = t.getTopLeft(sheet) + Offset(t.getSize(sheet).width / 2, 16);
+    await t.flingFrom(start, const Offset(0, 400), 1400);
+    await t.pumpAndSettle();
+    expect(sheet, findsNothing);
+    expect(f.uiPrefs.current[customColourKey], isNull);
+  });
+  testWidgets('phone tabs, settings and compact player fit at large scale', (
+    t,
+  ) async {
+    await mount(t, scale: 2);
+    final label = t.renderObject<RenderBox>(find.text('Downloads').last);
+    expect(
+      label.localToGlobal(label.size.topRight(Offset.zero)).dx,
+      lessThanOrEqualTo(380.01),
+    );
+    for (final name in ['Home', 'Search', 'Queue', 'Library', 'Downloads']) {
+      await tap(t, find.text(name).last);
+      expect(find.byTooltip('Settings'), findsOneWidget);
+      expect(find.byTooltip('Refresh Home'), findsNothing);
+      expect(t.getSize(find.byTooltip(name).last).height, 64);
+      expect(
+        t
+            .getSize(
+              find
+                  .ancestor(
+                    of: find.byTooltip('Next'),
+                    matching: find.byType(Stack),
+                  )
+                  .first,
+            )
+            .height,
+        64,
+      );
+    }
   });
   testWidgets('picker reference', (t) async {
     await mount(t);

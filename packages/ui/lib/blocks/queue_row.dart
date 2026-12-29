@@ -13,7 +13,12 @@ Widget _queueRow(BuildContext c, Luma l, QueueView q, int i) {
         ? 'Now playing'
         : e.pinned
         ? 'Pinned'
-        : e.origin.name,
+        : switch (e.origin) {
+            Origin.manual => 'Added by you',
+            Origin.radio => 'Suggested',
+            Origin.linked => 'Linked',
+            Origin.fallback => 'Fallback playlist',
+          },
     trailing: PopupMenuButton<String>(
       tooltip: 'Edit ${t.title}',
       onSelected: (a) {

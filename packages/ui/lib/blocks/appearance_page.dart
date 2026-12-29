@@ -5,29 +5,15 @@ Widget appearancePage(BuildContext c, Luma l) => watch(l.api.uiPrefs, (prefs) {
   final custom = customAccent(prefs);
   final t = c.tokens;
   return ListView(
-    padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+    padding: _pagePadding(c),
     children: [
-      SizedBox(
-        height: 56,
-        child: Row(
-          children: [
-            Transform.translate(
-              offset: const Offset(-10, 0),
-              child: action('Back', Icons.arrow_back, () => _back(c)),
-            ),
-            Expanded(child: Text('Appearance', style: c.headline)),
-          ],
-        ),
-      ),
-      const Text(
-        'Colour',
-        style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-      ),
-      c.gap,
+      top(c, 'Appearance', back: true),
+      _sectionHeading(c, 'Colour'),
+      const SizedBox(height: LumaTokens.headingGap),
       LayoutBuilder(
         builder: (ctx, box) {
           final minWidth = t.tile - t.spaceXl;
-          final gap = t.spaceM;
+          final gap = t.spaceS;
           final columns =
               ((box.maxWidth + gap) / (c.large ? t.largeTile : minWidth))
                   .floor()

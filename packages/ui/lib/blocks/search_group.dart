@@ -6,7 +6,7 @@ Widget _searchGroup(BuildContext c, Luma l, SearchGroup g) => Container(
     color: c.colors.surfaceContainer,
     borderRadius: BorderRadius.circular(c.tokens.radiusM),
   ),
-  padding: EdgeInsets.symmetric(horizontal: c.tokens.spaceM),
+  padding: EdgeInsets.symmetric(horizontal: c.tokens.spaceL),
   child: Column(
     children: [
       if (!g.versions.any((v) => v.track.trackId == g.primary.trackId))

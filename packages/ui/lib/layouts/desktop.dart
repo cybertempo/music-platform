@@ -34,6 +34,9 @@ Widget _desktop(
                 ),
                 for (final s in destinations)
                   ListTile(
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: c.tokens.railInset,
+                    ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(c.tokens.railRadius),
                     ),
@@ -57,6 +60,9 @@ Widget _desktop(
                 _eqLink(
                   l,
                   ListTile(
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: c.tokens.railInset,
+                    ),
                     leading: Icon(Icons.equalizer),
                     title: const Text('Equalizer'),
                     onTap: () => open(Slot.eq),

@@ -139,12 +139,12 @@ void main() {
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
       await t.scrollUntilVisible(
-        find.text('Appearance'),
+        find.text('Colour'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
       await t.pumpAndSettle();
-      await t.tap(find.text('Appearance'));
+      await t.tap(find.text('Colour'));
       await t.pumpAndSettle();
       final sky = find.bySemanticsLabel('Sky');
       expect(

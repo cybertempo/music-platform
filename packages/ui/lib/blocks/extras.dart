@@ -18,6 +18,7 @@ class _ExtrasState extends State<_Extras> {
         CheckboxListTile(
           value: existing,
           onChanged: (v) => setState(() => existing = v!),
+          secondary: const Icon(Icons.download_done),
           title: const Text('Apply to songs already downloaded'),
           subtitle: existing
               ? const Text('May fetch missing extras or remove saved copies.')
@@ -25,6 +26,16 @@ class _ExtrasState extends State<_Extras> {
         ),
         for (final kind in ExtraKind.values)
           SwitchListTile(
+            secondary: Icon(
+              const [
+                Icons.image_outlined,
+                Icons.lyrics_outlined,
+                Icons.info_outline,
+                Icons.graphic_eq,
+                Icons.radio,
+                Icons.album_outlined,
+              ][kind.index],
+            ),
             title: Text(extrasNames[kind.index]),
             value: d.extras[kind]!,
             onChanged: (v) async {

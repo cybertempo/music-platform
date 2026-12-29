@@ -19,7 +19,7 @@ void main() {
     expect(find.byType(Slider), findsNothing);
     expect(find.text('Storage limit'), findsNothing);
     expect(find.text('Artwork'), findsNothing);
-    expect(find.text('App updates'), findsOneWidget);
+    expect(find.textContaining('Version '), findsOneWidget);
     await show(Slot.eq);
     expect(find.textContaining('Coming later'), findsOneWidget);
     expect(find.byType(Slider), findsNothing);

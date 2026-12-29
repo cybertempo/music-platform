@@ -120,6 +120,7 @@ void _songMenu(BuildContext c, Luma l, TrackView t, List<_SongAction> actions) {
         children: [
           for (final a in options)
             ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 20),
               leading: Icon(a.icon, color: a.on ? c.colors.primary : null),
               title: Text(a.name),
               enabled: a.tap != null,
