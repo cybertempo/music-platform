@@ -5,6 +5,7 @@ import 'package:app_api/testing/fake_app_api.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_app/platform/audio_focus.dart';
+import 'package:music_app/player/master_volume.dart';
 
 class FakeEvents implements FocusEvents {
   final noisy = StreamController<void>.broadcast();
@@ -25,6 +26,7 @@ void main() {
   late FakeAppApi api;
   late FakeEvents events;
   late StreamController<void> pauses;
+  late MasterVolume volume;
   Future<void> settle() =>
       Future<void>.delayed(const Duration(milliseconds: 400));
 
@@ -44,6 +46,7 @@ void main() {
       events,
       api.playback,
       api.commands,
+      volume = MasterVolume(),
       listenerPauses: pauses.stream,
     );
   });
@@ -103,16 +106,41 @@ void main() {
     await settle();
     expect(api.playback.current.status, Status.playing);
   });
-  test('a volume set during a navigation prompt stays', () async {
+  for (final (what, before, during, after) in [
+    ('left alone', 100, null, 100),
+    ('muted', 100, 0, 0),
+    ('turned down', 100, 3, 3),
+    ('turned up', 40, 60, 60),
+    ('set to what the prompt made of it', 100, 30, 30),
+    ('muted from very quiet', 1, 0, 0),
+  ]) {
+    test('music $what during a prompt is as loud as chosen after it', () async {
+      await startPlaying();
+      await volume.choose(before);
+      events.inter.add(
+        AudioInterruptionEvent(true, AudioInterruptionType.duck),
+      );
+      await settle();
+      expect(volume.level, closeTo(before / 100 * AudioFocus.duckShare, 1e-9));
+      if (during != null) await volume.choose(during);
+      expect(volume.level, lessThanOrEqualTo(volume.chosen / 100));
+      events.inter.add(
+        AudioInterruptionEvent(false, AudioInterruptionType.duck),
+      );
+      await settle();
+      expect(volume.level, after / 100);
+    });
+  }
+  test('a prompt whose end is never told ends with the next Play', () async {
     await startPlaying();
     events.inter.add(AudioInterruptionEvent(true, AudioInterruptionType.duck));
     await settle();
-    await api.commands.setVolume(commandId: 'user', volume: 3);
+    await api.commands.pause(commandId: 'x');
     await settle();
-    expect(api.playback.current.volume, 3);
-    events.inter.add(AudioInterruptionEvent(false, AudioInterruptionType.duck));
+    expect(volume.share, AudioFocus.duckShare);
+    await api.commands.resume(commandId: 'y');
     await settle();
-    expect(api.playback.current.volume, 3);
+    expect(volume.share, 1);
   });
   test('unplugging headphones pauses', () async {
     await startPlaying();
@@ -171,20 +199,6 @@ void main() {
     );
     await settle();
     expect(api.playback.current.status, Status.paused);
-  });
-
-  test('a navigation prompt lowers the volume, then restores it', () async {
-    await startPlaying();
-    final before = api.playback.current.volume;
-    events.inter.add(AudioInterruptionEvent(true, AudioInterruptionType.duck));
-    await settle();
-    expect(
-      api.playback.current.volume,
-      (before * AudioFocus.duckShare).round(),
-    );
-    events.inter.add(AudioInterruptionEvent(false, AudioInterruptionType.duck));
-    await settle();
-    expect(api.playback.current.volume, before);
   });
 
   test('another player taking over pauses for good', () async {

@@ -33,15 +33,22 @@ class PlayerBridge {
 
   Future<void> _run(PlayerCommandDto c) async {
     switch (c) {
-      case PlayerCommandDto_Load(:final entryId, :final source, :final startMs, :final autoplay):
+      case PlayerCommandDto_Load(
+        :final entryId,
+        :final source,
+        :final startMs,
+        :final autoplay,
+      ):
         final load = ++_load;
         _opening = true;
         Object? failed;
         try {
-          await backend.open(source.url,
-              headers: {for (final (k, v) in source.headers) k: v},
-              start: Duration(milliseconds: startMs.toInt()),
-              autoplay: autoplay);
+          await backend.open(
+            source.url,
+            headers: {for (final (k, v) in source.headers) k: v},
+            start: Duration(milliseconds: startMs.toInt()),
+            autoplay: autoplay,
+          );
         } on Object catch (e) {
           failed = e;
         }
@@ -67,11 +74,14 @@ class PlayerBridge {
         _entry = null;
         await backend.stop();
       case PlayerCommandDto_SetVolume(:final volume):
-        // The engine only moves this for fades; the listener's volume is set in the app.
-        await backend.setFade(volume);
+        await backend.setVolume(volume);
       case PlayerCommandDto_SetFilters(:final af):
         await backend.setFilters(af);
-      case PlayerCommandDto_FilterCommand(:final label, :final param, :final value):
+      case PlayerCommandDto_FilterCommand(
+        :final label,
+        :final param,
+        :final value,
+      ):
         await backend.filterCommand(label, param, value);
     }
   }
@@ -86,32 +96,41 @@ class PlayerBridge {
       return;
     }
     final PlayerEventDto? dto = switch (e) {
-      BackendStateChanged(:final playing, :final buffering) => PlayerEventDto.state(
+      BackendStateChanged(:final playing, :final buffering) =>
+        PlayerEventDto.state(
           entryId: entry,
           state: buffering
               ? PlaybackStateDto.buffering
               : playing
-                  ? PlaybackStateDto.playing
-                  : PlaybackStateDto.paused),
+              ? PlaybackStateDto.playing
+              : PlaybackStateDto.paused,
+        ),
       // Throttle position reports to ~1/s; the UI reads position from the backend directly.
-      BackendPosition(:final position) when entry != null && _isNews(position) =>
+      BackendPosition(:final position)
+          when entry != null && _isNews(position) =>
         () {
           _lastReported = position;
           return PlayerEventDto.position(
-              entryId: entry,
-              positionMs: BigInt.from(position.inMilliseconds),
-              sampledAtUnixMs: BigInt.from(DateTime.now().millisecondsSinceEpoch));
+            entryId: entry,
+            positionMs: BigInt.from(position.inMilliseconds),
+            sampledAtUnixMs: BigInt.from(DateTime.now().millisecondsSinceEpoch),
+          );
         }(),
       BackendDuration(:final duration) when entry != null =>
-        PlayerEventDto.duration(entryId: entry, durationMs: BigInt.from(duration.inMilliseconds)),
-      BackendError(:final message, :final forbidden, :final network) => PlayerEventDto.error(
+        PlayerEventDto.duration(
+          entryId: entry,
+          durationMs: BigInt.from(duration.inMilliseconds),
+        ),
+      BackendError(:final message, :final forbidden, :final network) =>
+        PlayerEventDto.error(
           entryId: entry,
           kind: forbidden
               ? PlayerErrorKindDto.forbidden
               : network
-                  ? PlayerErrorKindDto.network
-                  : PlayerErrorKindDto.other,
-          message: '$message [${await _connection()}]'),
+              ? PlayerErrorKindDto.network
+              : PlayerErrorKindDto.other,
+          message: '$message [${await _connection()}]',
+        ),
       _ => null,
     };
     if (dto != null) await reportPlayerEvent(event: dto);
@@ -130,7 +149,8 @@ class PlayerBridge {
 
   bool _isNews(Duration position) {
     final last = _lastReported;
-    return last == null || (position - last).abs() >= const Duration(seconds: 1);
+    return last == null ||
+        (position - last).abs() >= const Duration(seconds: 1);
   }
 
   Future<void> dispose() async {

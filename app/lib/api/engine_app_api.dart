@@ -5,6 +5,7 @@ import 'package:app_api/app_api.dart';
 
 import '../platform/beep_player.dart';
 import '../platform/crash_log.dart';
+import '../player/master_volume.dart';
 import '../player/player_backend.dart';
 import '../update/updater.dart';
 import 'engine_commands.dart';
@@ -37,12 +38,17 @@ class EngineAppApi implements AppApi {
     this.beeps,
     this.appVersion = '',
     this.osLabel = '',
-  }) : _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
+    MasterVolume? volume,
+  }) : masterVolume = volume ?? MasterVolume(),
+       _now = now ?? (() => DateTime.now().millisecondsSinceEpoch) {
     commands = EngineCommands(this);
   }
 
   final EnginePort port;
   final PlayerBackend player;
+
+  /// What the listener set the volume to. [player] follows it.
+  final MasterVolume masterVolume;
   final int Function() _now;
 
   /// Opens the shell's folder picker and returns the chosen path, or null if the
@@ -146,7 +152,6 @@ class EngineAppApi implements AppApi {
   int positionMs = 0;
   int sampledAt = 0;
   int? playerDurationMs;
-  int volume = 100;
 
   /// Search state: the tracks shown, in order, and each source's next page.
   List<String> searchTrackIds = const [];
@@ -193,13 +198,8 @@ class EngineAppApi implements AppApi {
     } on Object {
       // Engine not started.
     }
+    var settingsRead = true;
     try {
-      liked.addAll(port.likedTrackIds());
-      for (final b in port.trackBlocks()) {
-        blocked[b.trackId] = b.blockId;
-        blockedAt[b.trackId] = b.createdAt;
-      }
-      publishBlocks();
       final prefs = jsonDecode(port.uiPrefsJson());
       if (prefs is Map<String, dynamic>) {
         uiPrefsValue.set(
@@ -207,10 +207,24 @@ class EngineAppApi implements AppApi {
             prefs.map((k, v) => MapEntry(k, v as Object)),
           ),
         );
+      } else {
+        settingsRead = false;
       }
     } on Object catch (e) {
       noticeWarning('Couldn\'t load saved settings: $e');
+      settingsRead = false;
     }
+    try {
+      liked.addAll(port.likedTrackIds());
+      for (final b in port.trackBlocks()) {
+        blocked[b.trackId] = b.blockId;
+        blockedAt[b.trackId] = b.createdAt;
+      }
+      publishBlocks();
+    } on Object catch (e) {
+      noticeWarning('Couldn\'t load saved settings: $e');
+    }
+    _restoreVolume(settingsRead: settingsRead);
     refreshQueue();
     unawaited(loadTrackDetails([...liked, ...saved]));
     unawaited(
@@ -218,6 +232,44 @@ class EngineAppApi implements AppApi {
         (Object e) => noticeWarning('Couldn\'t load your playlists: $e'),
       ),
     );
+  }
+
+  /// The UI preference that remembers the volume.
+  static const volumePref = 'player.volume';
+
+  /// The volume at start when the listener's own can't be read.
+  static const carefulVolume = 30;
+
+  /// Sets the volume the listener chose, and remembers it for the next start.
+  Future<void> chooseVolume(int volume) async {
+    final done = masterVolume.choose(volume);
+    publishPlayback();
+    final chosen = masterVolume.chosen;
+    try {
+      port.setUiPref(volumePref, jsonEncode(chosen));
+      uiPrefsValue.set(
+        Map.unmodifiable({...uiPrefs.current, volumePref: chosen}),
+      );
+    } on Object catch (e) {
+      noticeWarning('Couldn\'t remember the volume: $e');
+    }
+    await done;
+  }
+
+  /// Before anything plays.
+  void _restoreVolume({required bool settingsRead}) {
+    final saved = uiPrefs.current[volumePref];
+    final int volume;
+    if (saved is num && saved.isFinite) {
+      volume = saved.round();
+    } else if (saved == null && settingsRead && libraryProblem == null) {
+      volume = 100; // Never set: the phone's volume decides.
+    } else {
+      volume = carefulVolume; // It may have been low, or muted.
+    }
+    // If the player can't take it now, it is set before anything plays.
+    masterVolume.choose(volume).ignore();
+    publishPlayback();
   }
 
   /// Re-reads the Local files list when a scan finishes or the song count
@@ -593,7 +645,7 @@ class EngineAppApi implements AppApi {
       positionMs: positionMs,
       sampledAt: sampledAt,
       durationMs: playerDurationMs ?? e?.track.durationMs?.toInt() ?? 0,
-      volume: volume,
+      volume: masterVolume.chosen,
       outputRouteName: 'This device',
       errorCode: errorCode,
     ));

@@ -26,6 +26,7 @@ import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
 import 'platform/system_back.dart';
 import 'update/updater.dart';
+import 'player/master_volume.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
 import 'src/rust/api/dto.dart';
@@ -50,11 +51,13 @@ Future<void> main() async {
   await NewPipeResolver.attach().catchError((Object e) {
     debugPrint('NewPipe not attached: $e');
   });
-  final backend = MediaKitBackend();
+  final volume = MasterVolume();
+  final backend = LimitedBackend(MediaKitBackend(), volume);
   await PlayerBridge(backend).start();
   final api = EngineAppApi(
     const FrbEnginePort(),
     player: backend,
+    volume: volume,
     crashEntries: crashes.entries,
     exportText: exportText,
     beeps: MediaKitBeepPlayer(await getTemporaryDirectory()),
@@ -82,6 +85,7 @@ Future<void> main() async {
         await SystemFocusEvents.open(),
         api.playback,
         api.commands,
+        volume,
         sleepTimersEnded: () => api.sleep.ended,
         listenerPauses: api.listenerPauses.stream,
       );
