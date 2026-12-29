@@ -103,7 +103,7 @@ Widget appUpdates(BuildContext c, Luma l) => watch(l.api.appUpdate, (u) {
           if (ready && reason.isNotEmpty) Text(reason, style: c.detail),
           if (available && notes.isNotEmpty)
             ExpansionTile(
-              key: ValueKey(u.availableVersion),
+              key: PageStorageKey('releaseNotes ${u.availableVersion}'),
               tilePadding: EdgeInsets.zero,
               title: const Text('Release notes'),
               expandedAlignment: Alignment.centerLeft,
