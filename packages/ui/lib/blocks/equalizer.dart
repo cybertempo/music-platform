@@ -14,7 +14,16 @@ Widget equalizer(BuildContext c, Luma l) => watch(l.api.playbackModes, (m) {
   if (l.supports(UiCapability.headphoneTuning))
     return ListView(
       padding: EdgeInsets.all(c.tokens.spaceL),
-      children: [top(c, 'Equalizer'), c.gap, _tuningLink(c, l)],
+      children: [
+        Row(
+          children: [
+            action('Back', Icons.arrow_back, () => _back(c)),
+            Expanded(child: top(c, 'Equalizer')),
+          ],
+        ),
+        c.gap,
+        _tuningLink(c, l),
+      ],
     );
   if (!_hasEq(m.effects)) {
     return Center(

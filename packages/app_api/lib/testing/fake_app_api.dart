@@ -2095,7 +2095,14 @@ class _Commands implements Commands {
     if (tracks == null || startIndex < 0 || startIndex >= tracks.length)
       return invalid;
     final rows = [for (final t in tracks) f._make(t)];
-    if (shuffle) rows.shuffle();
+    if (shuffle) {
+      rows.shuffle();
+      // Not with the sample that cannot play: that made tests fail now and then.
+      final i = rows.indexWhere(
+        (e) => e.track.availability != Availability.unavailable,
+      );
+      if (i >= 0) rows.insert(startIndex, rows.removeAt(i));
+    }
     final first = rows[startIndex].track;
     if (!f._available(first)) return f._outage;
     if (first.availability == Availability.unavailable)

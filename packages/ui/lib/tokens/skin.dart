@@ -3,21 +3,29 @@ part of '../ui.dart';
 ThemeData skin(
   Brightness brightness, {
   bool oled = false,
+  Color? accent,
   ColourProfile profile = ColourProfile.lime,
   LumaTokens tokens = const LumaTokens(),
 }) {
   if (oled) brightness = Brightness.dark;
   final dark = brightness == Brightness.dark;
-  final accent = profile.accent;
+  final custom = accent != null;
+  final preset = custom ? null : profile;
+  final tintCards = preset?.tintCards ?? true;
+  final picked = accent ?? profile.accent;
+  accent = custom ? readableAccent(picked) : picked;
   final hue = HSLColor.fromColor(accent);
-  final primary = dark ? accent : profile.lightPrimary ?? _lightPrimary(hue);
+  final primary = dark
+      ? accent
+      : preset?.lightPrimary ??
+            _lightPrimary(HSLColor.fromColor(picked), custom: custom);
   final ink = dark
-      ? (profile.darkOnPrimary ?? const Color(0xff101112))
+      ? (preset?.darkOnPrimary ?? const Color(0xff101112))
       : const Color(0xffffffff);
   final palette =
       ColorScheme.fromSeed(seedColor: accent, brightness: brightness).copyWith(
         primary: primary,
-        surfaceTint: profile.tintCards ? primary : null,
+        surfaceTint: tintCards ? primary : null,
         onPrimary: ink,
         surface: oled
             ? const Color(0xff000000)
@@ -30,16 +38,16 @@ ThemeData skin(
     extensions: [
       tokens.copyWith(
         downloadStart:
-            profile.downloadStart ??
+            preset?.downloadStart ??
             Color.lerp(accent, const Color(0xffffffff), .2),
         downloadEnd:
-            profile.downloadEnd ??
+            preset?.downloadEnd ??
             Color.lerp(const Color(0xff000000), accent, .8),
-        downloadInk: profile.downloadInk ?? hue.withLightness(.08).toColor(),
+        downloadInk: preset?.downloadInk ?? hue.withLightness(.08).toColor(),
       ),
     ],
     // Preserve the original Material defaults for the existing Lime skin.
-    cardTheme: !profile.tintCards
+    cardTheme: !tintCards
         ? null
         : CardThemeData(
             color: palette.surfaceContainer,
@@ -47,7 +55,7 @@ ThemeData skin(
             elevation: 1,
           ),
     focusColor:
-        (dark ? profile.darkFocus : profile.lightFocus) ??
+        (dark ? preset?.darkFocus : preset?.lightFocus) ??
         primary.withValues(alpha: .24),
     inputDecorationTheme: InputDecorationThemeData(
       focusedBorder: OutlineInputBorder(
@@ -62,7 +70,9 @@ ThemeData skin(
     progressIndicatorTheme: ProgressIndicatorThemeData(color: primary),
     textSelectionTheme: TextSelectionThemeData(
       cursorColor: primary,
-      selectionColor: primary.withValues(alpha: profile.selectionOpacity),
+      selectionColor: primary.withValues(
+        alpha: preset?.selectionOpacity ?? .28,
+      ),
       selectionHandleColor: primary,
     ),
     colorScheme: palette,
@@ -78,10 +88,10 @@ ThemeData skin(
 
 // Find the brightest passing tone while keeping hue and saturation fixed.
 // Check the actual 8-bit colour that the display will render.
-Color _lightPrimary(HSLColor hue) {
-  const surface = Color(0xfff8f9f5);
+Color _lightPrimary(HSLColor hue, {bool custom = false}) {
+  final surface = Color(custom ? 0xffe9ede5 : 0xfff8f9f5);
   final limit = (surface.computeLuminance() + .05) / 4.5 - .05;
-  var low = 0.0, high = hue.lightness;
+  var low = 0.0, high = custom ? 1.0 : hue.lightness;
   var best = const Color(0xff000000);
   for (var i = 0; i < 12; i++) {
     final mid = (low + high) / 2;

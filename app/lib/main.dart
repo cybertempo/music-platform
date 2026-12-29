@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:math';
 
+import 'package:app_api/brand.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -29,7 +30,9 @@ import 'src/rust/api/dto.dart';
 import 'src/rust/api/engine.dart' show engineVersion, startEngine;
 import 'src/rust/frb_generated.dart';
 
-const appName = 'Xendale';
+/// The folder in Music for saved songs. Not [appName]: renaming the app must not
+/// lose the songs already there.
+const musicFolderName = 'Xendale';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -105,7 +108,7 @@ Future<bool> exportText(String text) async {
     await Clipboard.setData(ClipboardData(text: text));
     return true;
   }
-  final to = await getSaveLocation(suggestedName: 'xendale-crash-report.txt');
+  final to = await getSaveLocation(suggestedName: 'crash-report.txt');
   if (to == null) return false;
   await File(to.path).writeAsString(text);
   return true;
@@ -141,8 +144,8 @@ Future<EngineConfig> engineConfig() async {
   final cache = await getApplicationCacheDirectory();
   // Android: shared Music/<App>; desktop: ~/Music/<App>. Phase 2 makes this a setting.
   final musicRoot = Platform.isAndroid
-      ? '/storage/emulated/0/Music/$appName'
-      : '${(await getDownloadsDirectory())?.parent.path ?? data.path}/Music/$appName';
+      ? '/storage/emulated/0/Music/$musicFolderName'
+      : '${(await getDownloadsDirectory())?.parent.path ?? data.path}/Music/$musicFolderName';
   return EngineConfig(
     os: currentOs(),
     deviceId: installId(data),
