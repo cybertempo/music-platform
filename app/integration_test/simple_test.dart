@@ -44,6 +44,8 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     // Start/idempotence emitted nothing yet; a player state event emits one.
     await reportPlayerEvent(
+      load: 0,
+      seq: 1,
       event: const PlayerEventDto.state(state: PlaybackStateDto.paused),
     );
     await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -54,6 +56,8 @@ void main() {
   test('player events reach the engine', () async {
     // No entry loaded: a state event is accepted and ignored safely.
     await reportPlayerEvent(
+      load: 0,
+      seq: 1,
       event: const PlayerEventDto.state(state: PlaybackStateDto.paused),
     );
   });
