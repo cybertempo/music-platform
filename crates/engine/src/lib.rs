@@ -966,20 +966,12 @@ impl Engine {
                 position_ms,
                 sampled_at_unix_ms,
             } => {
-                let (heard_ms, save) = {
-                    let q = lock(&self.inner.queue);
-                    let mut p = lock(&self.inner.play);
-                    if p.loading || q.current().map(|e| e.id) != Some(entry) {
-                        return Ok(());
-                    }
-                    p.position_ms = position_ms;
-                    let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
-                    let playing = p.state == PlaybackState::Playing;
-                    let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
-                    (heard_ms, save)
+                let Some((heard, save)) = self.listen(entry, position_ms, sampled_at_unix_ms)
+                else {
+                    return Ok(());
                 };
-                if let Some(played_ms) = heard_ms {
-                    self.record_listen(played_ms);
+                if let Some((entry, played_ms, in_moment)) = heard {
+                    self.record_listen(entry, played_ms, in_moment);
                 }
                 if save {
                     self.save_session();
@@ -1128,17 +1120,45 @@ impl Heard {
     }
 }
 
+/// A song that was heard, for how long (ms), and whether it belongs to a moment.
+type Listen = (QueueEntry, u64, bool);
+
 impl Engine {
-    fn record_listen(&self, played_ms: u64) {
-        let Some(entry) = lock(&self.inner.queue).current().cloned() else {
-            return;
-        };
+    /// Takes in how far `entry` has played. `None` if it isn't the current song. Otherwise
+    /// what to pass to [`Engine::record_listen`], once the song counts as heard, and
+    /// whether the session should be saved.
+    ///
+    /// The song and whether it belongs to a moment are taken here: by the time the listen
+    /// is stored, the queue may have moved on and a moment may have started or ended.
+    fn listen(
+        &self,
+        entry: QueueEntryId,
+        position_ms: u64,
+        sampled_at_unix_ms: u64,
+    ) -> Option<(Option<Listen>, bool)> {
+        let q = lock(&self.inner.queue);
+        let current = q.current().filter(|e| e.id == entry)?;
+        let mut p = lock(&self.inner.play);
+        if p.loading {
+            return None;
+        }
+        p.position_ms = position_ms;
+        let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
+        let playing = p.state == PlaybackState::Playing;
+        let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
+        drop(p);
+        let heard = heard_ms.map(|ms| (current.clone(), ms, self.heard_in_moment(&q)));
+        Some((heard, save))
+    }
+
+    fn record_listen(&self, entry: QueueEntry, played_ms: u64, in_moment: bool) {
         // A moment is not the listener's general taste: nothing about it is written down.
-        if self.heard_in_moment(&entry) {
+        if in_moment {
+            self.keep_moment_going();
             return;
         }
         let event = music_library::ListenEvent {
-            track: entry.track.id.clone(),
+            track: entry.track.id,
             played_at: now_unix_ms() as i64,
             played_ms,
             manual: entry.origin == EntryOrigin::Manual,

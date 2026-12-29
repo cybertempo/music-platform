@@ -22,7 +22,7 @@ use music_recommend::{Candidate, Moment, Signals, closest, mix};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::{SEARCH_TIMEOUT, personal};
-use crate::queue::{EndBehaviour, EntryOrigin, Queue, QueueEntry, Reason};
+use crate::queue::{EndBehaviour, EntryOrigin, Queue, Reason};
 use crate::taste::{DAY_MS, in_parallel};
 use crate::{Engine, lock, now_unix_ms, runtime};
 
@@ -194,14 +194,18 @@ impl Engine {
         Ok(coming)
     }
 
-    /// Whether a song being heard now belongs to a moment, so it must not be written
-    /// down. One queued in a moment still does when it plays after the mode ended.
-    pub(crate) fn heard_in_moment(&self, entry: &QueueEntry) -> bool {
-        if self.moment().is_none() {
-            return entry.in_moment || lock(&self.inner.queue).plays_for_moment();
+    /// Whether the current song of `q`, being heard now, belongs to a moment, so it must
+    /// not be written down. One queued in a moment still does when it plays after the mode
+    /// ended.
+    pub(crate) fn heard_in_moment(&self, q: &Queue) -> bool {
+        self.moment().is_some() || q.plays_for_moment()
+    }
+
+    /// A song was heard for the moment that is on, if one still is.
+    pub(crate) fn keep_moment_going(&self) {
+        if self.moment().is_some() {
+            self.touch_moment();
         }
-        self.touch_moment();
-        true
     }
 
     /// What the listener queues from now on belongs to the moment, if one is on.
@@ -880,4 +884,83 @@ async fn limited<T>(f: impl Future<Output = Result<T>>) -> Result<T> {
                 message: "the source took too long to answer".into(),
             })
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use music_core::{DeviceId, HostEnv, Os, PlaybackState};
+
+    use super::*;
+    use crate::{Listen, Registry};
+
+    fn track(n: &str) -> Track {
+        serde_json::from_value(serde_json::json!({
+            "id": format!("fake:{n}"), "title": n, "artists": [], "album": null,
+            "duration_ms": null, "track_number": null, "disc_number": null, "year": null,
+            "isrc": null, "artwork": [], "bpm": null, "loudness_db": null, "explicit": false
+        }))
+        .unwrap()
+    }
+
+    /// The listener's songs `a` and `b`, with `a` playing.
+    fn playing(dir: &tempfile::TempDir) -> Engine {
+        std::fs::create_dir_all(dir.path().join("data")).unwrap();
+        let env = HostEnv {
+            os: Os::Linux,
+            device_id: DeviceId("test".into()),
+            device_name: "test".into(),
+            data_dir: dir.path().join("data"),
+            cache_dir: dir.path().join("cache"),
+            music_root: dir.path().join("music"),
+            library_dirs: vec![],
+        };
+        let (e, _) = Engine::new(env, Registry::new());
+        lock(&e.inner.queue).append(vec![track("a"), track("b")]);
+        lock(&e.inner.play).state = PlaybackState::Playing;
+        e
+    }
+
+    /// The current song plays until it counts as heard, and that isn't stored yet.
+    fn hear(e: &Engine) -> Listen {
+        let entry = lock(&e.inner.queue).current().unwrap().id;
+        assert!(e.listen(entry, 0, 1_000_000).unwrap().0.is_none());
+        e.listen(entry, 40_000, 1_040_000).unwrap().0.unwrap()
+    }
+
+    fn history(e: &Engine) -> Vec<String> {
+        let all = e.library().history(None, 10).unwrap();
+        all.iter().map(|l| l.event.track.local().into()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_moment_that_ends_before_the_listen_is_stored_still_keeps_it_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = playing(&dir);
+        // It waits for a first pick, so the listener's own song is heard in it.
+        e.start_moment_from_songs(&[]).await.unwrap();
+        let (entry, ms, in_moment) = hear(&e);
+        e.stop_moment().unwrap();
+        e.record_listen(entry, ms, in_moment);
+        assert_eq!(history(&e), Vec::<String>::new());
+        assert!(e.moment().is_none(), "it doesn't come back either");
+    }
+
+    #[tokio::test]
+    async fn a_moment_that_starts_before_the_listen_is_stored_does_not_lose_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = playing(&dir);
+        let (entry, ms, in_moment) = hear(&e);
+        {
+            let mut q = lock(&e.inner.queue);
+            let m = Active::new(MomentKind::Songs(vec![track("m")]), false);
+            e.replace_queue(&mut q, m, false).unwrap();
+            q.append(vec![track("m")]);
+        }
+        e.record_listen(entry, ms, in_moment);
+        assert_eq!(
+            history(&e),
+            ["a"],
+            "the song that was heard, not the one on now"
+        );
+    }
 }
