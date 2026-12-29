@@ -45,7 +45,14 @@ Widget _desktop(
                         ? _settingsIcon(c, l, s.$3)
                         : Icon(s.$3),
                     title: Text(s.$2),
-                    onTap: () => open(s.$1),
+                    onTap: () {
+                      final shell = c.findAncestorStateOfType<_ShellState>();
+                      if (shell == null) {
+                        open(s.$1);
+                      } else {
+                        shell.select(s.$1);
+                      }
+                    },
                   ),
                 _eqLink(
                   l,
@@ -59,7 +66,12 @@ Widget _desktop(
             ),
           ),
           VerticalDivider(width: c.tokens.hairline),
-          Expanded(child: l.block(page)),
+          Expanded(
+            child: KeyedSubtree(
+              key: PageStorageKey(page),
+              child: l.block(page),
+            ),
+          ),
           VerticalDivider(width: c.tokens.hairline),
           SizedBox(
             width: c.large ? c.tokens.largeSide : c.tokens.side,
