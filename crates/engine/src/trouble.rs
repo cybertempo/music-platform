@@ -399,6 +399,24 @@ impl Engine {
         }
     }
 
+    /// A new player took over: the app's window was made anew while the engine lived on. It
+    /// has nothing the last one was given, so the song waits, paused at its place, until
+    /// Play loads it again.
+    pub fn player_replaced(&self) {
+        let mut p = lock(&self.inner.play);
+        if p.loaded {
+            self.settle(&mut p, Outcome::Superseded);
+            self.park(&mut p);
+            p.wants_playing = false;
+        }
+        // Late reports of the last player are about nothing any more.
+        p.load = 0;
+        self.forget_preload();
+        if let Some(af) = p.filters.clone() {
+            self.send(PlayerCommand::SetFilters { af });
+        }
+    }
+
     /// A place the player reports. When the song that is being loaded again turns out to
     /// play, it is left alone. True if the player said before that it has ended, which only
     /// counts now.
