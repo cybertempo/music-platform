@@ -75,7 +75,7 @@
 | Your own colour | Next update |
 | App icon | Next update |
 | Crash reports that name the part that failed | Next update |
-| Diagnostics, and recovery that fits the cause | Being built. The engine part is written, the screens aren't. |
+| [Diagnostics, and recovery that fits the cause](https://github.com/cybertempo/music-platform/pull/75) | In review. It has no screens yet. |
 | macOS and Windows | Builds exist, but YouTube audio needs tools set up by hand |
 | Android Auto, your own music server, several devices, casting | Planned |
 
