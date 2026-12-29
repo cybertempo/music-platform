@@ -598,6 +598,9 @@ class EngineAppApi implements AppApi {
 
   // ---- playback and queue ------------------------------------------------------
 
+  /// Shown only until the shell says where the sound comes out.
+  static const _unknownOutput = 'This device';
+
   late final playbackValue = Value<Playback>(_idlePlayback);
   static const Playback _idlePlayback = (
     status: Status.idle,
@@ -607,7 +610,7 @@ class EngineAppApi implements AppApi {
     sampledAt: 0,
     durationMs: 0,
     volume: 100,
-    outputRouteName: 'This device',
+    outputRouteName: _unknownOutput,
     errorCode: null,
   );
   @override
@@ -632,7 +635,7 @@ class EngineAppApi implements AppApi {
       sampledAt: sampledAt,
       durationMs: playerDurationMs ?? e?.track.durationMs?.toInt() ?? 0,
       volume: masterVolume.chosen,
-      outputRouteName: 'This device',
+      outputRouteName: outputs.current.available.single.name,
       errorCode: errorCode,
     ));
   }
@@ -1060,7 +1063,7 @@ class EngineAppApi implements AppApi {
   /// output switcher.
   late final outputsValue = Value<({List<Output> available, String selected})>((
     available: const [
-      (id: 'device', name: 'This device', kind: 'speaker', eqProfile: 'Flat'),
+      (id: 'device', name: _unknownOutput, kind: 'speaker', eqProfile: 'Flat'),
     ],
     selected: 'device',
   ));
@@ -1108,6 +1111,7 @@ class EngineAppApi implements AppApi {
       available: [(id: o.id, name: o.name, kind: o.kind, eqProfile: 'Flat')],
       selected: o.id,
     ));
+    publishPlayback(); // The player names the output too.
   }
 
   late final hearingValue = Value<HearingCheck>((
