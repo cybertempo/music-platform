@@ -22,7 +22,7 @@
 | Reopening where you left off | Released |
 | Swipe to open and close the song screen, song menu | Next update |
 | Recovery when a stream breaks: up to four tries, from the same place in the song | Next update |
-| [Volume that never goes up by itself](https://github.com/cybertempo/music-platform/pull/74), and is remembered after a restart | In review |
+| Volume that never goes up by itself, and is remembered after a restart | Next update |
 | Queue song menu, linked playlists, stop and loop points | Being built |
 | Sleep timer | Being built |
 | Playing without a gap between songs | Planned. The engine already looks up the next song early. |
@@ -46,7 +46,7 @@
 | Feature | Status |
 |---|---|
 | Likes | Released |
-| Saving single songs for offline | Released, with a known fault when storage is nearly full |
+| Saving single songs for offline | Released, with a known fault when storage is nearly full. Fixed in the next update. |
 | Your own music folders | Released |
 | Lyrics and song credits | Released |
 | Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. On hold until the faults found by the reviews are fixed. |
@@ -85,16 +85,11 @@
 
 ## Before 0.1.1
 
-The next version waits for the
-[fixes from the 29 December audits](https://github.com/cybertempo/music-platform/pull/74). They cover
-songs saved damaged when storage is nearly full, and the
-[volume rule](decisions.md#nothing-automatic-raises-the-volume). Calls, unplugging and volume were tested
-with simulated events only, not on a phone. Recovery when a stream breaks has already merged. It hasn't
-been tried on a phone either.
+Everything planned for the next version has merged. It is being checked before it is published. Nothing
+in it has been tried on a phone: recovery, calls, unplugging and volume were tested with simulated events
+only.
 
-The same pull request keeps one damaged crash record from hiding the others.
-
-A third review of the newer code found more faults. None of them holds up 0.1.1, but four are
+A third review found more faults. None of them holds up 0.1.1, but four are
 [known problems](#known-problems-that-011-will-still-have) in it.
 
 After 0.1.1:
@@ -128,15 +123,19 @@ Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 
 ## Known problems in 0.1.0
 
+The next update fixes the ones marked with it.
+
 - The app has closed by itself at least once, in native code. The cause isn't known yet. The next
   update makes the crash report detailed enough to find it.
 - A song can stop with "Something went wrong" when the connection drops for a moment. Tapping Retry
-  continues it. The next update recovers by itself.
+  continues it. *Fixed in the next update.*
 - When the app skips a song that can't be played, it doesn't say so on the screen.
 - The volume set in the app can jump up by itself. It goes back to full when the app restarts. If you
-  turn it down while a navigation prompt plays, it returns to the earlier level afterwards.
+  turn it down while a navigation prompt plays, it returns to the earlier level afterwards. *Fixed in the next update.*
 - Music paused by a call can start again after the call, even if headphones were unplugged meanwhile.
-- A song saved while storage is nearly full can be damaged and still be shown as saved.
+  *Fixed in the next update.*
+- A song saved while storage is nearly full can be damaged and still be shown as saved. *Fixed in
+  the next update.*
 - The hearing check doesn't stop for calls, alarms or unplugged headphones, so a beep can still play.
   The listening test pauses for a call, but goes on while a navigation prompt lowers the sound, which
   can spoil an answer.

@@ -29,6 +29,16 @@ Merged since 0.1.0 and waiting for the next version.
 - When the connection drops, the song tries again by itself, up to four times, and goes on from the same
   place. Before, it stopped with "Something went wrong". (#73)
 - A stream that is cut off no longer skips the rest of the song. (#73)
+- The volume set in the app is remembered after a restart, and nothing automatic plays louder than your
+  last choice. Before, it went back to full. (#74)
+- After a call, music goes on only if the call was what stopped it. It stays paused if you paused it or
+  unplugged your headphones meanwhile. (#74)
+- Songs are no longer saved damaged when storage is nearly full. Damaged or missing parts are fetched
+  again. (#74)
+- A slow album, home page or like no longer replaces something you chose after it. (#74)
+- One damaged crash record no longer hides the others. (#74)
+- An old update download can't overwrite a newer one. (#74)
+- The app starts even when its storage can't be read. (#74)
 - Pausing right after pressing play works. (#64)
 - Tapping the second copy of a song in a list starts that copy. (#64)
 - After a restart, the app opens on the last song chosen, not the one before. (#64)

@@ -83,7 +83,10 @@ app, it shows the queue and song you left, paused.
 > **Check the volume after a restart or a call.** In 0.1.0 the volume set in the app goes back to full
 > when the app restarts, and can rise again after a navigation prompt. Music can also start again
 > after a call, even if you unplugged your headphones meanwhile. Use your phone's volume buttons to
-> turn the music down. A fix is being prepared.
+> turn the music down.
+>
+> **(next update)** The app remembers its volume, never raises it by itself, and stays paused if you
+> paused or unplugged during the call. If it can't read the saved volume, it starts at 30%.
 
 ## The queue
 
@@ -112,7 +115,7 @@ In this version:
 - Songs are saved one at a time. There is no button for a whole playlist or album yet.
 - A saved song can't be removed yet.
 - Keep some storage free. A song saved while the phone is nearly full can be damaged, and the app
-  still shows it as saved. A fix is being prepared.
+  still shows it as saved. **(next update)** This is fixed for new saves.
 
 Songs you stream are kept for a while as well, so playing them again starts faster. That space never
 goes over about 2 GB, and the oldest go first. Saved songs don't count towards it.

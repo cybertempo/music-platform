@@ -102,7 +102,8 @@ Saving a song uses the same cache, so a song that is already playing isn't downl
 - Only one recovery runs at a time. It is dropped when the music comes back by itself, or when the
   listener pauses, skips, presses Play or chooses something else.
 - A song that can't be played at all is skipped, up to three in a row.
-- Anything else ends in a visible error with a Retry button. Playback never stays stuck on loading.
+- Anything else ends in a visible error with a Retry button. Playback should never stay stuck on
+  loading. The known exceptions are in [Feature status](status.md).
 
 ## The screens
 
