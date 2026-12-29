@@ -23,6 +23,7 @@ Widget top(
   String name, {
   Widget? trailing,
   bool back = false,
+  bool singleLine = false,
   Luma? settings,
 }) {
   final gear = MediaQuery.sizeOf(c).width < c.tokens.desktop ? settings : null;
@@ -36,7 +37,15 @@ Widget top(
             child: action('Back', Icons.arrow_back, () => _back(c)),
           ),
         Expanded(
-          child: Semantics(header: true, child: Text(name, style: c.headline)),
+          child: Semantics(
+            header: true,
+            child: Text(
+              name,
+              style: c.headline,
+              maxLines: singleLine ? 1 : null,
+              overflow: singleLine ? TextOverflow.ellipsis : null,
+            ),
+          ),
         ),
         if (trailing != null)
           Transform.translate(

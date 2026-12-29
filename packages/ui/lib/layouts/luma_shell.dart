@@ -28,6 +28,75 @@ const _phoneTabs = [
 
 class _ShellState extends State<LumaShell> {
   final history = [Slot.home];
+  VoidCallback? _cancelLaunch;
+  @override
+  void initState() {
+    super.initState();
+    _checkLaunch();
+  }
+
+  @override
+  void didUpdateWidget(LumaShell old) {
+    super.didUpdateWidget(old);
+    if (old.luma.api != widget.luma.api) _checkLaunch();
+  }
+
+  void _checkLaunch() {
+    _cancelLaunch?.call();
+    final taste = widget.luma.api.taste;
+    if (taste.current.status == TasteStatus.needed) {
+      history
+        ..clear()
+        ..add(Slot.tasteSetup);
+    } else if (taste.current.status == TasteStatus.unavailable) {
+      // The adapter may still be starting. Only the first available snapshot
+      // decides whether to present setup. Done can publish before Home is ready.
+      _cancelLaunch = taste.changes
+          .where((v) => v.status != TasteStatus.unavailable)
+          .take(1)
+          .listen((v) {
+            if (mounted && v.status == TasteStatus.needed)
+              setState(() {
+                history
+                  ..clear()
+                  ..add(Slot.tasteSetup);
+              });
+          })
+          .cancel;
+    }
+  }
+
+  @override
+  void dispose() {
+    _cancelLaunch?.call();
+    super.dispose();
+  }
+
+  void leaveSetup({required bool finished}) {
+    if (page != Slot.tasteSetup) return;
+    if (!finished && history.length > 1) {
+      popPage();
+      return;
+    }
+    if (finished) homeLoadedFor = widget.luma.api;
+    setState(() {
+      tab = Slot.home;
+      history
+        ..clear()
+        ..add(Slot.home);
+    });
+  }
+
+  void setupStep(bool Function()? backStep) {
+    setState(() {
+      if (backStep == null) {
+        steps.remove(Slot.tasteSetup);
+      } else {
+        steps[Slot.tasteSetup] = [backStep];
+      }
+    });
+  }
+
   Slot get page => history.last;
   Slot tab = Slot.home;
   final steps = <Slot, List<bool Function()>>{};
@@ -102,8 +171,12 @@ class _ShellState extends State<LumaShell> {
 
   Widget _layout(BuildContext context) {
     final l = widget.luma;
+    final setup = page == Slot.tasteSetup;
+    // Scaffold consumes the keyboard inset before building its body.
+    final keyboardOpen = setup && MediaQuery.viewInsetsOf(context).bottom > 0;
+    final inner = setup && (steps[page]?.isNotEmpty ?? false);
     return PopScope<Object?>(
-      canPop: history.length == 1,
+      canPop: history.length == 1 && !inner,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) back();
       },
@@ -117,11 +190,12 @@ class _ShellState extends State<LumaShell> {
           if (target?.findAncestorWidgetOfExactType<EditableText>() != null)
             return KeyEventResult.ignored;
           if (event.logicalKey == LogicalKeyboardKey.escape &&
-              history.length > 1 &&
+              (history.length > 1 || inner) &&
               ModalRoute.isCurrentOf(context) == true) {
             back();
             return KeyEventResult.handled;
           }
+          if (setup) return KeyEventResult.ignored;
           if (target?.findAncestorWidgetOfExactType<Slider>() != null)
             return KeyEventResult.ignored;
           final p = l.api.playback.current;
@@ -159,18 +233,31 @@ class _ShellState extends State<LumaShell> {
           return KeyEventResult.handled;
         },
         child: CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
-                open(Slot.search),
-            const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-                open(Slot.search),
-          },
+          bindings: setup
+              ? const {}
+              : {
+                  const SingleActivator(
+                    LogicalKeyboardKey.keyK,
+                    meta: true,
+                  ): () =>
+                      open(Slot.search),
+                  const SingleActivator(
+                    LogicalKeyboardKey.keyK,
+                    control: true,
+                  ): () =>
+                      open(Slot.search),
+                },
           child: Scaffold(
             body: SafeArea(
               child: _withWarning(
                 l,
                 LayoutBuilder(
                   builder: (c, d) {
+                    if (setup)
+                      return _SetupKeyboard(
+                        open: keyboardOpen,
+                        child: content(page),
+                      );
                     if (d.maxWidth >= c.tokens.desktop)
                       return _desktop(c, l, page, open);
                     final playing = page == Slot.player;

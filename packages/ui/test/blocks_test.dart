@@ -16,6 +16,14 @@ void main() {
       'NotoSansMalayalam',
       'NotoSansTamil',
       'NotoSansDevanagari',
+      'NotoSansKRLabel',
+      'NotoSansArabicLabel',
+      'NotoSansJPLabel',
+      'NotoSansTeluguLabel',
+      'NotoSansKannadaLabel',
+      'NotoSansGurmukhiLabel',
+      'NotoSansBengaliLabel',
+      'NotoSansGujaratiLabel',
     ]) {
       await (FontLoader(
         'packages/ui/$f',
@@ -96,6 +104,7 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'tasteArtists': tasteSetup,
     'searchResults': searchPage,
     'tuningSaved': headphoneTuning,
     'listeningTest': headphoneTuning,
@@ -141,6 +150,13 @@ void main() {
         ) async {
           final api = FakeAppApi();
           addTearDown(api.dispose);
+          if (name == 'tasteSetup' || name == 'tasteArtists') {
+            api.startTasteSetup();
+            await api.commands.setTasteLanguages(
+              commandId: 'lang',
+              codes: ['ml', 'ta'],
+            );
+          }
           if ([
             'headphoneTuning',
             'tuningSaved',
@@ -271,6 +287,16 @@ void main() {
           }
 
           await paint(1);
+          if (name == 'tasteArtists') {
+            await tester.tap(find.text('Next'));
+            await tester.pumpAndSettle();
+            await api.commands.setTasteArtist(
+              commandId: 'artist',
+              artistId: api.taste.current.artists.first.artistId,
+              on: true,
+            );
+            await tester.pumpAndSettle();
+          }
           if (name == 'crashReports' || name == 'noCrashes') {
             await tester.tap(find.text('Crash reports'));
             await tester.pumpAndSettle();

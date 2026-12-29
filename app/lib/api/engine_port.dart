@@ -12,6 +12,8 @@ import '../src/rust/api/info.dart' as rust_info;
 import '../src/rust/api/info.dart' show CreditsDto, LyricsDto;
 import '../src/rust/api/local.dart' as rust_local;
 import '../src/rust/api/local.dart' show LocalFolderDto;
+import '../src/rust/api/moment.dart' as rust_moment;
+import '../src/rust/api/moment.dart' show MomentDto;
 import '../src/rust/api/taste.dart' as rust_taste;
 import '../src/rust/api/taste.dart';
 import '../src/rust/api/tuning.dart' as rust_tuning;
@@ -47,6 +49,7 @@ export '../src/rust/api/commands.dart'
 export '../src/rust/api/dto.dart';
 export '../src/rust/api/info.dart' show CreditsDto, LyricLineDto, LyricsDto;
 export '../src/rust/api/local.dart' show LocalFolderDto;
+export '../src/rust/api/moment.dart' show MomentDto;
 export '../src/rust/api/taste.dart'
     show TasteArtistDto, TasteDto, TasteLanguageDto, TasteStatusDto;
 export '../src/rust/api/tuning.dart'
@@ -106,6 +109,13 @@ abstract interface class EnginePort {
   Future<List<TasteArtistDto>> suggestedArtists();
   Future<List<TasteArtistDto>> similarArtists(String id);
   Future<TasteArtistDto> artistPhoto(String id);
+
+  MomentDto? moment();
+  List<String> understandMoment(String text);
+  List<String> momentExamples();
+  Future<void> startMomentFromWords(String text);
+  Future<void> startMomentFromSongs(List<String> ids);
+  void stopMoment();
 
   Future<void> playTracks(List<String> ids, int start);
   Future<void> playEntry(BigInt entryId);
@@ -260,6 +270,22 @@ class FrbEnginePort implements EnginePort {
   @override
   Future<TasteArtistDto> artistPhoto(String id) =>
       rust_taste.artistPhoto(id: id);
+
+  @override
+  MomentDto? moment() => rust_moment.moment();
+  @override
+  List<String> understandMoment(String text) =>
+      rust_moment.understandMoment(text: text);
+  @override
+  List<String> momentExamples() => rust_moment.momentExamples();
+  @override
+  Future<void> startMomentFromWords(String text) =>
+      rust_moment.startMomentFromWords(text: text);
+  @override
+  Future<void> startMomentFromSongs(List<String> ids) =>
+      rust_moment.startMomentFromSongs(trackIds: ids);
+  @override
+  void stopMoment() => rust_moment.stopMoment();
 
   @override
   Future<void> playTracks(List<String> ids, int start) =>

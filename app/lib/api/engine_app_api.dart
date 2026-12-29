@@ -10,6 +10,7 @@ import '../player/player_backend.dart';
 import '../update/updater.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
+import 'moment_mode.dart';
 import 'taste_setup.dart';
 import 'value.dart';
 
@@ -173,6 +174,7 @@ class EngineAppApi implements AppApi {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
     tasteSetup.start(on: has('taste_setup'));
+    momentMode.start(on: has('moment_mode'));
     try {
       libraryProblem = port.libraryProblem();
       if (libraryProblem case final p?) {
@@ -306,6 +308,7 @@ class EngineAppApi implements AppApi {
       case EngineEventDto_QueueUpdated():
       case EngineEventDto_TrackChanged():
         refreshQueue();
+        momentMode.refresh();
       case EngineEventDto_PlaybackStateChanged(:final state):
         // Positions are published only on drift, so carry the clock's estimate
         // across the change: a pause must show where the song stopped, and
@@ -1265,6 +1268,10 @@ class EngineAppApi implements AppApi {
   late final tasteSetup = TasteSetup(this);
   @override
   Read<Taste> get taste => tasteSetup.value;
+
+  late final momentMode = MomentMode(this);
+  @override
+  Read<Moment> get moment => momentMode.value;
   @override
   late final Read<List<Shelf>> explore = fixed(const []);
   @override
