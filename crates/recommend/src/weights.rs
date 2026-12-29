@@ -20,5 +20,19 @@ pub const RANK_STEP: f64 = 0.08;
 /// Random spread, so each day's mix differs.
 pub const JITTER: f64 = 1.5;
 
+/// A playlist's title for a moment: naming one thing that was asked for, and naming
+/// another mood, style or decade instead.
+pub const MOMENT_FACET: f64 = 1.0;
+/// Naming a word no list knows (an artist, "Christmas"), which is the most specific.
+pub const MOMENT_EXTRA: f64 = 2.0;
+pub const MOMENT_CLASH: f64 = 2.0;
+/// Languages from the setup used when a description names none.
+pub const MOMENT_OWN_LANGUAGES: usize = 3;
+/// Most playlist searches for one description.
+pub const MOMENT_SEARCHES: usize = 8;
+/// How slowly a song's place in a "similar songs" list matters less. High: being in
+/// several lists counts for more than being on top of one.
+pub const SIMILAR_RANK: f64 = 60.0;
+
 /// Most songs by one artist in a mix.
 pub const MAX_PER_ARTIST: usize = 3;

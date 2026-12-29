@@ -253,6 +253,73 @@ class FakeAppApi implements AppApi {
     return ack;
   }
 
+  late final _moment = _value<Moment>(_newMoment(MomentStatus.off));
+  @override
+  Read<Moment> get moment => _moment;
+
+  /// For tests: why a moment can't start, or null when it can.
+  ErrorCode? momentError;
+
+  /// The queue from before the moment.
+  List<TrackView> _beforeMoment = const [];
+
+  Moment _newMoment(
+    MomentStatus status, {
+    String? text,
+    bool loose = false,
+    List<TrackView> picks = const [],
+    List<String> preview = const [],
+    ErrorCode? error,
+  }) => (
+    status: status,
+    text: text,
+    understood: text == null ? const [] : _understand(text),
+    loose: loose,
+    picks: picks,
+    examples: const [
+      'chill hip-hop',
+      'celebration',
+      'Indian celebration',
+      'old songs for my parents',
+    ],
+    preview: preview,
+    error: error,
+  );
+
+  /// The real app knows what words mean; here every longer word is a label.
+  static List<String> _understand(String text) => [
+    for (final w in text.split(RegExp('[ ,]+')))
+      if (w.length > 3) '${w[0].toUpperCase()}${w.substring(1)}',
+  ];
+
+  /// For demos and tests: a moment whose songs are only close to its description.
+  void showLooseMoment(String text) =>
+      _moment.emit(_newMoment(MomentStatus.on, text: text, loose: true));
+
+  Reply _startMoment(Moment started, List<TrackView> songs) {
+    if (momentError case final e?) {
+      final m = moment.current;
+      _moment.emit((
+        status: m.status,
+        text: m.text,
+        understood: m.understood,
+        loose: m.loose,
+        picks: m.picks,
+        examples: m.examples,
+        preview: m.preview,
+        error: e,
+      ));
+      return Rejected(e);
+    }
+    if (moment.current.status == MomentStatus.off) {
+      _beforeMoment = [for (final e in queue.current.entries) e.track];
+    }
+    _moment.emit(started);
+    if (songs.isEmpty) return ack;
+    _edit([for (final t in songs) _make(t)]);
+    return _play(0);
+  }
+
   late final _explore = _value<List<Shelf>>(home.current);
   @override
   Read<List<Shelf>> get explore => _explore;
@@ -2517,6 +2584,64 @@ class _Commands implements Commands {
     if (f.taste.current.status == TasteStatus.needed) {
       f._setTaste(status: TasteStatus.skipped);
     }
+    return ack;
+  }
+
+  @override
+  Future<Reply> startMoment({
+    required String commandId,
+    required String text,
+  }) async {
+    if (FakeAppApi._understand(text).isEmpty) return invalid;
+    return f._startMoment(
+      f._newMoment(MomentStatus.on, text: text.trim()),
+      samples.where(f._available).toList(),
+    );
+  }
+
+  @override
+  Future<Reply> startMomentFromSongs({
+    required String commandId,
+    required List<String> trackIds,
+  }) async {
+    final picks = [for (final id in trackIds) ?track(id)];
+    if (picks.length != trackIds.length) return invalid;
+    return f._startMoment(f._newMoment(MomentStatus.on, picks: picks), [
+      ...picks,
+      if (picks.isNotEmpty)
+        for (final t in samples)
+          if (f._available(t) && !trackIds.contains(t.trackId)) t,
+    ]);
+  }
+
+  @override
+  Future<Reply> stopMoment({required String commandId}) async {
+    if (f.moment.current.status != MomentStatus.on) return ack;
+    final at = q.currentIndex;
+    f._edit([
+      if (at >= 0 && at < q.entries.length) q.entries[at],
+      for (final t in f._beforeMoment) f._make(t),
+    ]);
+    f._moment.emit(f._newMoment(MomentStatus.off));
+    return ack;
+  }
+
+  @override
+  Future<Reply> previewMoment({
+    required String commandId,
+    required String text,
+  }) async {
+    final m = f.moment.current;
+    f._moment.emit((
+      status: m.status,
+      text: m.text,
+      understood: m.understood,
+      loose: m.loose,
+      picks: m.picks,
+      examples: m.examples,
+      preview: FakeAppApi._understand(text),
+      error: m.error,
+    ));
     return ack;
   }
 

@@ -273,10 +273,12 @@ enum Earlier {
     EndIntoAFallback,
     SkipAnUnplayableSong,
     RetryAfterAnError,
+    StartAMoment,
+    LookUpAMoment,
 }
 use Earlier::*;
 
-const EARLIER: [Earlier; 12] = [
+const EARLIER: [Earlier; 14] = [
     PlayTheSongThatWaits,
     RemoveTheSong,
     TapAQueueRow,
@@ -289,6 +291,8 @@ const EARLIER: [Earlier; 12] = [
     EndIntoAFallback,
     SkipAnUnplayableSong,
     RetryAfterAnError,
+    StartAMoment,
+    LookUpAMoment,
 ];
 
 /// Runs `step` until it waits for something slow. With `Held`, not even its first task
@@ -391,6 +395,17 @@ async fn begin(a: &App, step: Earlier) -> Option<Held> {
                 .await
             }));
         }
+        StartAMoment | LookUpAMoment => {
+            a.play(&["a", "b"]).await;
+            a.gate.close(if step == StartAMoment {
+                &["s1"]
+            } else {
+                &["info s2"]
+            });
+            go(Box::pin(async move {
+                e.start_moment_from_songs(&ids(&["s1", "s2"])).await
+            }));
+        }
     }
     a.blocked().await;
     None
@@ -418,6 +433,18 @@ async fn nothing_undoes_what_the_listener_chose_since() {
         a.settle().await;
         assert_eq!(a.now(), "z1", "{step:?}, then a collection");
         assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, collection");
+
+        // A moment.
+        let (_dir, mut a) = app();
+        let held = begin(&a, step).await;
+        a.e.start_moment_from_songs(&ids(&["m1", "m2"]))
+            .await
+            .unwrap();
+        drop(held);
+        a.gate.open();
+        a.settle().await;
+        assert_eq!(a.now(), "m1", "{step:?}, then a moment");
+        assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, moment");
 
         // Pause. What was chosen still comes, without a sound.
         let (_dir, mut a) = app();
@@ -479,10 +506,78 @@ async fn nothing_undoes_what_the_listener_chose_since() {
             LookUpACollection | Previous | RetryAfterAnError => "b",
             NextIntoRadio | EndIntoRadio => "r1",
             EndIntoAFallback => "F1",
+            StartAMoment => "s2",
+            LookUpAMoment => "s1",
         };
         assert_eq!(a.now(), expected, "{step:?}, then Next");
         assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, Next");
     }
+}
+
+#[tokio::test]
+async fn a_moment_that_ends_meanwhile_takes_its_late_steps_with_it() {
+    let _alone = ALONE.lock().await;
+    // Its first song is still being looked up.
+    let (_dir, mut a) = app();
+    a.play(&["a", "b"]).await;
+    a.gate.close(&["m1"]);
+    let e = a.e.clone();
+    tokio::spawn(async move { e.start_moment_from_songs(&ids(&["m1", "m2"])).await });
+    a.blocked().await;
+    a.e.stop_moment().unwrap();
+    a.gate.open();
+    a.settle().await;
+    assert_eq!(a.now(), "m1", "the song that is on finishes");
+    assert_eq!(a.heard(), Some((a.current(), true)));
+
+    // It ended while more songs for it were fetched: the queue from before goes on.
+    let (_dir, mut a) = app();
+    a.play(&["a", "b"]).await;
+    a.gate.close(&["radio"]);
+    a.e.start_moment_from_songs(&ids(&["m1"])).await.unwrap();
+    let (e, entry) = (a.e.clone(), a.current());
+    tokio::spawn(async move { e.on_player_event(PlayerEvent::Ended { entry }).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    a.e.stop_moment().unwrap();
+    a.gate.open();
+    a.settle().await;
+    assert_eq!(a.heard(), Some((a.current(), true)), "{}", a.now());
+    assert!(["a", "b"].contains(&a.now().as_str()), "{}", a.now());
+
+    // The same after Next, while its song still plays: that one isn't skipped.
+    let (_dir, mut a) = app();
+    a.play(&["a", "b"]).await;
+    a.gate.close(&["radio"]);
+    a.e.start_moment_from_songs(&ids(&["m1"])).await.unwrap();
+    let e = a.e.clone();
+    tokio::spawn(async move { e.next().await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    a.e.stop_moment().unwrap();
+    a.gate.open();
+    a.settle().await;
+    assert_eq!(a.now(), "m1");
+    assert_eq!(a.heard(), Some((a.current(), true)));
+}
+
+#[tokio::test]
+async fn songs_tapped_just_before_a_moment_waits_for_picks_are_picks() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut a) = app();
+    a.play(&["a"]).await;
+    a.gate.close(&["info p2"]);
+    let e = a.e.clone();
+    let tap = tokio::spawn(async move { e.play_tracks(&ids(&["p1", "p2"]), 0).await });
+    a.blocked().await;
+    a.e.start_moment_from_songs(&[]).await.unwrap();
+    a.gate.open();
+    tap.await.unwrap().unwrap();
+    a.settle().await;
+    assert_eq!(a.now(), "p1");
+    let kind = a.e.moment().unwrap().kind;
+    let music_engine::MomentKind::Songs(picks) = kind else {
+        panic!("{kind:?}")
+    };
+    assert_eq!(picks.len(), 1, "only the song they tapped");
 }
 
 #[tokio::test]
@@ -613,19 +708,21 @@ async fn the_player_and_the_queue_agree_after_any_order() {
                 for _ in 0..12 {
                     seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                     let entry = e.queue_snapshot().current;
-                    let _ = match (seed >> 33) % 7 {
+                    let _ = match (seed >> 33) % 9 {
                         0 => e.play_tracks(&ids(&["x", "y", "gone", "z"]), 0).await,
                         1 => e.next().await,
                         2 => e.previous().await,
-                        3 => {
+                        3 => e.start_moment_from_songs(&ids(&["m", "n"])).await,
+                        4 => e.stop_moment(),
+                        5 => {
                             e.pause();
                             Ok(())
                         }
-                        4 => {
+                        6 => {
                             e.resume();
                             Ok(())
                         }
-                        5 => match entry {
+                        7 => match entry {
                             Some(entry) => {
                                 ended.lock().unwrap().insert(entry);
                                 e.on_player_event(PlayerEvent::Ended { entry }).await
@@ -670,6 +767,7 @@ async fn the_player_and_the_queue_agree_after_any_order() {
 
 #[tokio::test]
 async fn play_starts_a_song_again_whose_lookup_was_dropped() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.gate.close(&["b"]);
     a.play(&["a", "b", "c"]).await;
@@ -692,6 +790,7 @@ async fn play_starts_a_song_again_whose_lookup_was_dropped() {
 
 #[tokio::test]
 async fn a_dropped_lookup_leaves_a_newer_choice_alone() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.gate.close(&["b"]);
     a.play(&["a", "b", "c"]).await;
@@ -710,6 +809,7 @@ async fn a_dropped_lookup_leaves_a_newer_choice_alone() {
 
 #[tokio::test]
 async fn play_starts_the_last_song_again_when_the_radio_after_it_was_dropped() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.gate.close(&["radio"]);
     a.play(&["a"]).await;
@@ -734,6 +834,98 @@ async fn play_starts_the_last_song_again_when_the_radio_after_it_was_dropped() {
     a.settle().await;
     let again = |c: &PlayerCommand| matches!(c, PlayerCommand::Load { entry: e, start_ms: 0, .. } if *e == entry);
     assert!(a.sent.iter().any(again), "{:?}", a.sent);
+}
+
+#[tokio::test]
+async fn a_slow_moment_cannot_replace_a_newer_song_choice() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut app) = app();
+    app.play(&["a", "b"]).await;
+    let b = app.entry("b");
+    app.gate.close(&["info moment"]);
+    let engine = app.e.clone();
+    let job = tokio::spawn(async move { engine.start_moment_from_songs(&ids(&["moment"])).await });
+    app.blocked().await;
+    app.e.play_entry(b, 0).await.unwrap();
+    assert_eq!(app.current(), b);
+
+    app.gate.open();
+    let _ = job.await.unwrap();
+    app.settle().await;
+    assert_eq!(app.current(), b);
+    assert!(app.e.moment().is_none());
+}
+
+/// The same, and a moment ends while the radio is fetched.
+#[tokio::test]
+async fn a_moment_ends_while_next_from_a_broken_song_fetches() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut a) = app();
+    a.play(&["a", "b"]).await;
+    a.gate.close(&["radio"]);
+    a.e.start_moment_from_songs(&ids(&["m1"])).await.unwrap();
+    a.settle().await;
+    let entry = a.current();
+    a.gate.close(&["radio", "m1"]);
+    let e = a.e.clone();
+    let job = tokio::spawn(async move {
+        let _ = e.on_player_event(broken(entry)).await;
+    });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(a.e.playback_state(), PlaybackState::Buffering);
+    let e = a.e.clone();
+    tokio::spawn(async move { e.next().await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    a.e.stop_moment().unwrap();
+    a.gate.open();
+    let _ = job.await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    a.settle().await;
+    let s = a.e.playback_state();
+    assert!(
+        !matches!(s, PlaybackState::Loading | PlaybackState::Buffering)
+            || a.sent
+                .iter()
+                .filter(|c| matches!(c, PlayerCommand::Load { .. }))
+                .count()
+                > 2,
+        "stuck in {s:?}"
+    );
+}
+
+/// A collection tapped after a moment was asked for, but found after it.
+#[tokio::test]
+async fn a_later_collection_wins_whichever_is_found_first() {
+    let _alone = ALONE.lock().await;
+    let mut got = vec![];
+    for moment_first in [false, true] {
+        let (_dir, mut a) = app();
+        a.play(&["a", "b"]).await;
+        a.gate.close(&["info s1", "info z1"]);
+        let e = a.e.clone();
+        let m = tokio::spawn(async move { e.start_moment_from_songs(&ids(&["s1", "s2"])).await });
+        a.blocked().await;
+        let e = a.e.clone();
+        let c = tokio::spawn(async move { e.play_tracks(&ids(&["z1", "z2"]), 0).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if moment_first {
+            a.gate.close(&["info z1"]);
+            let _ = m.await.unwrap();
+            a.gate.open();
+            c.await.unwrap().unwrap();
+        } else {
+            a.gate.close(&["info s1"]);
+            c.await.unwrap().unwrap();
+            a.gate.open();
+            let _ = m.await.unwrap();
+        }
+        a.settle().await;
+        got.push((a.now(), a.e.moment().is_some()));
+    }
+    assert_eq!(
+        got[0], got[1],
+        "(song, moment on) depends on which lookup was quicker"
+    );
 }
 
 async fn hold_retry(a: &mut App) -> tokio::task::JoinHandle<()> {
@@ -931,6 +1123,7 @@ async fn an_end_during_a_retry_counts_only_at_the_end_of_the_song() {
 /// What a late or repeated report can say about an earlier Load.
 #[tokio::test]
 async fn reports_about_an_earlier_load_change_nothing() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.play(&["a", "b", "c"]).await;
     let (first, b, c) = (a.current(), a.entry("b"), a.entry("c"));
@@ -981,6 +1174,7 @@ async fn reports_about_an_earlier_load_change_nothing() {
 
 #[tokio::test]
 async fn an_older_position_or_state_does_not_replace_a_newer_one() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.play(&["a", "b"]).await;
     a.settle().await;
@@ -1017,6 +1211,7 @@ async fn an_older_position_or_state_does_not_replace_a_newer_one() {
 /// The player says twice that it went on to the preloaded song.
 #[tokio::test]
 async fn going_on_twice_to_the_same_song_does_not_start_its_count_again() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.play(&["a", "b", "c"]).await;
     a.settle().await;
@@ -1207,6 +1402,7 @@ async fn a_seek_during_a_retry_survives_late_reports() {
 /// that off.
 #[tokio::test]
 async fn next_goes_on_after_pause_and_play_while_it_is_fetching() {
+    let _alone = ALONE.lock().await;
     let (_dir, mut a) = app();
     a.gate.close(&["radio"]);
     a.play(&["a"]).await;
