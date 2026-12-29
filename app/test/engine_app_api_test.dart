@@ -9,6 +9,7 @@ import 'package:music_app/api/engine_port.dart';
 import 'package:music_app/api/value.dart';
 import 'package:music_app/platform/beep_player.dart';
 import 'package:music_app/platform/crash_log.dart';
+import 'package:music_app/player/master_volume.dart';
 import 'package:music_app/player/player_backend.dart';
 
 class FakeBeeps implements BeepPlayer {
@@ -520,6 +521,7 @@ void main() {
   late FakePort port;
   late FakeBackend backend;
   late EngineAppApi api;
+  late MasterVolume volume;
 
   setUp(() {
     port = FakePort();
@@ -527,6 +529,7 @@ void main() {
     api = EngineAppApi(
       port,
       player: backend,
+      volume: volume = MasterVolume(),
       now: () => 1000,
       searchPause: Duration.zero,
     )..start();
@@ -866,6 +869,7 @@ void main() {
   test(
     'volume is 0 to 100 in the contract and 0 to 1 for the player',
     () async {
+      LimitedBackend(backend, volume);
       await api.commands.setVolume(commandId: '1', volume: 140);
       expect(backend.volume, 1.0);
       await api.commands.setVolume(commandId: '2', volume: 25);
@@ -1089,15 +1093,70 @@ void main() {
     expect(port.calls.last, 'unlike ytmusic:z', reason: 'stored last too');
   });
   test('the volume shown is the one set last', () async {
+    LimitedBackend(backend, volume);
     final gate = backend.delay = Completer<void>();
     final old = api.commands.setVolume(commandId: '1', volume: 80);
     await settle();
     backend.delay = null;
-    await api.commands.setVolume(commandId: '2', volume: 8);
+    final last = api.commands.setVolume(commandId: '2', volume: 8);
+    expect(api.playback.current.volume, 8);
     gate.complete();
-    await old;
+    await (old, last).wait;
     expect(api.playback.current.volume, 8);
     expect(backend.volume, 0.08);
+  });
+
+  /// Closes the app and starts it again; the player is as loud as can be until told.
+  Future<(EngineAppApi, FakeBackend)> restart() async {
+    final player = FakeBackend();
+    final volume = MasterVolume();
+    final limited = LimitedBackend(player, volume);
+    final again = EngineAppApi(port, player: limited, volume: volume)..start();
+    await limited.open('song');
+    return (again, player);
+  }
+
+  for (final chosen in [0, 3, 65, 100]) {
+    test('a volume of $chosen is kept when the app starts again', () async {
+      await api.commands.setVolume(commandId: '1', volume: chosen);
+      for (var i = 0; i < 2; i++) {
+        final (again, player) = await restart();
+        expect(again.playback.current.volume, chosen);
+        expect(player.volume, chosen / 100);
+      }
+    });
+  }
+
+  test('a prompt during which the app closes does not change it', () async {
+    await api.commands.setVolume(commandId: '1', volume: 40);
+    await volume.setShare(Quieter.prompt, 0.3);
+    expect(api.playback.current.volume, 40);
+    final (again, player) = await restart();
+    expect(again.playback.current.volume, 40);
+    expect(player.volume, 0.4);
+  });
+
+  test('the first start is at full volume', () async {
+    final (_, player) = await restart();
+    expect(player.volume, 1);
+  });
+
+  for (final damage in ['["not settings', '[1]', '{"player.volume": "loud"}']) {
+    test('a volume that cannot be read is a low one: $damage', () async {
+      port.prefs = damage;
+      final (again, player) = await restart();
+      expect(again.playback.current.volume, EngineAppApi.carefulVolume);
+      expect(player.volume, EngineAppApi.carefulVolume / 100);
+    });
+  }
+
+  test('a volume that cannot be stored still counts now', () async {
+    LimitedBackend(backend, volume);
+    port.fail = blocked;
+    final r = await api.commands.setVolume(commandId: '1', volume: 3);
+    expect(r, isA<Ack>());
+    expect(backend.volume, 0.03);
+    expect(api.playback.current.volume, 3);
   });
   for (final after in ['pause', 'next', 'clear']) {
     test('a slow album is given up after $after', () async {

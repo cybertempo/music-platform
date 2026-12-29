@@ -43,7 +43,6 @@ class EngineCommands extends UnsupportedCommands {
     return _run(f);
   }
 
-  final _volume = LatestWrite<int>();
   final _likes = <String, LatestWrite<bool>>{};
 
   // ---- diagnostics -----------------------------------------------------------------
@@ -551,19 +550,9 @@ class EngineCommands extends UnsupportedCommands {
   @override
   Future<Reply> previous({required String commandId}) => _decide(_e.previous);
 
-  /// Contract volume is 0–100; the player takes 0.0–1.0.
   @override
   Future<Reply> setVolume({required String commandId, required int volume}) =>
-      _run(
-        () => _volume.write(
-          volume.clamp(0, 100),
-          (v) => api.player.setVolume(v / 100),
-          done: (v) {
-            api.volume = v;
-            api.publishPlayback();
-          },
-        ),
-      );
+      _run(() => api.chooseVolume(volume));
 
   // ---- queue ---------------------------------------------------------------------
 
