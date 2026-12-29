@@ -13,6 +13,7 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        LeftoverPlayers.watch(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         NewPipeChannel.register(messenger)
         PlaybackLocks.register(applicationContext, messenger)

@@ -29,6 +29,7 @@ import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
 import 'platform/system_back.dart';
 import 'update/updater.dart';
+import 'player/leftover_players.dart';
 import 'player/master_volume.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
@@ -51,6 +52,7 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
   await RustLib.init();
   startEngine(config: await engineConfig());
+  await LeftoverPlayers.closeAll();
   final reporter = Diagnostics(
     const FrbDiagnosticsPort(),
     crashes: crashes,
@@ -80,7 +82,8 @@ Future<void> main() async {
     crashEntries: reporter.crashEntries,
     exportText: exportText,
     beeps: MediaKitBeepPlayer(await getTemporaryDirectory()),
-    appVersion: engineVersion(),
+    // The engine's own version isn't the release's.
+    appVersion: releaseVersion.isEmpty ? 'test build' : releaseVersion,
     osLabel: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
     pickFolder: pickFolder,
     openSetting: Platform.isAndroid ? (_) => openAppSettings() : null,

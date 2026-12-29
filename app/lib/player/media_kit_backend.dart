@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:media_kit/media_kit.dart';
 
+import 'leftover_players.dart';
 import 'player_backend.dart';
 
 class MediaKitBackend implements PlayerBackend {
   MediaKitBackend() {
+    unawaited(LeftoverPlayers.opened(_player));
     _subs.addAll([
       _player.stream.position.listen((p) => _events.add(BackendPosition(p))),
       _player.stream.duration.listen((d) {
@@ -74,6 +76,7 @@ class MediaKitBackend implements PlayerBackend {
     for (final s in _subs) {
       await s.cancel();
     }
+    await LeftoverPlayers.closing(_player);
     await _player.dispose();
     await _events.close();
   }

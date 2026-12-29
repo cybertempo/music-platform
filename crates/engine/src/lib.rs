@@ -106,6 +106,8 @@ struct PlayState {
     wants_playing: bool,
     /// The song followed the one before; the listener didn't just choose it.
     by_itself: bool,
+    /// The filters the player was given last.
+    filters: Option<String>,
     /// Position at the last session save, so saves happen every few seconds of
     /// play rather than on every position tick.
     saved_position_ms: u64,
@@ -252,6 +254,7 @@ impl Engine {
                     state: PlaybackState::Idle,
                     position_ms: 0,
                     episode: None,
+                    filters: None,
                     recovery: None,
                     recoveries: 0,
                     pace: trouble::Pace::default(),
@@ -323,6 +326,7 @@ impl Engine {
     pub fn set_filters(&self, filters: &[&dyn AudioFilter]) -> Result<()> {
         let af = compose_af(filters, &FilterContext::default())?;
         self.step("sound", "effects changed");
+        lock(&self.inner.play).filters = Some(af.clone());
         self.send(PlayerCommand::SetFilters { af });
         Ok(())
     }
