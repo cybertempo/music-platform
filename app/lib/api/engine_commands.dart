@@ -363,10 +363,10 @@ class EngineCommands extends UnsupportedCommands {
       _intent++;
       api.listenerPauses.add(null);
       await api.player.pause();
-      await api.checkVolume.begin();
       try {
+        await api.checkVolume.begin();
         _e.hearingStart();
-      } on BridgeError {
+      } on Object {
         if (!again) await api.checkVolume.end();
         rethrow;
       }

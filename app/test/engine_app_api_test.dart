@@ -1712,13 +1712,15 @@ void main() {
   });
 
   test("music never comes back at the hearing check's volume", () async {
+    final volume = MasterVolume();
     final phone = FakePhone();
     final log = <String>[];
     phone.onSet = (v) => log.add('phone $v');
     backend.onVolume = (v) => log.add('music $v');
     final api = EngineAppApi(
       port,
-      player: backend,
+      player: LimitedBackend(backend, volume),
+      volume: volume,
       beeps: FakeBeeps(),
       phoneVolume: phone,
     )..setOutput((id: 'buds', name: 'Buds', kind: 'bluetooth'));
@@ -1866,6 +1868,7 @@ void main() {
         events,
         api.playback,
         api.commands,
+        api.masterVolume,
         listenerPauses: api.listenerPauses.stream,
         onTest: api.onTest,
       );
@@ -1969,11 +1972,10 @@ void main() {
         await api.commands.startTuningTest(commandId: '1');
         api.onTuning(comparing(true));
         expect(events.tests.last, isTrue);
-        final volume = backend.volume;
         events.inter.add(event);
         await settle();
         expect(port.calls.last, 'pause');
-        expect(backend.volume, volume, reason: 'paused, never lowered');
+        expect(api.masterVolume.level, 1, reason: 'paused, never lowered');
         playback(PlaybackStateDto.paused);
         events.inter.add(callEnds);
         await settle();
