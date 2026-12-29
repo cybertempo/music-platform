@@ -171,6 +171,7 @@ void main() {
         calls,
         phone.playback,
         phone.commands,
+        MasterVolume(),
         sleepTimersEnded: () => ended,
       );
       await phone.commands.play(commandId: 'p', trackId: samples.first.trackId);
