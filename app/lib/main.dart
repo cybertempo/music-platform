@@ -26,11 +26,12 @@ import 'platform/newpipe_resolver.dart';
 import 'platform/phone_volume.dart';
 import 'platform/system_back.dart';
 import 'update/updater.dart';
+import 'player/leftover_players.dart';
 import 'player/master_volume.dart';
 import 'player/media_kit_backend.dart';
 import 'player/player_bridge.dart';
 import 'src/rust/api/dto.dart';
-import 'src/rust/api/engine.dart' show engineVersion, startEngine;
+import 'src/rust/api/engine.dart' show startEngine;
 import 'src/rust/frb_generated.dart';
 
 /// The folder in Music for saved songs. Not [appName]: renaming the app must not
@@ -47,6 +48,7 @@ Future<void> main() async {
   MediaKit.ensureInitialized();
   await RustLib.init();
   startEngine(config: await engineConfig());
+  await LeftoverPlayers.closeAll();
   // YouTube on Android. If it fails to attach, saved and local music still play.
   await NewPipeResolver.attach().catchError((Object e) {
     debugPrint('NewPipe not attached: $e');
@@ -65,7 +67,8 @@ Future<void> main() async {
     checkVolumeFile: File(
       '${(await getApplicationSupportDirectory()).path}/hearing-check-volume.json',
     ),
-    appVersion: engineVersion(),
+    // The engine's own version isn't the release's.
+    appVersion: releaseVersion.isEmpty ? 'test build' : releaseVersion,
     osLabel: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
     pickFolder: pickFolder,
     openSetting: Platform.isAndroid ? (_) => openAppSettings() : null,

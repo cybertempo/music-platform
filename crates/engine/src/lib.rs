@@ -25,7 +25,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use music_core::{
     AudioFilter, AudioPreference, Availability, Continuation, EngineEvent, Error, Feature,
     FilterContext, HostEnv, Origin, PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent,
-    PlaylistEntry, PlaylistId, QueueEntryId, Result, StreamLocation, Track, TrackId, compose_af,
+    PlayerReport, PlaylistEntry, PlaylistId, QueueEntryId, Result, StreamLocation, Track, TrackId,
+    compose_af,
 };
 use tokio::sync::mpsc;
 
@@ -63,6 +64,15 @@ struct PlayState {
     /// Numbers them.
     recoveries: u64,
     pace: trouble::Pace,
+    /// The player said the song ended while it was being loaded again.
+    ended_meanwhile: bool,
+    /// The number of the Load the player was given last; 0 after a Stop.
+    load: u32,
+    /// How many there were.
+    loads: u32,
+    /// The newest state and position reported about that load.
+    last_state: u32,
+    last_position: u32,
     /// Where the music was when the last of those tries began.
     recovering_from: u64,
     /// The length the player found, once it knows.
@@ -92,6 +102,8 @@ struct PlayState {
     /// A song that finishes loading starts only if this still holds, so Pause
     /// during a slow lookup (from the lock screen or a headset) isn't lost.
     wants_playing: bool,
+    /// The filters the player was given last.
+    filters: Option<String>,
     /// Position at the last session save, so saves happen every few seconds of
     /// play rather than on every position tick.
     saved_position_ms: u64,
@@ -235,9 +247,15 @@ impl Engine {
                     state: PlaybackState::Idle,
                     position_ms: 0,
                     retries: 0,
+                    filters: None,
                     recovery: None,
                     recoveries: 0,
                     pace: trouble::Pace::default(),
+                    ended_meanwhile: false,
+                    load: 0,
+                    loads: 0,
+                    last_state: 0,
+                    last_position: 0,
                     recovering_from: 0,
                     duration_ms: None,
                     heard: Heard::default(),
@@ -300,6 +318,7 @@ impl Engine {
     /// Replaces the player's filter chain. It stays in place across songs.
     pub fn set_filters(&self, filters: &[&dyn AudioFilter]) -> Result<()> {
         let af = compose_af(filters, &FilterContext::default())?;
+        lock(&self.inner.play).filters = Some(af.clone());
         self.send(PlayerCommand::SetFilters { af });
         Ok(())
     }
@@ -488,7 +507,11 @@ impl Engine {
             if !p.wants_playing {
                 p.state = PlaybackState::Paused;
             }
+            p.loads += 1;
+            p.load = p.loads;
+            (p.last_state, p.last_position) = (0, 0);
             self.send(PlayerCommand::Load {
+                load: p.load,
                 entry,
                 location,
                 start_ms: claim.start_ms(&p),
@@ -581,12 +604,10 @@ impl Engine {
             .media
             .asset(Arc::downgrade(&self.inner.registry), id, &pref, stream)
             .await?;
-        let cached = tokio::spawn(async move { asset.save().await })
+        let (me, song) = (self.clone(), id.clone());
+        let (dest, bytes) = tokio::spawn(async move { me.copy_from_cache(&song, &asset).await })
             .await
-            .map_err(|e| Error::internal(e.to_string()))?
-            .map_err(media::cache_error)?;
-        let dest = self.saved_path(id, &cached);
-        let bytes = copy_whole(&cached, &dest).await?;
+            .map_err(|e| Error::internal(e.to_string()))??;
         let library = &self.inner.library;
         library.pin(&track, &music_library::PinReason::Manual)?;
         library.update_download(
@@ -597,12 +618,33 @@ impl Engine {
                 bytes,
                 format: Some(format),
                 failure: None,
-                // The cache checked length and checksum before publishing, and the
-                // copy's length matches.
+                // The copy has the checksum the cache noted.
                 verified: true,
             },
         )?;
         Ok(dest)
+    }
+
+    /// Fills `asset` and copies it to where `id` is saved. The copy is what is checked, not
+    /// the cached file: that can be damaged in between. If it was, it is repaired and copied
+    /// again. Returns where the song is and its length.
+    async fn copy_from_cache(
+        &self,
+        id: &TrackId,
+        asset: &music_cache::Asset,
+    ) -> Result<(std::path::PathBuf, u64)> {
+        for _ in 0..3 {
+            let cached = asset.save().await.map_err(media::cache_error)?;
+            let Some(sha) = asset.sha256().await else {
+                continue; // Found damaged just now.
+            };
+            let dest = self.saved_path(id, &cached);
+            if let Some(bytes) = copy_whole(&cached, &dest, sha).await? {
+                return Ok((dest, bytes));
+            }
+            tracing::warn!("a cached song changed while it was copied");
+        }
+        Err(Error::internal("the cached song keeps changing on disk"))
     }
 
     /// Why the library on disk couldn't be opened, if it couldn't. The engine then
@@ -686,7 +728,7 @@ impl Engine {
             p.paused_at = Request::default();
             match q.current().map(|e| e.id) {
                 // The song broke and waits for its next try: that is now.
-                Some(entry) if p.loaded && p.loading => {
+                Some(entry) if p.loaded && p.loading && p.recovery.is_some() => {
                     Some(Plan::Follow(Advance::RestorePrevious {
                         entry: Some(entry),
                         position_ms: p.position_ms,
@@ -716,8 +758,11 @@ impl Engine {
         let mut p = lock(&self.inner.play);
         p.heard.interrupted();
         if p.loaded && p.loading {
-            // The stream broke and is being loaded again; it starts there.
+            // The stream broke and is being loaded again; it starts there. Where the
+            // player was, or that it ended, says nothing any more.
             p.position_ms = position_ms;
+            p.pace = trouble::Pace::left();
+            p.ended_meanwhile = false;
         } else if !p.loaded && !p.loading && p.resume_at.is_some() {
             // Nothing is loaded. Play starts there.
             p.position_ms = position_ms;
@@ -959,13 +1004,27 @@ impl Engine {
         }
     }
 
-    /// Feed every event from the Dart player in here.
+    /// Everything the player reports comes in here. What is about an earlier Load, or
+    /// older than what was reported since, changes nothing.
+    pub async fn on_player_report(&self, r: PlayerReport) -> Result<()> {
+        let about = About(Some((r.load, r.seq)));
+        self.on_event(about, r.event).await
+    }
+
+    /// An event about whatever is loaded now.
     pub async fn on_player_event(&self, ev: PlayerEvent) -> Result<()> {
+        self.on_event(About(None), ev).await
+    }
+
+    async fn on_event(&self, about: About, ev: PlayerEvent) -> Result<()> {
         match ev {
             PlayerEvent::State { entry, state } => {
                 {
                     let q = lock(&self.inner.queue);
                     let mut p = lock(&self.inner.play);
+                    if !about.holds(&p) || !about.is_newer(&mut p.last_state) {
+                        return Ok(());
+                    }
                     if p.loading || (entry.is_some() && entry != q.current().map(|e| e.id)) {
                         return Ok(()); // late event from a previous track
                     }
@@ -988,13 +1047,16 @@ impl Engine {
                 position_ms,
                 sampled_at_unix_ms,
             } => {
-                let (heard, save) = {
+                let (heard, save, ended) = {
                     let q = lock(&self.inner.queue);
                     let mut p = lock(&self.inner.play);
-                    if q.current().map(|e| e.id) != Some(entry) {
+                    if q.current().map(|e| e.id) != Some(entry)
+                        || !about.holds(&p)
+                        || !about.is_newer(&mut p.last_position)
+                    {
                         return Ok(());
                     }
-                    self.sample_pace(&mut p, position_ms);
+                    let ended = self.sample_pace(&mut p, position_ms);
                     if p.loading {
                         return Ok(());
                     }
@@ -1009,7 +1071,7 @@ impl Engine {
                     let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
                     // Taken here: by the time it is stored, the queue may have moved on.
                     let heard = heard_ms.and_then(|ms| Some((q.current()?.clone(), ms)));
-                    (heard, save)
+                    (heard, save, ended)
                 };
                 if let Some((entry, played_ms)) = heard {
                     self.record_listen(entry, played_ms);
@@ -1017,9 +1079,17 @@ impl Engine {
                 if save {
                     self.save_session();
                 }
+                if ended {
+                    self.ended(about, entry).await?;
+                }
             }
             PlayerEvent::AdvancedTo { entry } => {
-                let decision = self.decide(|q, p| self.advanced(q, p, entry));
+                let decision = self.decide(|q, p| {
+                    if !about.holds(p) {
+                        return None;
+                    }
+                    self.advanced(q, p, entry)
+                });
                 match decision {
                     Some(d) => self.carry_out(d).await?,
                     None if self.is_playing(entry) => {
@@ -1032,36 +1102,49 @@ impl Engine {
             PlayerEvent::Duration { entry, duration_ms } => {
                 let q = lock(&self.inner.queue);
                 let mut p = lock(&self.inner.play);
-                if !p.loading && q.current().map(|e| e.id) == Some(entry) {
+                if about.holds(&p) && !p.loading && q.current().map(|e| e.id) == Some(entry) {
                     p.duration_ms = Some(duration_ms);
                 }
             }
-            PlayerEvent::Ended { entry } if self.cut_off(entry) => {
-                self.recover_cut_off(entry).await?;
-            }
-            PlayerEvent::Ended { entry } => {
-                let decision = self.decide(|q, p| {
-                    // Only once, and not for a song that isn't the one playing any more.
-                    // While it is being loaded again, that was the broken stream.
-                    if !p.loaded || p.loading || q.current().map(|e| e.id) != Some(entry) {
-                        return None;
-                    }
-                    Some(after_end(q, p))
-                });
-                if let Some(d) = decision {
-                    self.carry_out(d).await?;
-                }
-            }
+            PlayerEvent::Ended { entry } => self.ended(about, entry).await?,
             PlayerEvent::Error {
                 entry: Some(entry),
                 kind,
                 message,
-            } if self.is_playing(entry) => self.recover(entry, kind, message).await?,
+            } if self.is_playing(entry) => self.recover(about, entry, kind, message).await?,
             PlayerEvent::Error { message, .. } => {
                 // About an entry that isn't playing (a preload): not worth a
                 // message, the real load will report its own failure.
                 tracing::debug!(%message, "player error for another entry");
             }
+        }
+        Ok(())
+    }
+
+    /// The player says that `entry` ended.
+    async fn ended(&self, about: About, entry: QueueEntryId) -> Result<()> {
+        {
+            let q = lock(&self.inner.queue);
+            let mut p = lock(&self.inner.play);
+            if !about.holds(&p) || q.current().map(|e| e.id) != Some(entry) {
+                return Ok(());
+            }
+            self.ends_meanwhile(&mut p);
+        }
+        if self.cut_off(about, entry) {
+            return self.recover_cut_off(about, entry).await;
+        }
+        let decision = self.decide(|q, p| {
+            // Only once, and not for a song that isn't the one playing any more.
+            // While it is being loaded again, that was the broken stream.
+            if !about.holds(p) || !p.loaded || p.loading || q.current().map(|e| e.id) != Some(entry)
+            {
+                return None;
+            }
+            Some(after_end(q, p))
+        });
+        if let Some(d) = decision {
+            self.carry_out(d).await?;
         }
         Ok(())
     }
@@ -1074,6 +1157,11 @@ impl Engine {
     fn advanced(&self, q: &mut Queue, p: &mut PlayState, entry: QueueEntryId) -> Option<Plan> {
         if !p.loaded || lock(&self.inner.preload).dropped == Some(entry) {
             return None; // Something else was chosen since, and it is loaded instead.
+        }
+        if q.current().map(|e| e.id) == Some(entry)
+            && lock(&self.inner.preload).entry != Some(entry)
+        {
+            return None; // Said twice.
         }
         if q.set_current(entry).is_err() {
             // Removed just as the player reached it: what is planned instead plays.
@@ -1104,6 +1192,27 @@ impl Engine {
             track: q.current().map(|e| e.track.id.clone()),
         });
         None
+    }
+}
+
+/// Which Load a report is about, and its number, if it says. Checked in the same step
+/// as what the report changes: a new Load may come at any time.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct About(Option<(u32, u32)>);
+
+impl About {
+    pub(crate) fn holds(self, p: &PlayState) -> bool {
+        self.0.is_none_or(|(load, _)| load == p.load)
+    }
+
+    /// Whether nothing newer of its kind was reported; `last` remembers the newest.
+    fn is_newer(self, last: &mut u32) -> bool {
+        let Some((_, seq)) = self.0 else { return true };
+        if seq <= *last {
+            return false;
+        }
+        *last = seq;
+        true
     }
 }
 
@@ -1249,19 +1358,33 @@ impl Engine {
 }
 
 /// Copies `from` to `to` through a temporary file, so a half-written copy is
-/// never mistaken for a saved song. Returns the length.
-async fn copy_whole(from: &std::path::Path, to: &std::path::Path) -> Result<u64> {
+/// never mistaken for a saved song. Returns the length, or `None` if the copy's checksum
+/// isn't `sha256`.
+async fn copy_whole(
+    from: &std::path::Path,
+    to: &std::path::Path,
+    sha256: String,
+) -> Result<Option<u64>> {
     let io = |e: std::io::Error| Error::internal(format!("saving the file: {e}"));
     if let Some(dir) = to.parent() {
         tokio::fs::create_dir_all(dir).await.map_err(io)?;
     }
     let part = to.with_extension("part");
-    let copied = tokio::fs::copy(from, &part).await.map_err(io)?;
-    let expected = tokio::fs::metadata(from).await.map_err(io)?.len();
-    if copied != expected {
+    let copied = match tokio::fs::copy(from, &part).await {
+        Ok(n) => n,
+        // Found damaged just now, by the player.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io(e)),
+    };
+    let copy = part.clone();
+    let got = tokio::task::spawn_blocking(move || music_cache::file_sha256(&copy))
+        .await
+        .map_err(|e| Error::internal(e.to_string()))?
+        .map_err(io)?;
+    if got != sha256 {
         let _ = tokio::fs::remove_file(&part).await;
-        return Err(Error::internal("the saved copy came out short"));
+        return Ok(None);
     }
     tokio::fs::rename(&part, to).await.map_err(io)?;
-    Ok(copied)
+    Ok(Some(copied))
 }

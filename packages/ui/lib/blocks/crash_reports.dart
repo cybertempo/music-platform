@@ -26,6 +26,8 @@ Widget crashReports(BuildContext c, Luma l) => watch(l.api.diagnostics, (
     return Card(
       margin: EdgeInsets.only(top: c.tokens.spaceM),
       child: ExpansionTile(
+        // Its own storage slot: without a key it reads the page's scroll offset.
+        key: const PageStorageKey('crashReports'),
         title: const Text('Crash reports'),
         onExpansionChanged: (open) {
           if (open) send(c, l.cmd.runDiagnostics(commandId: l.id));

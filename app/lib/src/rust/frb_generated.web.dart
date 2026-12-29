@@ -13,6 +13,7 @@ import 'api/engine.dart';
 import 'api/host.dart';
 import 'api/info.dart';
 import 'api/local.dart';
+import 'api/players.dart';
 import 'api/taste.dart';
 import 'api/tuning.dart';
 

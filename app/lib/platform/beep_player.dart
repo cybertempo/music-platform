@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:media_kit/media_kit.dart';
 
+import '../player/leftover_players.dart';
+
 /// Plays the hearing check's beeps, apart from the music: no filters and no queue.
 abstract interface class BeepPlayer {
   /// Completes once the sound really plays, and fails if it can't. [onDone] is called
@@ -74,7 +76,11 @@ class MediaKitBeepPlayer implements BeepPlayer {
     check();
     await _unsubscribe();
     check();
-    final p = _player ??= create();
+    var p = _player;
+    if (p == null) {
+      _player = p = create();
+      unawaited(LeftoverPlayers.opened(p));
+    }
     _subs
       ..add(
         p.stream.error.listen((e) {
@@ -104,7 +110,9 @@ class MediaKitBeepPlayer implements BeepPlayer {
     final p = _player;
     _player = null;
     await _unsubscribe();
-    await p?.dispose().timeout(_limit);
+    if (p == null) return;
+    await LeftoverPlayers.closing(p);
+    await p.dispose().timeout(_limit);
   }
 
   Future<void> _unsubscribe() async {

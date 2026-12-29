@@ -24,6 +24,11 @@ on:
         description: "Version, e.g. 1.0.0 or 1.1.0-beta.1"
         required: true
         type: string
+      desktop:
+        description: "Also build macOS and Windows (off while only Android is released)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -98,7 +103,8 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        target: [android, macos, windows]
+        # Android only unless asked, so a missing Mac machine can't hold up a phone release.
+        target: ${{ fromJSON(inputs.desktop && '["android","macos","windows"]' || '["android"]') }}
     name: build-${{ matrix.target }}
     runs-on: ${{ matrix.target == 'android' && 'ubuntu-latest' || format('{0}-latest', matrix.target) }}
     defaults:
