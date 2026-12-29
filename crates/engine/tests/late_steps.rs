@@ -431,12 +431,7 @@ async fn nothing_undoes_what_the_listener_chose_since() {
         drop(held);
         a.gate.open();
         a.settle().await;
-        if step == LookUpAMoment {
-            // That moment is still wanted, and it takes over when its songs are found.
-            assert_eq!(a.now(), "s1");
-        } else {
-            assert_eq!(a.now(), "z1", "{step:?}, then a collection");
-        }
+        assert_eq!(a.now(), "z1", "{step:?}, then a collection");
         assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, collection");
 
         // A moment.
@@ -489,11 +484,7 @@ async fn nothing_undoes_what_the_listener_chose_since() {
         a.gate.open();
         tap.await.unwrap().unwrap();
         a.settle().await;
-        if step == LookUpAMoment {
-            assert_eq!(a.now(), "s1");
-        } else {
-            assert_eq!(a.current(), last, "{step:?}, then a row");
-        }
+        assert_eq!(a.current(), last, "{step:?}, then a row");
         assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, row");
 
         // Next moves on once, from what was chosen.
@@ -840,4 +831,104 @@ async fn play_starts_the_last_song_again_when_the_radio_after_it_was_dropped() {
     a.settle().await;
     let again = |c: &PlayerCommand| matches!(c, PlayerCommand::Load { entry: e, start_ms: 0, .. } if *e == entry);
     assert!(a.sent.iter().any(again), "{:?}", a.sent);
+}
+
+#[tokio::test]
+async fn a_slow_moment_cannot_replace_a_newer_song_choice() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut app) = app();
+    app.play(&["a", "b"]).await;
+    let b = app.entry("b");
+    app.gate.close(&["info moment"]);
+    let engine = app.e.clone();
+    let job = tokio::spawn(async move { engine.start_moment_from_songs(&ids(&["moment"])).await });
+    app.blocked().await;
+    app.e.play_entry(b, 0).await.unwrap();
+    assert_eq!(app.current(), b);
+
+    app.gate.open();
+    let _ = job.await.unwrap();
+    app.settle().await;
+    assert_eq!(app.current(), b);
+    assert!(app.e.moment().is_none());
+}
+
+/// The same, and a moment ends while the radio is fetched.
+#[tokio::test]
+async fn a_moment_ends_while_next_from_a_broken_song_fetches() {
+    let _alone = ALONE.lock().await;
+    let (_dir, mut a) = app();
+    a.play(&["a", "b"]).await;
+    a.gate.close(&["radio"]);
+    a.e.start_moment_from_songs(&ids(&["m1"])).await.unwrap();
+    a.settle().await;
+    let entry = a.current();
+    a.gate.close(&["radio", "m1"]);
+    let e = a.e.clone();
+    let job = tokio::spawn(async move {
+        let _ = e.on_player_event(broken(entry)).await;
+    });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(a.e.playback_state(), PlaybackState::Buffering);
+    let e = a.e.clone();
+    tokio::spawn(async move { e.next().await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    a.e.stop_moment().unwrap();
+    a.gate.open();
+    let _ = job.await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    a.settle().await;
+    let s = a.e.playback_state();
+    assert!(
+        !matches!(s, PlaybackState::Loading | PlaybackState::Buffering)
+            || a.sent
+                .iter()
+                .filter(|c| matches!(c, PlayerCommand::Load { .. }))
+                .count()
+                > 2,
+        "stuck in {s:?}"
+    );
+}
+
+/// A collection tapped after a moment was asked for, but found after it.
+#[tokio::test]
+async fn a_later_collection_wins_whichever_is_found_first() {
+    let _alone = ALONE.lock().await;
+    let mut got = vec![];
+    for moment_first in [false, true] {
+        let (_dir, mut a) = app();
+        a.play(&["a", "b"]).await;
+        a.gate.close(&["info s1", "info z1"]);
+        let e = a.e.clone();
+        let m = tokio::spawn(async move { e.start_moment_from_songs(&ids(&["s1", "s2"])).await });
+        a.blocked().await;
+        let e = a.e.clone();
+        let c = tokio::spawn(async move { e.play_tracks(&ids(&["z1", "z2"]), 0).await });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if moment_first {
+            a.gate.close(&["info z1"]);
+            let _ = m.await.unwrap();
+            a.gate.open();
+            c.await.unwrap().unwrap();
+        } else {
+            a.gate.close(&["info s1"]);
+            c.await.unwrap().unwrap();
+            a.gate.open();
+            let _ = m.await.unwrap();
+        }
+        a.settle().await;
+        got.push((a.now(), a.e.moment().is_some()));
+    }
+    assert_eq!(
+        got[0], got[1],
+        "(song, moment on) depends on which lookup was quicker"
+    );
+}
+
+fn broken(entry: QueueEntryId) -> PlayerEvent {
+    PlayerEvent::Error {
+        entry: Some(entry),
+        kind: PlayerErrorKind::Network,
+        message: "cut".into(),
+    }
 }

@@ -101,6 +101,18 @@ impl Drop for Unfinished<'_> {
 }
 
 impl PlayState {
+    /// The listener chose the song that plays now, with `r`.
+    pub(crate) fn pick(&mut self, r: Request) {
+        self.picked = self.picked.max(r);
+        self.land(r);
+    }
+
+    /// Whether the player has a song that plays, or that is being loaded again to do so.
+    /// Not a broken one the listener left while the next is fetched.
+    fn plays_on(&self) -> bool {
+        self.loaded && (!self.loading || self.recovery.is_some())
+    }
+
     pub(crate) fn request(&mut self) -> Request {
         self.asked += 1;
         Request(self.asked)
@@ -120,6 +132,14 @@ impl Engine {
         lock(&self.inner.play).request()
     }
 
+    /// The listener chose a song or a collection that is looked up now.
+    pub(crate) fn request_pick(&self) -> Request {
+        let mut p = lock(&self.inner.play);
+        let r = p.request();
+        p.picked = r;
+        r
+    }
+
     /// Whether nothing the listener chose after `r` has taken its place. Checked with the
     /// queue held, before changing it.
     pub(crate) fn is_latest(&self, r: Request) -> bool {
@@ -130,7 +150,7 @@ impl Engine {
     pub(crate) fn claim(&self, q: &mut Queue, entry: QueueEntryId, r: Request) -> Result<Turn> {
         let mut p = lock(&self.inner.play);
         let turn = self.claim_with(q, &mut p, entry, 0)?;
-        p.land(r);
+        p.pick(r);
         Ok(turn)
     }
 
@@ -323,7 +343,7 @@ impl Engine {
                     // A moment started or ended, so what was fetched isn't for this queue.
                     // A song that plays on in it isn't skipped; after one that is over,
                     // the new queue goes on.
-                    return (!p.loaded).then(|| Plan::Follow(q.advance(Trigger::Skip)));
+                    return (!p.plays_on()).then(|| Plan::Follow(q.advance(Trigger::Skip)));
                 }
                 Some(match &fetched {
                     // Only a Play can come back now: the queue has entries after the

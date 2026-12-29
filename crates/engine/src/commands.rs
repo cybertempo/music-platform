@@ -149,7 +149,7 @@ impl Engine {
             return Err(Error::invalid("nothing to play"));
         }
         let start = if start < ids.len() { start } else { 0 };
-        let request = self.request();
+        let request = self.request_pick();
         self.end_old_moment();
         // A moment that follows the listener's picks wants the song they tapped, not the
         // list around it.

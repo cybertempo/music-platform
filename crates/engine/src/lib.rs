@@ -79,6 +79,9 @@ struct PlayState {
     asked: u64,
     /// The newest choice that plays, or has played.
     landed: Request,
+    /// The newest choice of a song or a collection, not just Next or Play. It may still be
+    /// looked up.
+    picked: Request,
     /// The last Pause, until Play is pressed.
     paused_at: Request,
     /// Where the restored session left off; the first Play starts there.
@@ -252,6 +255,7 @@ impl Engine {
                     loading: false,
                     asked: 0,
                     landed: Request::default(),
+                    picked: Request::default(),
                     paused_at: Request::default(),
                     wants_playing: false,
                 }),
@@ -405,7 +409,7 @@ impl Engine {
             };
             q.set_current(entry).is_ok().then(|| {
                 let r = p.request();
-                p.land(r);
+                p.pick(r);
                 Plan::Follow(Advance::RestorePrevious {
                     entry: Some(entry),
                     position_ms: start_ms,
