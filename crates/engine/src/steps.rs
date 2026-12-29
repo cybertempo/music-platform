@@ -71,18 +71,24 @@ pub(crate) struct Request(u64);
 pub(crate) struct Unfinished<'a> {
     engine: &'a Engine,
     token: Token,
+    /// The song before had ended, so Play starts it again from the beginning.
+    ended: bool,
 }
 
 impl Drop for Unfinished<'_> {
     fn drop(&mut self) {
         let mut p = lock(&self.engine.inner.play);
-        // Work that got to its end has cleared `loading`, or was replaced.
-        if p.generation != self.token.generation || !p.loading {
+        // Work that got to its end has cleared `loading`, or was replaced. A song the
+        // player has already is none of its business, whatever happens to that since.
+        if p.generation != self.token.generation || !p.loading || p.loaded {
             return;
         }
         p.generation += 1;
         p.loading = false;
         p.wants_playing = false;
+        if self.ended {
+            p.position_ms = 0;
+        }
         p.resume_at = Some(p.position_ms);
         p.state = PlaybackState::Paused;
         self.engine.emit(EngineEvent::PlaybackStateChanged {
@@ -264,10 +270,11 @@ impl Engine {
     }
 
     /// Notices when the work for `token` is dropped before it is done.
-    pub(crate) fn unfinished(&self, token: Token) -> Unfinished<'_> {
+    pub(crate) fn unfinished(&self, token: Token, ended: bool) -> Unfinished<'_> {
         Unfinished {
             engine: self,
             token,
+            ended,
         }
     }
 
@@ -290,7 +297,7 @@ impl Engine {
                 }
                 Decision::Fetch(what, token) => (what, token),
             };
-            let _unfinished = self.unfinished(token);
+            let _unfinished = self.unfinished(token, true);
             let name = match &what {
                 Refill::Radio => "Radio",
                 Refill::Fallback(_) => "The fallback playlist",
@@ -361,5 +368,43 @@ impl Engine {
             }
         }
         self.load(turn).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use music_core::{DeviceId, HostEnv, Os};
+
+    #[test]
+    fn a_song_the_player_has_is_not_paused_when_its_lookup_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        std::fs::create_dir_all(at("data")).unwrap();
+        let env = HostEnv {
+            os: Os::Linux,
+            device_id: DeviceId("test".into()),
+            device_name: "test".into(),
+            data_dir: at("data"),
+            cache_dir: at("cache"),
+            music_root: at("music"),
+            library_dirs: vec![],
+        };
+        let (e, _cmds) = Engine::new(env, crate::Registry::new());
+        let (token, done) = {
+            let mut p = lock(&e.inner.play);
+            p.loading = true;
+            (e.token(&p), e.unfinished(e.token(&p), false))
+        };
+        {
+            // It was handed over, broke at once and is being loaded again.
+            let mut p = lock(&e.inner.play);
+            p.loaded = true;
+            p.wants_playing = true;
+        }
+        drop(done);
+        let p = lock(&e.inner.play);
+        assert!(p.loading && p.wants_playing && e.token(&p) == token);
     }
 }
