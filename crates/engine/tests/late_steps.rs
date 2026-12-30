@@ -248,6 +248,33 @@ impl App {
             .extend(std::iter::from_fn(|| self.cmds.0.try_recv().ok()));
     }
 
+    /// Settles, and on a slow computer goes on until `there`. For what is still to come; that
+    /// nothing else comes can only be given some time, which [`App::settle`] does.
+    async fn settle_until(&mut self, there: impl Fn(&Self) -> bool) {
+        for _ in 0..100 {
+            self.settle().await;
+            if there(self) {
+                return;
+            }
+        }
+    }
+
+    /// Whether the player has the song after the one it was last told to load.
+    fn has_preloaded(&self) -> bool {
+        let last = self.sent.iter().rev().find(|c| {
+            matches!(
+                c,
+                PlayerCommand::Load { .. } | PlayerCommand::Preload { .. }
+            )
+        });
+        matches!(last, Some(PlayerCommand::Preload { .. }))
+    }
+
+    /// Whether the player has the current song, with sound or without.
+    fn plays(&self, sound: bool) -> bool {
+        self.heard() == Some((self.current(), sound))
+    }
+
     /// What the player has now, and whether it makes a sound.
     fn heard(&self) -> Option<(QueueEntryId, bool)> {
         let mut now = None;
@@ -338,7 +365,10 @@ async fn begin(a: &App, step: Earlier) -> Option<Held> {
             assert_eq!(a.e.playback_state(), PlaybackState::Idle);
             // The playlist is there when Play is pressed.
             a.gate.open();
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            until("the playlist is there", || {
+                a.e.queue_snapshot().linked.is_empty()
+            })
+            .await;
             let held = hold_workers();
             a.e.resume();
             return Some(held);
@@ -467,7 +497,7 @@ async fn nothing_undoes_what_the_listener_chose_since() {
         a.play(&["z1", "z2"]).await;
         drop(held);
         a.gate.open();
-        a.settle().await;
+        a.settle_until(|a| a.now() == "z1" && a.plays(true)).await;
         assert_eq!(a.now(), "z1", "{step:?}, then a collection");
         assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, collection");
 
@@ -479,7 +509,7 @@ async fn nothing_undoes_what_the_listener_chose_since() {
             .unwrap();
         drop(held);
         a.gate.open();
-        a.settle().await;
+        a.settle_until(|a| a.now() == "m1" && a.plays(true)).await;
         assert_eq!(a.now(), "m1", "{step:?}, then a moment");
         assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, moment");
 
@@ -489,7 +519,7 @@ async fn nothing_undoes_what_the_listener_chose_since() {
         a.e.pause();
         drop(held);
         a.gate.open();
-        a.settle().await;
+        a.settle_until(|a| a.plays(false)).await;
         assert_eq!(
             a.heard(),
             Some((a.current(), false)),
@@ -497,7 +527,7 @@ async fn nothing_undoes_what_the_listener_chose_since() {
         );
         // And Play starts it.
         a.e.resume();
-        a.settle().await;
+        a.settle_until(|a| a.plays(true)).await;
         assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, then Play");
 
         // Pause and Play again, before it is there.
@@ -507,7 +537,7 @@ async fn nothing_undoes_what_the_listener_chose_since() {
         a.e.resume();
         drop(held);
         a.gate.open();
-        a.settle().await;
+        a.settle_until(|a| a.plays(true)).await;
         assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, then both");
 
         // The song that is there when the listener taps a row plays, and stays.
@@ -520,7 +550,8 @@ async fn nothing_undoes_what_the_listener_chose_since() {
         drop(held);
         a.gate.open();
         tap.await.unwrap().unwrap();
-        a.settle().await;
+        a.settle_until(|a| a.current() == last && a.plays(true))
+            .await;
         assert_eq!(a.current(), last, "{step:?}, then a row");
         assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, row");
 
@@ -533,7 +564,6 @@ async fn nothing_undoes_what_the_listener_chose_since() {
         drop(held);
         a.gate.open();
         next.await.unwrap().unwrap();
-        a.settle().await;
         let expected = match step {
             EndIntoALinkedPlaylist => "L1",
             PlayAfterAStop => "L2",
@@ -548,6 +578,8 @@ async fn nothing_undoes_what_the_listener_chose_since() {
             StartAMoment => "s2",
             LookUpAMoment => "s1",
         };
+        a.settle_until(|a| a.now() == expected && a.plays(true))
+            .await;
         assert_eq!(a.now(), expected, "{step:?}, then Next");
         assert_eq!(a.heard(), Some((a.current(), true)), "{step:?}, Next");
     }
@@ -565,7 +597,7 @@ async fn a_moment_that_ends_meanwhile_takes_its_late_steps_with_it() {
     a.blocked().await;
     a.e.stop_moment().unwrap();
     a.gate.open();
-    a.settle().await;
+    a.settle_until(|a| a.now() == "m1" && a.plays(true)).await;
     assert_eq!(a.now(), "m1", "the song that is on finishes");
     assert_eq!(a.heard(), Some((a.current(), true)));
 
@@ -579,7 +611,7 @@ async fn a_moment_that_ends_meanwhile_takes_its_late_steps_with_it() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     a.e.stop_moment().unwrap();
     a.gate.open();
-    a.settle().await;
+    a.settle_until(|a| a.now() != "m1" && a.plays(true)).await;
     assert_eq!(a.heard(), Some((a.current(), true)), "{}", a.now());
     assert!(["a", "b"].contains(&a.now().as_str()), "{}", a.now());
 
@@ -593,7 +625,7 @@ async fn a_moment_that_ends_meanwhile_takes_its_late_steps_with_it() {
     tokio::time::sleep(Duration::from_millis(20)).await;
     a.e.stop_moment().unwrap();
     a.gate.open();
-    a.settle().await;
+    a.settle_until(|a| a.now() == "m1" && a.plays(true)).await;
     assert_eq!(a.now(), "m1");
     assert_eq!(a.heard(), Some((a.current(), true)));
 }
@@ -610,7 +642,7 @@ async fn songs_tapped_just_before_a_moment_waits_for_picks_are_picks() {
     a.e.start_moment_from_songs(&[]).await.unwrap();
     a.gate.open();
     tap.await.unwrap().unwrap();
-    a.settle().await;
+    a.settle_until(|a| a.now() == "p1").await;
     assert_eq!(a.now(), "p1");
     let kind = a.e.moment().unwrap().kind;
     let music_engine::MomentKind::Songs(picks) = kind else {
@@ -630,7 +662,7 @@ async fn the_last_tap_wins_even_if_an_earlier_one_takes_longer() {
     a.play(&["quick", "next"]).await;
     a.gate.open();
     slow.await.unwrap().unwrap();
-    a.settle().await;
+    a.settle_until(|a| a.now() == "quick").await;
     assert_eq!(a.now(), "quick");
     assert_eq!(a.e.queue_snapshot().entries.len(), 2);
 
@@ -642,12 +674,13 @@ async fn the_last_tap_wins_even_if_an_earlier_one_takes_longer() {
     a.e.pause();
     a.gate.open();
     slow.await.unwrap().unwrap();
-    a.settle().await;
+    a.settle_until(|a| a.now() == "slower" && a.plays(false))
+        .await;
     assert_eq!(a.now(), "slower");
     assert_eq!(a.heard(), Some((a.current(), false)));
     // An old Pause doesn't hold back a new tap.
     a.play(&["new"]).await;
-    a.settle().await;
+    a.settle_until(|a| a.plays(true)).await;
     assert_eq!(a.heard(), Some((a.current(), true)));
 }
 
@@ -691,7 +724,7 @@ async fn late_reports_from_the_player_change_nothing() {
     a.e.on_player_event(PlayerEvent::AdvancedTo { entry: b })
         .await
         .unwrap();
-    a.settle().await;
+    a.settle_until(|a| a.now() == "z" && a.plays(true)).await;
     assert_eq!(a.now(), "z");
     assert_eq!(a.heard(), Some((a.current(), true)));
 
@@ -723,7 +756,7 @@ async fn a_song_removed_as_the_player_reaches_it_is_left_for_the_next() {
     a.e.on_player_event(PlayerEvent::AdvancedTo { entry: b })
         .await
         .unwrap();
-    a.settle().await;
+    a.settle_until(|a| a.now() == "c" && a.plays(true)).await;
     assert_eq!(a.now(), "c");
     assert_eq!(a.heard(), Some((a.current(), true)));
 }
@@ -822,8 +855,8 @@ async fn play_starts_a_song_again_whose_lookup_was_dropped() {
     a.settle().await;
     a.sent.clear();
     a.e.resume();
-    a.settle().await;
     let loads = |c: &PlayerCommand| matches!(c, PlayerCommand::Load { entry, autoplay: true, .. } if *entry == b);
+    a.settle_until(|a| a.sent.iter().any(loads)).await;
     assert!(a.sent.iter().any(loads), "{:?}", a.sent);
 }
 
@@ -861,7 +894,7 @@ async fn a_dropped_look_for_what_comes_next_does_not_repeat_the_song() {
     assert_eq!(a.e.playback_state(), PlaybackState::Paused);
     a.gate.open();
     a.e.resume();
-    a.settle().await;
+    a.settle_until(|a| a.now() == "L1" && a.plays(true)).await;
     assert_eq!(a.now(), "L1");
     assert_eq!(a.heard(), Some((a.current(), true)));
 }
@@ -967,7 +1000,10 @@ async fn a_moment_ends_while_next_from_a_broken_song_fetches() {
                 .filter(|c| matches!(c, PlayerCommand::Load { .. }))
                 .count()
                 > 2,
-        "stuck in {s:?}"
+        "stuck in {s:?} {} {:?} {:?}",
+        a.now(),
+        a.heard(),
+        a.sent
     );
 }
 
@@ -1130,7 +1166,7 @@ async fn an_error_after_a_dropped_watch_is_still_handled() {
     tokio::time::sleep(Duration::from_millis(1_600)).await;
     a.sent.clear();
     a.report(load, 5, broken(entry)).await;
-    a.settle().await;
+    a.settle_until(|a| !a.starts().is_empty()).await;
     assert_eq!(a.starts(), [2_000]);
 }
 
@@ -1189,9 +1225,10 @@ async fn an_end_during_a_retry_counts_only_at_the_end_of_the_song() {
         a.gate.open();
         reports.await.unwrap();
         tokio::time::sleep(Duration::from_millis(2_300)).await;
-        a.settle().await;
+        let song = if next { "b" } else { "a" };
+        a.settle_until(|a| a.now() == song && a.plays(true)).await;
         let about = format!("at {place}, then {late:?}");
-        assert_eq!(a.now(), if next { "b" } else { "a" }, "{about}");
+        assert_eq!(a.now(), song, "{about}");
         assert_eq!(a.heard(), Some((a.current(), true)), "{about}");
         let from = if next { 0 } else { late.unwrap_or(place) };
         assert_eq!(a.starts(), [from], "{about}");
@@ -1205,11 +1242,11 @@ async fn reports_about_an_earlier_load_change_nothing() {
     let (_dir, mut a) = app();
     a.play(&["a", "b", "c"]).await;
     let (first, b, c) = (a.current(), a.entry("b"), a.entry("c"));
-    a.settle().await;
+    a.settle_until(App::has_preloaded).await;
     let old = a.load();
     // The same song from the start: only the number tells the two apart.
     a.e.play_entry(first, 0).await.unwrap();
-    a.settle().await;
+    a.settle_until(App::has_preloaded).await;
     let now = a.load();
     assert!(now > old && old > 0);
     a.report(now, 10, at(first, 3_000)).await;
@@ -1272,7 +1309,7 @@ async fn an_older_position_or_state_does_not_replace_a_newer_one() {
     a.report(load, 6, state(PlaybackState::Playing)).await;
     a.sent.clear();
     a.report(load, 7, broken(entry)).await;
-    a.settle().await;
+    a.settle_until(|a| !a.starts().is_empty()).await;
     assert_eq!(a.starts(), [58_000]);
 
     // The new load counts from its own start again.
@@ -1362,12 +1399,11 @@ async fn next_into_radio_from_a_broken_song_dropped() {
     let _ = next.await;
     a.gate.open();
     let _ = job.await;
-    a.settle().await;
-    let s = a.e.playback_state();
-    assert!(
-        !matches!(s, PlaybackState::Loading | PlaybackState::Buffering),
-        "stuck in {s:?}"
-    );
+    let waits = [PlaybackState::Loading, PlaybackState::Buffering];
+    // Unless the player has a song, and hasn't said anything about it yet.
+    let stuck = |a: &App| waits.contains(&a.e.playback_state()) && !a.plays(true);
+    a.settle_until(|a| !stuck(a)).await;
+    assert!(!stuck(&a), "stuck in {:?}", a.e.playback_state());
 }
 
 async fn hold_retry_one(a: &mut App) -> tokio::task::JoinHandle<()> {
@@ -1375,7 +1411,8 @@ async fn hold_retry_one(a: &mut App) -> tokio::task::JoinHandle<()> {
     a.e.edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Radio))
         .unwrap();
     a.gate.open();
-    a.settle().await;
+    a.settle_until(|a| a.e.queue_snapshot().entries.len() > 1)
+        .await;
     // Empty the queue after `a` again, so that Next has to fetch.
     let entries = a.e.queue_snapshot();
     let cur = entries.current.unwrap();
@@ -1569,7 +1606,7 @@ async fn a_moment_with_a_stop_and_broken_songs_ends_in_order() {
     );
     assert!(q.entries.iter().any(|e| e.track.title == "b"));
     a.e.resume();
-    a.settle().await;
+    a.settle_until(|a| a.plays(true)).await;
     assert_eq!(a.heard(), Some((a.current(), true)), "{}", a.now());
 }
 
@@ -1609,9 +1646,19 @@ async fn closed_while_the_next_playlist_loads_play_goes_on_with_it() {
     let mut b = open(copy.path());
     assert_eq!(b.now(), "a");
     b.e.resume();
-    b.settle().await;
+    b.settle_until(|b| b.now() == "L1" && b.plays(true)).await;
     assert_eq!(b.now(), "L1");
     assert_eq!(b.heard(), Some((b.current(), true)));
+}
+
+async fn until(what: &str, done: impl Fn() -> bool) {
+    for _ in 0..5_000 {
+        if done() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    panic!("not in time: {what}");
 }
 
 fn copy_all(from: &Path, to: &Path) {
