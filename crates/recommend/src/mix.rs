@@ -41,7 +41,8 @@ impl Signals {
         self.credit(t, PLAYED_SONG * 0.5_f64.powf(days / PLAY_HALF_LIFE_DAYS));
     }
 
-    /// Counts against the song's artists. The song itself is filtered out like a blocked one.
+    /// Counts against the song's artists. How often the song itself may still come up is
+    /// decided by whoever gathers the candidates.
     pub fn disliked(&mut self, t: &Track) {
         self.credit(t, -DISLIKED_SONG);
     }

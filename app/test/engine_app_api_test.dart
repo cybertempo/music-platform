@@ -1311,11 +1311,59 @@ void main() {
     expect(list.single.target, 'ytmusic:x');
     expect(list.single.blockId, '3');
     expect(list.single.createdAt, 1700);
+    // With its details, for the list of banned songs.
+    final banned = again.bannedSongs.current.single;
+    expect(banned.track.trackId, 'ytmusic:x');
+    expect(banned.track.title, (await port.track('ytmusic:x')).title);
+    expect((banned.blockId, banned.bannedAt), ('3', 1700));
     expect(
       await again.commands.unblock(commandId: '1', blockId: '3'),
       isA<Ack>(),
     );
     expect((again.blocks.current as Supported).value, isEmpty);
+    expect(again.bannedSongs.current, isEmpty);
+  });
+
+  test('a banned song leaves Home at once and is first in the list', () async {
+    port.blocks.add((trackId: 'ytmusic:old', blockId: 3, createdAt: 1700));
+    final again = EngineAppApi(port, player: backend)..start();
+    await settle();
+    HomeDto home() => HomeDto(
+      shelves: [
+        for (final id in ['me:mix', 'me:recent', 'me:liked', 'ytmusic:top'])
+          ShelfDto(
+            id: id,
+            title: id,
+            items: [
+              SearchItemDto.track(t('a')),
+              if (id != 'ytmusic:top') SearchItemDto.track(t('b')),
+            ],
+          ),
+      ],
+      failures: const [],
+    );
+    Map<String, List<String>> rows() => {
+      for (final s in again.home.current)
+        s.shelfId: [for (final i in s.items) i.id],
+    };
+    again.applyHome(home());
+    await again.commands.blockTrack(commandId: '1', trackId: 'ytmusic:a');
+    expect(rows(), {
+      'me:mix': ['ytmusic:b'],
+      'me:recent': ['ytmusic:b'],
+      'me:liked': ['ytmusic:a', 'ytmusic:b'],
+    });
+    expect(
+      [for (final b in again.bannedSongs.current) b.track.trackId],
+      ['ytmusic:a', 'ytmusic:old'],
+    );
+
+    again.applyHome(home());
+    await again.commands.dislike(commandId: '2', trackId: 'ytmusic:a');
+    expect(rows().keys, ['me:mix', 'me:recent', 'me:liked']);
+    expect(rows()['me:mix'], ['ytmusic:b']);
+    expect(rows()['me:recent'], ['ytmusic:a', 'ytmusic:b']);
+    expect(again.bannedSongs.current, hasLength(2), reason: 'only bans');
   });
 
   test(

@@ -13,6 +13,7 @@
 mod dislikes;
 mod followed;
 mod schema;
+mod versions;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -427,13 +428,12 @@ impl Library {
                 BlockTarget::Track(t) => f.tracks.insert(t),
             };
         }
-        Ok(f)
-    }
-
-    /// As [`Library::block_filter`], with the disliked songs.
-    pub fn block_and_dislike_filter(&self) -> Result<BlockFilter> {
-        let mut f = self.block_filter()?;
-        f.tracks.extend(self.disliked()?);
+        for id in &f.tracks {
+            if let Some(t) = self.track(id)? {
+                f.versions.add(&t);
+            }
+        }
+        f.liked = self.liked()?.into_iter().collect();
         Ok(f)
     }
 
@@ -1123,20 +1123,29 @@ impl Library {
 pub struct BlockFilter {
     artists: std::collections::HashSet<ArtistId>,
     tracks: std::collections::HashSet<TrackId>,
+    /// The blocked songs, to recognise other uploads and versions of them.
+    versions: versions::Versions,
+    /// A song the listener likes isn't blocked for resembling another.
+    liked: std::collections::HashSet<TrackId>,
 }
 
 impl BlockFilter {
     pub fn blocks(&self, t: &Track) -> bool {
         self.tracks.contains(&t.id)
+            || (!self.liked.contains(&t.id) && self.versions.contain(t))
             || t.artists
                 .iter()
                 .filter_map(|a| a.id.as_ref())
                 .any(|a| self.artists.contains(a))
     }
 
-    /// For songs that are unwanted only for now, which the library doesn't store.
-    pub fn add_tracks(&mut self, ids: impl IntoIterator<Item = TrackId>) {
-        self.tracks.extend(ids);
+    /// For a song that is unwanted only for now. Without its details only this very entry
+    /// is recognised.
+    pub fn add_track(&mut self, id: TrackId, details: Option<&Track>) {
+        self.tracks.insert(id);
+        if let Some(t) = details {
+            self.versions.add(t);
+        }
     }
 
     pub fn blocks_artist(&self, id: &ArtistId) -> bool {
