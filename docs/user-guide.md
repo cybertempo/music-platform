@@ -24,7 +24,7 @@ The [changelog](../CHANGELOG.md) lists what each version adds, and [Feature stat
 You need an Android phone with a 64-bit ARM processor, which nearly every current phone has. It
 has been tried on Android 16.
 
-1. On the phone, open the [latest release](https://github.com/cybertempo/music-platform/releases/latest)
+1. On the phone, open the [latest release](https://github.com/cybertempo/xendale/releases/latest)
    and download the file ending in `-android.apk`.
 2. Open it. Android asks once whether your browser may install apps. Allow it, then go back and
    tap **Install**.
@@ -208,7 +208,7 @@ it would make text hard to read, the app lightens it slightly.
 
 **If the app closes by itself**, open **Settings**, then **Crash reports**, and tap
 **Copy crash report**. Paste it into a message to whoever gave you the app, or into a
-[GitHub issue](https://github.com/cybertempo/music-platform/issues). Issues are public, so read the
+[GitHub issue](https://github.com/cybertempo/xendale/issues). Issues are public, so read the
 report before posting it there. The app never sends it by itself.
 
 ## What it can't do yet

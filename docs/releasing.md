@@ -82,7 +82,7 @@ commit the key or paste it anywhere else.
    waits for your approval in the `release` environment. After you approve, a
    small separate job signs the Android app and checks the certificate, and the
    release `v<version>` is created with each file, its `.sha256` and a build
-   provenance attestation (`gh attestation verify <file> -R cybertempo/music-platform`).
+   provenance attestation (`gh attestation verify <file> -R cybertempo/xendale`).
 3. Apps pick it up the next time they start.
 
 Versions must always go up, counting beta versions: after `1.3.0-beta.1`, the next one is
