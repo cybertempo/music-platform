@@ -54,7 +54,7 @@
 | Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. On hold until the faults found by the reviews are fixed. |
 | Removing saved songs | Being built |
 | Sharper covers | Next update |
-| Data saver, off by default | Engine ready. No screen yet. |
+| Data saver: off by default, mobile data only or always | Next update |
 | Making and editing playlists | Being built |
 | Private mode, viewing and clearing history | Planned |
 | Backup and restore | Planned |
@@ -101,7 +101,7 @@ In review, for 0.1.3:
 Merged on main, for 0.1.3:
 
 - [Play after Android restarts the app](https://github.com/cybertempo/music-platform/pull/82): the song keeps its place and plays after the app is swiped away and reopened, instead of showing 0:00 and "Coming later".
-- [Real playback device name](https://github.com/cybertempo/music-platform/pull/83), [sharp covers](https://github.com/cybertempo/music-platform/pull/84) with a data saver that is off and has no screen yet, [queue rows](https://github.com/cybertempo/music-platform/pull/85), [right-to-left lyrics](https://github.com/cybertempo/music-platform/pull/86), and [Moment mode's screens](https://github.com/cybertempo/music-platform/pull/87).
+- [Real playback device name](https://github.com/cybertempo/music-platform/pull/83), [sharp covers](https://github.com/cybertempo/music-platform/pull/84) and the [data saver's settings](https://github.com/cybertempo/music-platform/pull/89), off by default, [queue rows](https://github.com/cybertempo/music-platform/pull/85), [right-to-left lyrics](https://github.com/cybertempo/music-platform/pull/86), and [Moment mode's screens](https://github.com/cybertempo/music-platform/pull/87).
 
 In review, not released:
 
