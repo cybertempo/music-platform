@@ -35,10 +35,13 @@ internal object NewPipeChannel {
     const val VERSION = "newpipe/0.27.1"
     /** Range chunk size: 1 MiB chunks ran unthrottled in the phone test. */
     private const val CHUNK_BYTES = 1L shl 20
+    private const val MAX_PIECE_BYTES = 8L shl 20
     private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{11}$")
 
     // A few lookups at once (current track + preload); never on the UI thread.
     private val pool = Executors.newFixedThreadPool(2)
+    // Apart from the lookups, so a slow download doesn't hold them up.
+    private val fetches = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile private var initialised = false
@@ -51,8 +54,21 @@ internal object NewPipeChannel {
                     val id = call.argument<String>("id").orEmpty()
                     val codecs = call.argument<List<String>>("codecs").orEmpty()
                     val maxKbps = call.argument<Int>("maxKbps")
+                    val overMobile = call.argument<Boolean>("overMobile") == true
                     pool.execute {
-                        val reply = resolve(id, codecs, maxKbps)
+                        val reply = OkDownloader.overMobile(overMobile) {
+                            resolve(id, codecs, maxKbps)
+                        }
+                        main.post { result.success(reply) }
+                    }
+                }
+                "fetchOverMobile" -> {
+                    val url = call.argument<String>("url").orEmpty()
+                    val headers = call.argument<Map<String, String>>("headers").orEmpty()
+                    val start = call.argument<Number>("start")?.toLong() ?: 0
+                    val end = call.argument<Number>("end")?.toLong() ?: -1
+                    fetches.execute {
+                        val reply = fetchOverMobile(url, headers, start, end)
                         main.post { result.success(reply) }
                     }
                 }
@@ -104,6 +120,43 @@ internal object NewPipeChannel {
         } catch (e: Throwable) {
             // Errors too, not only exceptions: running YouTube's scripts can overflow
             // the stack or memory, and anything uncaught on this thread closes the app.
+            failure("other", e.javaClass.simpleName)
+        }
+    }
+
+    /** Bytes `start..end` of a stream that was looked up over mobile data. */
+    private fun fetchOverMobile(
+        url: String,
+        headers: Map<String, String>,
+        start: Long,
+        end: Long,
+    ): Map<String, Any?> {
+        val size = end - start + 1
+        if (!url.startsWith("https://") || size !in 1..MAX_PIECE_BYTES) {
+            return failure("other", "bad request")
+        }
+        return try {
+            val request = okhttp3.Request.Builder().url(url)
+            for ((name, value) in headers) request.header(name, value)
+            request.header("Range", "bytes=$start-$end")
+            MobileData.client(OkDownloader.client).newCall(request.build()).execute().use { r ->
+                when (r.code) {
+                    206 -> {
+                        val body = r.body ?: return failure("network", "empty answer")
+                        // Never more than was asked for, whatever is sent.
+                        val bytes = ByteArray(size.toInt())
+                        java.io.DataInputStream(body.byteStream()).readFully(bytes)
+                        mapOf("ok" to true, "bytes" to bytes)
+                    }
+                    // The link expired or belongs to another address: look it up again.
+                    403, 410 -> failure("blocked_by_provider", "HTTP ${r.code}")
+                    429 -> failure("rate_limited", "HTTP 429")
+                    else -> failure("network", "HTTP ${r.code}")
+                }
+            }
+        } catch (e: IOException) {
+            failure("network", e.javaClass.simpleName)
+        } catch (e: Throwable) {
             failure("other", e.javaClass.simpleName)
         }
     }

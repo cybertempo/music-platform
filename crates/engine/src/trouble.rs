@@ -577,6 +577,7 @@ impl Engine {
     pub(crate) fn fail(&self, p: &mut PlayState, track: &TrackId, f: Failure) {
         self.note(track, &format!("gave up: {}", f.error));
         p.resume_at = Some(p.position_ms);
+        p.blocked_at = matches!(f.cause, Cause::Blocked { .. }).then(now_unix_ms);
         self.failed_again(p, track, &f);
         let attempt = p.episode.as_ref().map_or(0, |ep| ep.tries as u32);
         let incident = self.close(p, Ending::Failed, None);
@@ -590,7 +591,9 @@ impl Engine {
             attempt,
             attempts: attempt,
             next_at: match f.cause {
-                Cause::RateLimited { after: Some(a) } => Some(now_unix_ms() + a.as_millis() as u64),
+                Cause::RateLimited { after: Some(a) } | Cause::Blocked { after: Some(a) } => {
+                    Some(now_unix_ms() + a.as_millis() as u64)
+                }
                 _ => None,
             },
             code: f.cause.code(),

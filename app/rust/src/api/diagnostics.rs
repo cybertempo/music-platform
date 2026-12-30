@@ -255,10 +255,11 @@ pub fn set_diagnostics_limit(bytes: i64) -> Result<(), BridgeError> {
     Ok(())
 }
 
-/// The network the device has now. `online`: null when nobody can tell.
+/// The network the device has now. `online`: null when nobody can tell. `id` tells it from
+/// another one of the same kind.
 #[flutter_rust_bridge::frb(sync)]
-pub fn set_connection(online: Option<bool>, kind: String) -> Result<(), BridgeError> {
-    engine()?.set_connection(Connection { online, kind });
+pub fn set_connection(online: Option<bool>, kind: String, id: String) -> Result<(), BridgeError> {
+    engine()?.set_connection(Connection { online, kind, id });
     Ok(())
 }
 

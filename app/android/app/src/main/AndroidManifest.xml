@@ -6,6 +6,9 @@
          and whether that is mobile data, for data saver. Android grants this without
          asking. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- Playing a song over mobile data while YouTube refuses the Wi-Fi, if the listener
+         turned that on. Android grants this without asking. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <!-- Reading the listener's own music files in the folders they add.
          Android 13+ asks for "Music and audio"; older versions for storage. -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>

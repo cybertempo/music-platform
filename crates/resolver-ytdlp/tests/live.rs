@@ -92,6 +92,7 @@ async fn real_youtube_through_cache_and_proxy() {
         let pref = AudioPreference {
             codecs: vec![codec],
             max_bitrate_kbps: None,
+            ..AudioPreference::default()
         };
 
         let t = Instant::now();

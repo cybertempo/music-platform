@@ -1408,12 +1408,14 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "bytes",
  "music-cache",
  "music-core",
  "music-diagnostics",
  "music-library",
  "music-recommend",
  "reqwest",
+ "resolver-guard",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1886,6 +1888,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "resolver-guard"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "music-core",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "resolver-host"
 version = "0.1.0"
 dependencies = [
@@ -1999,6 +2011,7 @@ dependencies = [
  "music-library",
  "music-recommend",
  "music-tuning",
+ "resolver-guard",
  "resolver-host",
  "resolver-ytdlp",
  "serde",

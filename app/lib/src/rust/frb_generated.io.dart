@@ -3,6 +3,7 @@
 
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
+import 'api/blocked.dart';
 import 'api/browse.dart';
 import 'api/commands.dart';
 import 'api/data_saver.dart';
@@ -39,6 +40,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
   @protected
+  FutureOr<HostFetchReplyDto> Function(HostFetchRequestDto)
+  dco_decode_DartFn_Inputs_host_fetch_request_dto_Output_host_fetch_reply_dto_AnyhowException(
+    dynamic raw,
+  );
+
+  @protected
   FutureOr<HostResolveReplyDto> Function(HostResolveRequestDto)
   dco_decode_DartFn_Inputs_host_resolve_request_dto_Output_host_resolve_reply_dto_AnyhowException(
     dynamic raw,
@@ -46,6 +53,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Object dco_decode_DartOpaque(dynamic raw);
+
+  @protected
+  RustStreamSink<BlockedNetworkDto>
+  dco_decode_StreamSink_blocked_network_dto_Sse(dynamic raw);
 
   @protected
   RustStreamSink<EngineEventDto> dco_decode_StreamSink_engine_event_dto_Sse(
@@ -88,6 +99,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ArtistRefDto dco_decode_artist_ref_dto(dynamic raw);
+
+  @protected
+  BlockedNetworkDto dco_decode_blocked_network_dto(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
@@ -226,6 +240,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HostFailureDto dco_decode_host_failure_dto(dynamic raw);
+
+  @protected
+  HostFetchReplyDto dco_decode_host_fetch_reply_dto(dynamic raw);
+
+  @protected
+  HostFetchRequestDto dco_decode_host_fetch_request_dto(dynamic raw);
 
   @protected
   HostResolveReplyDto dco_decode_host_resolve_reply_dto(dynamic raw);
@@ -551,6 +571,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Object sse_decode_DartOpaque(SseDeserializer deserializer);
 
   @protected
+  RustStreamSink<BlockedNetworkDto>
+  sse_decode_StreamSink_blocked_network_dto_Sse(SseDeserializer deserializer);
+
+  @protected
   RustStreamSink<EngineEventDto> sse_decode_StreamSink_engine_event_dto_Sse(
     SseDeserializer deserializer,
   );
@@ -599,6 +623,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ArtistRefDto sse_decode_artist_ref_dto(SseDeserializer deserializer);
+
+  @protected
+  BlockedNetworkDto sse_decode_blocked_network_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -765,6 +794,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   HostFailureDto sse_decode_host_failure_dto(SseDeserializer deserializer);
+
+  @protected
+  HostFetchReplyDto sse_decode_host_fetch_reply_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  HostFetchRequestDto sse_decode_host_fetch_request_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   HostResolveReplyDto sse_decode_host_resolve_reply_dto(
@@ -1159,6 +1198,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_DartFn_Inputs_host_fetch_request_dto_Output_host_fetch_reply_dto_AnyhowException(
+    FutureOr<HostFetchReplyDto> Function(HostFetchRequestDto) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_DartFn_Inputs_host_resolve_request_dto_Output_host_resolve_reply_dto_AnyhowException(
     FutureOr<HostResolveReplyDto> Function(HostResolveRequestDto) self,
     SseSerializer serializer,
@@ -1166,6 +1212,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_DartOpaque(Object self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_StreamSink_blocked_network_dto_Sse(
+    RustStreamSink<BlockedNetworkDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_StreamSink_engine_event_dto_Sse(
@@ -1226,6 +1278,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_artist_ref_dto(ArtistRefDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_blocked_network_dto(
+    BlockedNetworkDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
@@ -1446,6 +1504,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_host_failure_dto(
     HostFailureDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_host_fetch_reply_dto(
+    HostFetchReplyDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_host_fetch_request_dto(
+    HostFetchRequestDto self,
     SseSerializer serializer,
   );
 

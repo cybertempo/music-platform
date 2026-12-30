@@ -16,6 +16,7 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        YouTubeLink.register(this, messenger)
         UpdateInstaller.register(this, messenger)
         SaveFileChannel.register(this, messenger)
     }

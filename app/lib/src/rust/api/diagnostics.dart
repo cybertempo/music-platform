@@ -46,9 +46,14 @@ void clearDiagnostics() =>
 void setDiagnosticsLimit({required PlatformInt64 bytes}) =>
     RustLib.instance.api.crateApiDiagnosticsSetDiagnosticsLimit(bytes: bytes);
 
-/// The network the device has now. `online`: null when nobody can tell.
-void setConnection({bool? online, required String kind}) => RustLib.instance.api
-    .crateApiDiagnosticsSetConnection(online: online, kind: kind);
+/// The network the device has now. `online`: null when nobody can tell. `id` tells it from
+/// another one of the same kind.
+void setConnection({bool? online, required String kind, required String id}) =>
+    RustLib.instance.api.crateApiDiagnosticsSetConnection(
+      online: online,
+      kind: kind,
+      id: id,
+    );
 
 Future<StorageDto> storageUsed() =>
     RustLib.instance.api.crateApiDiagnosticsStorageUsed();

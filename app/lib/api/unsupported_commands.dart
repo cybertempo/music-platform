@@ -9,6 +9,7 @@ import 'package:app_api/app_api.dart';
 const unsupported = Rejected(ErrorCode.unsupported);
 
 class UnsupportedCommands implements Commands {
+
   @override
   Future<Reply> loadWaveformDetail({
     required String commandId,
@@ -41,12 +42,10 @@ class UnsupportedCommands implements Commands {
   Future<Reply> resume({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> seek({required String commandId, required int ms}) async =>
-      unsupported;
+  Future<Reply> seek({required String commandId, required int ms}) async => unsupported;
 
   @override
-  Future<Reply> seekBy({required String commandId, required int ms}) async =>
-      unsupported;
+  Future<Reply> seekBy({required String commandId, required int ms}) async => unsupported;
 
   @override
   Future<Reply> next({required String commandId}) async => unsupported;
@@ -55,10 +54,7 @@ class UnsupportedCommands implements Commands {
   Future<Reply> previous({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> setVolume({
-    required String commandId,
-    required int volume,
-  }) async => unsupported;
+  Future<Reply> setVolume({required String commandId, required int volume}) async => unsupported;
 
   @override
   Future<Reply> selectOutput({
@@ -209,16 +205,10 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> setGapless({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> setGapless({required String commandId, required bool on}) async => unsupported;
 
   @override
-  Future<Reply> setNormalisation({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> setNormalisation({required String commandId, required bool on}) async => unsupported;
 
   @override
   Future<Reply> startHoldPreview({
@@ -227,8 +217,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> endHoldPreview({required String commandId}) async =>
-      unsupported;
+  Future<Reply> endHoldPreview({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> search({
@@ -244,14 +233,10 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> openLink({
-    required String commandId,
-    required String text,
-  }) async => unsupported;
+  Future<Reply> openLink({required String commandId, required String text}) async => unsupported;
 
   @override
-  Future<Reply> clearRecentSearches({required String commandId}) async =>
-      unsupported;
+  Future<Reply> clearRecentSearches({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> removeRecentSearch({
@@ -272,8 +257,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> loadTasteArtists({required String commandId}) async =>
-      unsupported;
+  Future<Reply> loadTasteArtists({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> searchTasteArtists({
@@ -289,18 +273,13 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> finishTasteSetup({required String commandId}) async =>
-      unsupported;
+  Future<Reply> finishTasteSetup({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> skipTasteSetup({required String commandId}) async =>
-      unsupported;
+  Future<Reply> skipTasteSetup({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> startMoment({
-    required String commandId,
-    required String text,
-  }) async => unsupported;
+  Future<Reply> startMoment({required String commandId, required String text}) async => unsupported;
 
   @override
   Future<Reply> startMomentFromSongs({
@@ -330,10 +309,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> openAlbum({
-    required String commandId,
-    required String albumId,
-  }) async => unsupported;
+  Future<Reply> openAlbum({required String commandId, required String albumId}) async => unsupported;
 
   @override
   Future<Reply> openPlaylist({
@@ -370,16 +346,10 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> clearTrim({
-    required String commandId,
-    required String trackId,
-  }) async => unsupported;
+  Future<Reply> clearTrim({required String commandId, required String trackId}) async => unsupported;
 
   @override
-  Future<Reply> shareLink({
-    required String commandId,
-    required String trackId,
-  }) async => unsupported;
+  Future<Reply> shareLink({required String commandId, required String trackId}) async => unsupported;
 
   @override
   Future<Reply> createPlaylist({
@@ -484,10 +454,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> createTag({
-    required String commandId,
-    required String name,
-  }) async => unsupported;
+  Future<Reply> createTag({required String commandId, required String name}) async => unsupported;
 
   @override
   Future<Reply> renameTag({
@@ -497,10 +464,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> deleteTag({
-    required String commandId,
-    required String tagId,
-  }) async => unsupported;
+  Future<Reply> deleteTag({required String commandId, required String tagId}) async => unsupported;
 
   @override
   Future<Reply> tag({
@@ -559,16 +523,10 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> save({
-    required String commandId,
-    required String trackId,
-  }) async => unsupported;
+  Future<Reply> save({required String commandId, required String trackId}) async => unsupported;
 
   @override
-  Future<Reply> unsave({
-    required String commandId,
-    required String trackId,
-  }) async => unsupported;
+  Future<Reply> unsave({required String commandId, required String trackId}) async => unsupported;
 
   @override
   Future<Reply> cancelSave({
@@ -609,10 +567,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> setWifiOnly({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> setWifiOnly({required String commandId, required bool on}) async => unsupported;
 
   @override
   Future<Reply> setDataSaver({
@@ -627,12 +582,10 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> clearTemporaryCache({required String commandId}) async =>
-      unsupported;
+  Future<Reply> clearTemporaryCache({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> addLocalFolder({required String commandId}) async =>
-      unsupported;
+  Future<Reply> addLocalFolder({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> removeLocalFolder({
@@ -749,8 +702,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> loadMoreHistory({required String commandId}) async =>
-      unsupported;
+  Future<Reply> loadMoreHistory({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> removeHistoryEvent({
@@ -765,10 +717,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> setHistorySync({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> setHistorySync({required String commandId, required bool on}) async => unsupported;
 
   @override
   Future<Reply> savePassage({
@@ -822,8 +771,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> setLift({required String commandId, required bool on}) async =>
-      unsupported;
+  Future<Reply> setLift({required String commandId, required bool on}) async => unsupported;
 
   @override
   Future<Reply> setLiftLevels({
@@ -874,10 +822,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> setEq({
-    required String commandId,
-    required bool enabled,
-  }) async => unsupported;
+  Future<Reply> setEq({required String commandId, required bool enabled}) async => unsupported;
 
   @override
   Future<Reply> selectEqPreset({
@@ -896,22 +841,13 @@ class UnsupportedCommands implements Commands {
   Future<Reply> saveCustomEq({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> setPreamp({
-    required String commandId,
-    required double db,
-  }) async => unsupported;
+  Future<Reply> setPreamp({required String commandId, required double db}) async => unsupported;
 
   @override
-  Future<Reply> setAutoHeadroom({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> setAutoHeadroom({required String commandId, required bool on}) async => unsupported;
 
   @override
-  Future<Reply> setEqBypass({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> setEqBypass({required String commandId, required bool on}) async => unsupported;
 
   @override
   Future<Reply> assignEqToOutput({
@@ -954,10 +890,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> setTuningEnabled({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> setTuningEnabled({required String commandId, required bool on}) async => unsupported;
 
   @override
   Future<Reply> setTuningMode({
@@ -975,8 +908,7 @@ class UnsupportedCommands implements Commands {
   Future<Reply> removeTuning({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> startTuningTest({required String commandId}) async =>
-      unsupported;
+  Future<Reply> startTuningTest({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> playTuningTestSide({
@@ -991,12 +923,10 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> undoTuningTestAnswer({required String commandId}) async =>
-      unsupported;
+  Future<Reply> undoTuningTestAnswer({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> cancelTuningTest({required String commandId}) async =>
-      unsupported;
+  Future<Reply> cancelTuningTest({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> setTuningSpeaker({
@@ -1005,12 +935,10 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> startHearingCheck({required String commandId}) async =>
-      unsupported;
+  Future<Reply> startHearingCheck({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> replayHearingBeep({required String commandId}) async =>
-      unsupported;
+  Future<Reply> replayHearingBeep({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> answerHearingCheck({
@@ -1019,18 +947,13 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> cancelHearingCheck({required String commandId}) async =>
-      unsupported;
+  Future<Reply> cancelHearingCheck({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> setHearingHelp({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> setHearingHelp({required String commandId, required bool on}) async => unsupported;
 
   @override
-  Future<Reply> removeHearingCheck({required String commandId}) async =>
-      unsupported;
+  Future<Reply> removeHearingCheck({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> setLoudnessWarnings({
@@ -1040,32 +963,19 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> dismissLoudnessWarning({required String commandId}) async =>
-      unsupported;
+  Future<Reply> dismissLoudnessWarning({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> like({
-    required String commandId,
-    required String trackId,
-  }) async => unsupported;
+  Future<Reply> like({required String commandId, required String trackId}) async => unsupported;
 
   @override
-  Future<Reply> unlike({
-    required String commandId,
-    required String trackId,
-  }) async => unsupported;
+  Future<Reply> unlike({required String commandId, required String trackId}) async => unsupported;
 
   @override
-  Future<Reply> dislike({
-    required String commandId,
-    required String trackId,
-  }) async => unsupported;
+  Future<Reply> dislike({required String commandId, required String trackId}) async => unsupported;
 
   @override
-  Future<Reply> undislike({
-    required String commandId,
-    required String trackId,
-  }) async => unsupported;
+  Future<Reply> undislike({required String commandId, required String trackId}) async => unsupported;
 
   @override
   Future<Reply> likeAspect({
@@ -1076,10 +986,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> notNow({
-    required String commandId,
-    required String trackId,
-  }) async => unsupported;
+  Future<Reply> notNow({required String commandId, required String trackId}) async => unsupported;
 
   @override
   Future<Reply> blockArtist({
@@ -1094,10 +1001,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> unblock({
-    required String commandId,
-    required String blockId,
-  }) async => unsupported;
+  Future<Reply> unblock({required String commandId, required String blockId}) async => unsupported;
 
   @override
   Future<Reply> undoFeedback({
@@ -1113,10 +1017,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> pauseLearning({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> pauseLearning({required String commandId, required bool on}) async => unsupported;
 
   @override
   Future<Reply> resetLearning({
@@ -1138,10 +1039,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> setPrivateMode({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> setPrivateMode({required String commandId, required bool on}) async => unsupported;
 
   @override
   Future<Reply> setMixRatio({
@@ -1156,16 +1054,10 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> undo({
-    required String commandId,
-    required String noticeId,
-  }) async => unsupported;
+  Future<Reply> undo({required String commandId, required String noticeId}) async => unsupported;
 
   @override
-  Future<Reply> dismiss({
-    required String commandId,
-    required String noticeId,
-  }) async => unsupported;
+  Future<Reply> dismiss({required String commandId, required String noticeId}) async => unsupported;
 
   @override
   Future<Reply> connectScrobbler({
@@ -1202,22 +1094,13 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> controlDevice({
-    required String commandId,
-    String? deviceId,
-  }) async => unsupported;
+  Future<Reply> controlDevice({required String commandId, String? deviceId}) async => unsupported;
 
   @override
-  Future<Reply> handoff({
-    required String commandId,
-    required String deviceId,
-  }) async => unsupported;
+  Future<Reply> handoff({required String commandId, required String deviceId}) async => unsupported;
 
   @override
-  Future<Reply> castTo({
-    required String commandId,
-    required String receiverId,
-  }) async => unsupported;
+  Future<Reply> castTo({required String commandId, required String receiverId}) async => unsupported;
 
   @override
   Future<Reply> stopCasting({required String commandId}) async => unsupported;
@@ -1235,10 +1118,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> setCrashReports({
-    required String commandId,
-    required bool on,
-  }) async => unsupported;
+  Future<Reply> setCrashReports({required String commandId, required bool on}) async => unsupported;
 
   @override
   Future<Reply> setAppLanguage({
@@ -1267,8 +1147,7 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> checkForUpdate({required String commandId}) async =>
-      unsupported;
+  Future<Reply> checkForUpdate({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> openUpdate({required String commandId}) async => unsupported;
@@ -1283,24 +1162,31 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
+  Future<Reply> setMobileDataWhenBlocked({
+    required String commandId,
+    required bool on,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> openInYouTube({
+    required String commandId,
+    required String trackId,
+  }) async => unsupported;
+
+  @override
   Future<Reply> exportBackup({required String commandId}) async => unsupported;
 
   @override
   Future<Reply> restoreBackup({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> runDiagnostics({required String commandId}) async =>
-      unsupported;
+  Future<Reply> runDiagnostics({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> exportDiagnostics({required String commandId}) async =>
-      unsupported;
+  Future<Reply> exportDiagnostics({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> copyReport({
-    required String commandId,
-    String? reportId,
-  }) async => unsupported;
+  Future<Reply> copyReport({required String commandId, String? reportId}) async => unsupported;
 
   @override
   Future<Reply> exportReport({
@@ -1313,10 +1199,7 @@ class UnsupportedCommands implements Commands {
   Future<Reply> clearReports({required String commandId}) async => unsupported;
 
   @override
-  Future<Reply> setReportLimit({
-    required String commandId,
-    required int bytes,
-  }) async => unsupported;
+  Future<Reply> setReportLimit({required String commandId, required int bytes}) async => unsupported;
 
   @override
   Future<Reply> setWindowMode({
@@ -1332,8 +1215,6 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
-  Future<Reply> removeUiPref({
-    required String commandId,
-    required String key,
-  }) async => unsupported;
+  Future<Reply> removeUiPref({required String commandId, required String key}) async => unsupported;
+
 }

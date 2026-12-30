@@ -596,8 +596,9 @@ enum TroubleState {
 }
 
 /// The buttons that make sense for a problem, most useful first. `rescan`: look for the
-/// song's file again (`rescanLocalFolder`). `details`: open `reportId`.
-enum TroubleAction { retry, skip, rescan, details }
+/// song's file again (`rescanLocalFolder`). `details`: open `reportId`. `openInYouTube`:
+/// the command of that name.
+enum TroubleAction { retry, skip, rescan, details, openInYouTube }
 
 /// A song that broke, for the line under its title; null while there is nothing to say.
 /// `title` ("Reconnecting…") and `detail` are ready to show and never name a cause that
@@ -616,6 +617,13 @@ typedef PlaybackTrouble = ({
   List<TroubleAction> actions,
   String? reportId,
 });
+
+/// What happens on a Wi-Fi that YouTube refuses. `askAgainAt`: this network was refused, and
+/// new songs don't ask it before then (ms since 1970); null while it isn't. Retry and
+/// another network ask at once. A time that has passed means the next song asks.
+/// `mobileData`: the listener's choice to use mobile data for songs meanwhile, off at first.
+/// `overMobile`: that is happening now, so say it: it can cost money.
+typedef BlockedNetwork = ({int? askAgainAt, bool mobileData, bool overMobile});
 
 /// `problem`: anything that is neither a crash nor about playing a song (library, lyrics,
 /// updates).
@@ -1031,6 +1039,8 @@ abstract interface class AppApi {
 
   /// The song that broke and what is being done about it, or null.
   Read<PlaybackTrouble?> get playbackTrouble;
+
+  Read<AvailabilityResult<BlockedNetwork>> get blockedNetwork;
 
   /// The Diagnostics page. Send `runDiagnostics` when it opens.
   Read<AvailabilityResult<DiagnosticReports>> get reports;
@@ -1872,6 +1882,20 @@ abstract interface class Commands {
   Future<Reply> openSystemSetting({
     required String commandId,
     required String setting,
+  });
+
+  /// Play songs over mobile data while YouTube refuses the Wi-Fi. Never used for saving
+  /// songs, abroad, or while a VPN is on.
+  Future<Reply> setMobileDataWhenBlocked({
+    required String commandId,
+    required bool on,
+  });
+
+  /// Opens the song's YouTube page in an app the listener picks. Pause first: the engine
+  /// doesn't.
+  Future<Reply> openInYouTube({
+    required String commandId,
+    required String trackId,
   });
   Future<Reply> exportBackup({required String commandId});
   Future<Reply> restoreBackup({required String commandId});

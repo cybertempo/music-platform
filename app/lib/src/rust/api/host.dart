@@ -9,19 +9,22 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'host.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `codec_dto`, `failure_to_error`, `newpipe_resolver`, `reply_to_stream`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DartBridge`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `resolve`, `version`
+// These functions are ignored because they are not marked as `pub`: `codec_dto`, `failure_to_error`, `host`, `in_time`, `look_up`, `newpipe_resolver`, `reply_to_stream`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DartBridge`, `HostMobileData`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fetch`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `resolve`, `resolve`, `version`
 
 /// Registers the app's resolver. A later call replaces it (a hot restart, or a
 /// newer extractor after an update). `version` is shown in settings and reports.
+/// `fetch` downloads what `callback` found over mobile data.
 Future<void> setHostResolver({
   required String version,
   required FutureOr<HostResolveReplyDto> Function(HostResolveRequestDto)
   callback,
+  required FutureOr<HostFetchReplyDto> Function(HostFetchRequestDto) fetch,
 }) => RustLib.instance.api.crateApiHostSetHostResolver(
   version: version,
   callback: callback,
+  fetch: fetch,
 );
 
 /// Unregisters it; YouTube then falls back to other resolvers or saved copies.
@@ -56,6 +59,46 @@ enum HostFailureDto {
 }
 
 @freezed
+sealed class HostFetchReplyDto with _$HostFetchReplyDto {
+  const HostFetchReplyDto._();
+
+  const factory HostFetchReplyDto.ok(Uint8List field0) = HostFetchReplyDto_Ok;
+  const factory HostFetchReplyDto.failed({
+    required HostFailureDto failure,
+    required String message,
+  }) = HostFetchReplyDto_Failed;
+}
+
+/// Bytes `start..=end` of a stream that was looked up over mobile data.
+class HostFetchRequestDto {
+  final String url;
+  final List<(String, String)> headers;
+  final PlatformInt64 start;
+  final PlatformInt64 end;
+
+  const HostFetchRequestDto({
+    required this.url,
+    required this.headers,
+    required this.start,
+    required this.end,
+  });
+
+  @override
+  int get hashCode =>
+      url.hashCode ^ headers.hashCode ^ start.hashCode ^ end.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HostFetchRequestDto &&
+          runtimeType == other.runtimeType &&
+          url == other.url &&
+          headers == other.headers &&
+          start == other.start &&
+          end == other.end;
+}
+
+@freezed
 sealed class HostResolveReplyDto with _$HostResolveReplyDto {
   const HostResolveReplyDto._();
 
@@ -81,11 +124,15 @@ class HostResolveRequestDto {
   final List<HostCodecDto> preferredCodecs;
   final int? maxBitrateKbps;
 
+  /// Over the phone's mobile data, although it is on another network.
+  final bool overMobile;
+
   const HostResolveRequestDto({
     required this.source,
     required this.localId,
     required this.preferredCodecs,
     this.maxBitrateKbps,
+    required this.overMobile,
   });
 
   @override
@@ -93,7 +140,8 @@ class HostResolveRequestDto {
       source.hashCode ^
       localId.hashCode ^
       preferredCodecs.hashCode ^
-      maxBitrateKbps.hashCode;
+      maxBitrateKbps.hashCode ^
+      overMobile.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -103,7 +151,8 @@ class HostResolveRequestDto {
           source == other.source &&
           localId == other.localId &&
           preferredCodecs == other.preferredCodecs &&
-          maxBitrateKbps == other.maxBitrateKbps;
+          maxBitrateKbps == other.maxBitrateKbps &&
+          overMobile == other.overMobile;
 }
 
 class HostStreamDto {

@@ -13,6 +13,304 @@ part of 'host.dart';
 // dart format off
 T _$identity<T>(T value) => value;
 /// @nodoc
+mixin _$HostFetchReplyDto {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is HostFetchReplyDto);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'HostFetchReplyDto()';
+}
+
+
+}
+
+/// @nodoc
+class $HostFetchReplyDtoCopyWith<$Res>  {
+$HostFetchReplyDtoCopyWith(HostFetchReplyDto _, $Res Function(HostFetchReplyDto) __);
+}
+
+
+/// Adds pattern-matching-related methods to [HostFetchReplyDto].
+extension HostFetchReplyDtoPatterns on HostFetchReplyDto {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( HostFetchReplyDto_Ok value)?  ok,TResult Function( HostFetchReplyDto_Failed value)?  failed,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case HostFetchReplyDto_Ok() when ok != null:
+return ok(_that);case HostFetchReplyDto_Failed() when failed != null:
+return failed(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( HostFetchReplyDto_Ok value)  ok,required TResult Function( HostFetchReplyDto_Failed value)  failed,}){
+final _that = this;
+switch (_that) {
+case HostFetchReplyDto_Ok():
+return ok(_that);case HostFetchReplyDto_Failed():
+return failed(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( HostFetchReplyDto_Ok value)?  ok,TResult? Function( HostFetchReplyDto_Failed value)?  failed,}){
+final _that = this;
+switch (_that) {
+case HostFetchReplyDto_Ok() when ok != null:
+return ok(_that);case HostFetchReplyDto_Failed() when failed != null:
+return failed(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( Uint8List field0)?  ok,TResult Function( HostFailureDto failure,  String message)?  failed,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case HostFetchReplyDto_Ok() when ok != null:
+return ok(_that.field0);case HostFetchReplyDto_Failed() when failed != null:
+return failed(_that.failure,_that.message);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( Uint8List field0)  ok,required TResult Function( HostFailureDto failure,  String message)  failed,}) {final _that = this;
+switch (_that) {
+case HostFetchReplyDto_Ok():
+return ok(_that.field0);case HostFetchReplyDto_Failed():
+return failed(_that.failure,_that.message);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( Uint8List field0)?  ok,TResult? Function( HostFailureDto failure,  String message)?  failed,}) {final _that = this;
+switch (_that) {
+case HostFetchReplyDto_Ok() when ok != null:
+return ok(_that.field0);case HostFetchReplyDto_Failed() when failed != null:
+return failed(_that.failure,_that.message);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class HostFetchReplyDto_Ok extends HostFetchReplyDto {
+  const HostFetchReplyDto_Ok(this.field0): super._();
+  
+
+ final  Uint8List field0;
+
+/// Create a copy of HostFetchReplyDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$HostFetchReplyDto_OkCopyWith<HostFetchReplyDto_Ok> get copyWith => _$HostFetchReplyDto_OkCopyWithImpl<HostFetchReplyDto_Ok>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is HostFetchReplyDto_Ok&&const DeepCollectionEquality().equals(other.field0, field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(field0));
+}
+
+@override
+String toString() {
+    return 'HostFetchReplyDto.ok(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $HostFetchReplyDto_OkCopyWith<$Res> implements $HostFetchReplyDtoCopyWith<$Res> {
+  factory $HostFetchReplyDto_OkCopyWith(HostFetchReplyDto_Ok value, $Res Function(HostFetchReplyDto_Ok) _then) = _$HostFetchReplyDto_OkCopyWithImpl;
+@useResult
+$Res call({
+ Uint8List field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$HostFetchReplyDto_OkCopyWithImpl<$Res>
+    implements $HostFetchReplyDto_OkCopyWith<$Res> {
+  _$HostFetchReplyDto_OkCopyWithImpl(this._self, this._then);
+
+  final HostFetchReplyDto_Ok _self;
+  final $Res Function(HostFetchReplyDto_Ok) _then;
+
+/// Create a copy of HostFetchReplyDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(HostFetchReplyDto_Ok(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as Uint8List,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class HostFetchReplyDto_Failed extends HostFetchReplyDto {
+  const HostFetchReplyDto_Failed({required this.failure, required this.message}): super._();
+  
+
+ final  HostFailureDto failure;
+ final  String message;
+
+/// Create a copy of HostFetchReplyDto
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$HostFetchReplyDto_FailedCopyWith<HostFetchReplyDto_Failed> get copyWith => _$HostFetchReplyDto_FailedCopyWithImpl<HostFetchReplyDto_Failed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is HostFetchReplyDto_Failed&&(identical(other.failure, failure) || other.failure == failure)&&(identical(other.message, message) || other.message == message));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,failure,message);
+}
+
+@override
+String toString() {
+    return 'HostFetchReplyDto.failed(failure: $failure, message: $message)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $HostFetchReplyDto_FailedCopyWith<$Res> implements $HostFetchReplyDtoCopyWith<$Res> {
+  factory $HostFetchReplyDto_FailedCopyWith(HostFetchReplyDto_Failed value, $Res Function(HostFetchReplyDto_Failed) _then) = _$HostFetchReplyDto_FailedCopyWithImpl;
+@useResult
+$Res call({
+ HostFailureDto failure, String message
+});
+
+
+
+
+}
+/// @nodoc
+class _$HostFetchReplyDto_FailedCopyWithImpl<$Res>
+    implements $HostFetchReplyDto_FailedCopyWith<$Res> {
+  _$HostFetchReplyDto_FailedCopyWithImpl(this._self, this._then);
+
+  final HostFetchReplyDto_Failed _self;
+  final $Res Function(HostFetchReplyDto_Failed) _then;
+
+/// Create a copy of HostFetchReplyDto
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? failure = null,Object? message = null,}) {
+  return _then(HostFetchReplyDto_Failed(
+failure: null == failure ? _self.failure : failure // ignore: cast_nullable_to_non_nullable
+as HostFailureDto,message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
 mixin _$HostResolveReplyDto {
 
 

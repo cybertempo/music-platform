@@ -97,12 +97,14 @@ class EngineCommands extends UnsupportedCommands {
     if (api.crashEntries == null || export == null) return unsupported;
     try {
       final all = api.has('diagnostics') ? await api.reporter?.text() : null;
-      final text = all ?? crashReport(
-        entries: await api.refreshDiagnostics(details: true),
-        appVersion: api.appVersion,
-        os: api.osLabel,
-        now: DateTime.now(),
-      );
+      final text =
+          all ??
+          crashReport(
+            entries: await api.refreshDiagnostics(details: true),
+            appVersion: api.appVersion,
+            os: api.osLabel,
+            now: DateTime.now(),
+          );
       return await export(text)
           ? const Ack()
           : const Rejected(ErrorCode.cancelled);
@@ -110,6 +112,20 @@ class EngineCommands extends UnsupportedCommands {
       return Rejected(ErrorCode.internal, '$e');
     }
   }
+
+  // ---- networks YouTube refuses ----------------------------------------------------
+
+  @override
+  Future<Reply> setMobileDataWhenBlocked({
+    required String commandId,
+    required bool on,
+  }) async => await api.blockedNetworks?.allowMobile(on) ?? unsupported;
+
+  @override
+  Future<Reply> openInYouTube({
+    required String commandId,
+    required String trackId,
+  }) async => await api.blockedNetworks?.openInYouTube(trackId) ?? unsupported;
 
   // ---- local folders -------------------------------------------------------------
 

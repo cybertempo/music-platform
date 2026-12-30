@@ -24,6 +24,7 @@ import 'platform/audio_focus.dart';
 import 'platform/audio_output.dart';
 import 'platform/beep_player.dart';
 import 'platform/media_session.dart';
+import 'platform/blocked_networks.dart';
 import 'platform/connection.dart';
 import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
@@ -71,7 +72,7 @@ Future<void> main() async {
   final backend = LimitedBackend(MediaKitBackend(), volume);
   void Function(bool? online) showConnection = (_) {};
   final connection = ConnectionWatcher((c) {
-    setConnection(online: c.online, kind: c.kind);
+    setConnection(online: c.online, kind: c.kind, id: c.id);
     showConnection(c.online);
   });
   await PlayerBridge(backend, onError: connection.check).start();
@@ -91,6 +92,9 @@ Future<void> main() async {
     appVersion: releaseVersion.isEmpty ? 'test build' : releaseVersion,
     osLabel: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
     pickFolder: pickFolder,
+    blockedNetworks: Platform.isAndroid
+        ? BlockedNetworks(const FrbBlockedNetworksPort())
+        : null,
     openSetting: Platform.isAndroid ? (_) => openAppSettings() : null,
   )..start();
   // Data saver's "on mobile data". Desktop systems don't say, so there it isn't offered.

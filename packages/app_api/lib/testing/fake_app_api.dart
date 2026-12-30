@@ -1344,6 +1344,18 @@ class FakeAppApi implements AppApi {
   Read<PlaybackTrouble?> get playbackTrouble => _playbackTrouble;
   void setTrouble(PlaybackTrouble? trouble) => _playbackTrouble.emit(trouble);
 
+  late final _blockedNetwork = _value<AvailabilityResult<BlockedNetwork>>(
+    const Supported((askAgainAt: null, mobileData: false, overMobile: false)),
+  );
+  @override
+  Read<AvailabilityResult<BlockedNetwork>> get blockedNetwork =>
+      _blockedNetwork;
+  void setBlockedNetwork(BlockedNetwork n) =>
+      _blockedNetwork.emit(Supported(n));
+
+  /// Songs opened in YouTube.
+  final openedInYouTube = <String>[];
+
   late final _reports = _value<AvailabilityResult<DiagnosticReports>>(
     const Unsupported<DiagnosticReports>(),
   );
@@ -5052,6 +5064,31 @@ class _Commands implements Commands {
     if (f.diagnostics.current is Unsupported) return unsupported;
     f.diagnosticExports++;
     return f.diagnosticExportResult;
+  }
+
+  @override
+  Future<Reply> setMobileDataWhenBlocked({
+    required String commandId,
+    required bool on,
+  }) async {
+    if (f.blockedNetwork.current case Supported(:final value)) {
+      f.setBlockedNetwork((
+        askAgainAt: value.askAgainAt,
+        mobileData: on,
+        overMobile: on && value.overMobile,
+      ));
+      return ack;
+    }
+    return unsupported;
+  }
+
+  @override
+  Future<Reply> openInYouTube({
+    required String commandId,
+    required String trackId,
+  }) async {
+    f.openedInYouTube.add(trackId);
+    return ack;
   }
 
   Reply _share(String? reportId, ReportFormat? format) {

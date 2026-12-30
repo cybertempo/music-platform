@@ -680,4 +680,17 @@ void main() {
       );
     },
   );
+
+  test('a Wi-Fi that YouTube refuses can be shown', () async {
+    final f = FakeAppApi();
+    BlockedNetwork now() =>
+        (f.blockedNetwork.current as Supported<BlockedNetwork>).value;
+    expect(now(), (askAgainAt: null, mobileData: false, overMobile: false));
+    await f.commands.setMobileDataWhenBlocked(commandId: '1', on: true);
+    f.setBlockedNetwork((askAgainAt: 5, mobileData: true, overMobile: true));
+    await f.commands.setMobileDataWhenBlocked(commandId: '2', on: false);
+    expect(now(), (askAgainAt: 5, mobileData: false, overMobile: false));
+    await f.commands.openInYouTube(commandId: '3', trackId: 'ytmusic:a');
+    expect(f.openedInYouTube, ['ytmusic:a']);
+  });
 }

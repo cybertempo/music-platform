@@ -290,6 +290,15 @@ void main() {
     expect(removed.title, 'Song unavailable');
     expect(removed.actions, [TroubleAction.skip]);
 
+    final blocked = troubleView(
+      trouble(TroubleStateDto.failed, code: 'blocked'),
+    );
+    expect(blocked.actions, [
+      TroubleAction.retry,
+      TroubleAction.openInYouTube,
+      TroubleAction.skip,
+    ]);
+
     final file = troubleView(
       trouble(
         TroubleStateDto.failed,
@@ -370,10 +379,8 @@ void main() {
         (_) async => now,
       );
       addTearDown(
-        () => messenger.setMockMethodCallHandler(
-          ConnectionWatcher.channel,
-          null,
-        ),
+        () =>
+            messenger.setMockMethodCallHandler(ConnectionWatcher.channel, null),
       );
       final heard = <DeviceConnection>[];
       final limited = <bool>[];

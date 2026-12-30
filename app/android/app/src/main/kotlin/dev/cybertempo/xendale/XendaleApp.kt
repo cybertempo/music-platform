@@ -12,6 +12,7 @@ class XendaleApp : Application(), EngineHookPlugin.Host {
     override fun onEngineAttached(engine: FlutterEngine) {
         LeftoverPlayers.watch(engine)
         val messenger = engine.dartExecutor.binaryMessenger
+        MobileData.attach(this)
         NewPipeChannel.register(messenger)
         PlaybackLocks.register(this, messenger)
         CrashChannel.register(this, messenger)

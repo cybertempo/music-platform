@@ -478,6 +478,7 @@ mod tests {
         let aac = AudioPreference {
             codecs: vec![AudioCodec::Aac],
             max_bitrate_kbps: None,
+            ..AudioPreference::default()
         };
         assert_eq!(pick(&f, &aac).unwrap().format_id, "140");
     }
@@ -488,11 +489,13 @@ mod tests {
         let capped = AudioPreference {
             codecs: vec![AudioCodec::Opus],
             max_bitrate_kbps: Some(70),
+            ..AudioPreference::default()
         };
         assert_eq!(pick(&f, &capped).unwrap().format_id, "250");
         let tiny = AudioPreference {
             codecs: vec![AudioCodec::Opus],
             max_bitrate_kbps: Some(10),
+            ..AudioPreference::default()
         };
         assert_eq!(pick(&f, &tiny).unwrap().format_id, "139");
         assert!(pick(&[], &AudioPreference::default()).is_none());

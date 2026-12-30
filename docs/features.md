@@ -53,6 +53,7 @@ Only a real personal choice gets a setting in the app, next to the thing it chan
 | Familiar or new songs in "Made for you" | `session` | `setMixRatio` |
 | Headphone tuning, per device | `tuning` | `setTuningEnabled` |
 | Equalizer | `eq` | `setEq` |
+| Mobile data when YouTube refuses the Wi-Fi | `blockedNetwork` | `setMobileDataWhenBlocked` |
 | Loud-volume warning | `loudness` | `setLoudnessWarnings` |
 | Data saver | `dataSaver` | `setDataSaver` |
 

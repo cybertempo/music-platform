@@ -47,6 +47,7 @@ void main() {
         source: 'ytmusic',
         localId: 'abcdefghijk',
         preferredCodecs: [HostCodecDto.opus],
+        overMobile: false,
       );
       expect(await NewPipeResolver.version(), 'newpipe');
       final early = await NewPipeResolver.resolve(req);

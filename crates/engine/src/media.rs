@@ -183,7 +183,8 @@ impl Media {
         }
         let chunk_bytes = match stream.fetch {
             FetchStrategy::RangeHeader { chunk_bytes }
-            | FetchStrategy::RangeQuery { chunk_bytes } => chunk_bytes,
+            | FetchStrategy::RangeQuery { chunk_bytes }
+            | FetchStrategy::Resolver { chunk_bytes } => chunk_bytes,
             FetchStrategy::Whole => stream.content_length.unwrap_or(1).max(1),
         };
         let cfg = AssetConfig {
@@ -315,11 +316,51 @@ impl Source for ResolverSource {
             content_length,
         };
         let mode = match stream.fetch {
+            FetchStrategy::Resolver { .. } => {
+                let fetcher = ResolverFetcher {
+                    registry: self.registry.clone(),
+                    track: self.track.clone(),
+                    stream,
+                };
+                return Ok((identity, Arc::new(fetcher)));
+            }
             FetchStrategy::RangeQuery { .. } => RangeMode::Query,
             _ => RangeMode::Header,
         };
         let fetcher = HttpFetcher::with_mode(http_client(), stream.url, stream.headers, mode);
         Ok((identity, Arc::new(fetcher)))
+    }
+}
+
+/// Fetches through the resolver that found the stream.
+struct ResolverFetcher {
+    registry: Weak<Registry>,
+    track: TrackId,
+    stream: ResolvedStream,
+}
+
+#[async_trait]
+impl ChunkFetcher for ResolverFetcher {
+    async fn fetch(&self, start: u64, end: u64) -> std::result::Result<bytes::Bytes, FetchError> {
+        let registry = self
+            .registry
+            .upgrade()
+            .ok_or_else(|| FetchError::Network("engine stopped".into()))?;
+        let bytes = registry
+            .fetch(&self.track, &self.stream, start, end)
+            .await
+            .map_err(|e| match e {
+                // Looks the song up again, maybe over another network.
+                Error::BlockedByProvider { .. } => FetchError::Expired,
+                Error::RateLimited { retry_after_ms } => FetchError::RateLimited {
+                    retry_after: retry_after_ms.map(std::time::Duration::from_millis),
+                },
+                other => FetchError::Network(other.to_string()),
+            })?;
+        if bytes.len() as u64 != end - start + 1 {
+            return Err(FetchError::Network("the piece came incomplete".into()));
+        }
+        Ok(bytes.into())
     }
 }
 

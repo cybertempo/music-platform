@@ -38,6 +38,13 @@ pub struct AudioPreference {
     pub codecs: Vec<AudioCodec>,
     /// Cap for metered connections. `None` = highest available.
     pub max_bitrate_kbps: Option<u32>,
+    /// It is for listening now or next, not for saving. Only then may a resolver use
+    /// mobile data in place of a network that is refused.
+    #[serde(default)]
+    pub listening: bool,
+    /// The cap to use then: the data saver's, although the device itself is on Wi-Fi.
+    #[serde(default)]
+    pub mobile_max_kbps: Option<u32>,
 }
 
 impl Default for AudioPreference {
@@ -45,6 +52,8 @@ impl Default for AudioPreference {
         Self {
             codecs: vec![AudioCodec::Opus, AudioCodec::Aac],
             max_bitrate_kbps: None,
+            listening: false,
+            mobile_max_kbps: None,
         }
     }
 }
@@ -62,6 +71,9 @@ pub enum FetchStrategy {
     RangeHeader { chunk_bytes: u64 },
     /// `&range=a-b` appended to the URL (YouTube's own scheme; returns 200).
     RangeQuery { chunk_bytes: u64 },
+    /// Only the resolver that found it can fetch it, with [`StreamResolver::fetch`], for
+    /// example over another network than the one in use.
+    Resolver { chunk_bytes: u64 },
 }
 
 impl FetchStrategy {
@@ -110,6 +122,15 @@ pub enum StreamLocation {
     Proxied { url: String, stream: ResolvedStream },
 }
 
+/// What a resolver should know about the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NetworkHint<'a> {
+    /// The device is on another network, of this kind (`Wi-Fi`, `mobile data + VPN`).
+    Changed { kind: &'a str },
+    /// The listener pressed Retry: ask, even if it was refused a moment ago.
+    AskAgain,
+}
+
 /// Turns a [`TrackId`] into a playable stream. Separate from [`crate::MusicSource`]
 /// so extractors can be swapped, updated or chained without touching catalogues.
 ///
@@ -131,6 +152,13 @@ pub trait StreamResolver: Send + Sync + 'static {
 
     /// Must be cancel-safe on drop. A spawned helper process must be killed on drop.
     async fn resolve(&self, track: &TrackId, pref: &AudioPreference) -> Result<ResolvedStream>;
+
+    /// Bytes `start..=end` of a stream it found, for [`FetchStrategy::Resolver`].
+    /// [`Error::BlockedByProvider`]: the link doesn't work any more, look the song up again.
+    async fn fetch(&self, _stream: &ResolvedStream, _start: u64, _end: u64) -> Result<Vec<u8>> {
+        Err(Error::unsupported("fetching"))
+    }
+    fn hint(&self, _hint: NetworkHint<'_>) {}
 
     /// Start helpers / load caches so the first `resolve` is fast. Called once in
     /// the background at engine start. yt-dlp's first launch took ~24 s in testing.
