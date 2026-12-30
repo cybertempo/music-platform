@@ -115,6 +115,10 @@ class _QueueListState extends State<_QueueList> {
       return i;
     }
 
+    final paused =
+        l.supports(UiCapability.queuePoints) &&
+        q.point != null &&
+        (q.repeat.mode == RepeatMode.one || q.repeat.mode == RepeatMode.count);
     final current = q.currentIndex;
     final first = (current + 1).clamp(0, q.entries.length);
     return Listener(
@@ -180,6 +184,11 @@ class _QueueListState extends State<_QueueList> {
                         ),
                       ],
                     ),
+                    if (paused)
+                      Text(
+                        'Repeat ${q.repeat.mode == RepeatMode.one ? "one" : "×${q.repeat.count}"} · Paused',
+                        style: c.detail,
+                      ),
                     if (l.supports(UiCapability.clearRadio))
                       TextButton(
                         onPressed: () => send(
@@ -235,7 +244,12 @@ class _QueueListState extends State<_QueueList> {
                   },
                 ),
                 SliverList.list(
-                  children: [const Divider(), l.parts.endControl(c, l, q)],
+                  children: [
+                    if (l.supports(UiCapability.linkedPlaylists))
+                      l.parts.linkedPlaylists(c, l, q),
+                    const Divider(),
+                    l.parts.endControl(c, l, q),
+                  ],
                 ),
               ],
             ),

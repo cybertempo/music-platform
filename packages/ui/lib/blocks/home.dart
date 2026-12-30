@@ -158,10 +158,17 @@ Widget _homeShelf(BuildContext c, Luma l, Shelf shelf, {required bool first}) {
             final art = item.artwork ?? item.track?.artwork;
             final artist = item.kind == MediaKind.artist;
             final radius = BorderRadius.circular(artist ? size : t.radiusM);
+            final song = item.track;
+            void menu() => l.parts.songMenu(ctx, l, song!);
+            final playlist =
+                item.kind == MediaKind.playlist && _playlistActionsEnabled(l);
+            final more = song != null || playlist;
             return SizedBox(
               key: ValueKey((item.kind, item.id)),
               width: size,
               child: InkWell(
+                onLongPress: song == null ? null : menu,
+                onSecondaryTap: song == null ? null : menu,
                 onTap: () {
                   if (item.kind != MediaKind.track || item.track == null) {
                     _openResult(ctx, l, item);
@@ -185,54 +192,80 @@ Widget _homeShelf(BuildContext c, Luma l, Shelf shelf, {required bool first}) {
                   );
                 },
                 borderRadius: BorderRadius.circular(t.radiusM),
-                child: Column(
-                  crossAxisAlignment: artist
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.start,
+                child: Stack(
                   children: [
-                    ClipRRect(
-                      borderRadius: radius,
-                      child: SizedBox.square(
-                        dimension: size,
-                        child: art == null
-                            ? ColoredBox(
-                                color: c.colors.surfaceContainer,
-                                child: Icon(
-                                  artist ? Icons.person : Icons.music_note,
-                                  size: t.brandIcon,
-                                ),
-                              )
-                            : l.art(art),
-                      ),
-                    ),
-                    SizedBox(height: gap),
-                    Text(
-                      item.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        height: 1.28,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    if (item.romanizedTitle != null)
-                      Text(
-                        item.romanizedTitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: c.colors.primary,
-                          height: 1.28,
-                          fontSize: 14,
+                    Column(
+                      crossAxisAlignment: artist
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.start,
+                      children: [
+                        ClipRRect(
+                          borderRadius: radius,
+                          child: SizedBox.square(
+                            dimension: size,
+                            child: art == null
+                                ? ColoredBox(
+                                    color: c.colors.surfaceContainer,
+                                    child: Icon(
+                                      artist ? Icons.person : Icons.music_note,
+                                      size: t.brandIcon,
+                                    ),
+                                  )
+                                : l.art(art),
+                          ),
                         ),
-                      ),
-                    if (item.subtitle.isNotEmpty)
-                      Text(
-                        item.subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: c.detail.copyWith(height: 1.28),
+                        SizedBox(height: gap),
+                        Padding(
+                          padding: EdgeInsets.only(right: more ? 40 : 0),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (song?.liked == true) ...[
+                                _heart(ctx),
+                                const SizedBox(width: 4),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    height: 1.28,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (item.romanizedTitle != null)
+                          Text(
+                            item.romanizedTitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: c.colors.primary,
+                              height: 1.28,
+                              fontSize: 14,
+                            ),
+                          ),
+                        if (item.subtitle.isNotEmpty)
+                          Text(
+                            item.subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: c.detail.copyWith(height: 1.28),
+                          ),
+                      ],
+                    ),
+                    if (more)
+                      Positioned(
+                        right: 0,
+                        top: size + gap - 10,
+                        child: song != null
+                            ? _moreSong(l, song)
+                            : _playlistMenu(l, item.id, item.title),
                       ),
                   ],
                 ),
