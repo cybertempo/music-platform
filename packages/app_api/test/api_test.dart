@@ -329,7 +329,24 @@ void main() {
       await c.answerHearingCheck(commandId: '0', heard: true),
       isA<Rejected>(),
     );
+    f.hearingBeeps = 3;
+    f.hearingVolumeStep = true;
     await c.startHearingCheck(commandId: '1');
+    await c.answerHearingCheck(commandId: '1v', heard: false);
+    expect(f.hearing.current.settingVolume, isTrue);
+    await c.answerHearingCheck(commandId: '1w', heard: true);
+    expect(f.hearing.current.settingVolume, isFalse);
+    f.interruptTest();
+    expect(f.testInterrupted.current, isTrue);
+    await c.replayHearingBeep(commandId: '1i');
+    expect(f.testInterrupted.current, isFalse);
+    f.changeHearingVolume();
+    expect(f.hearing.current.volumeChanged, isTrue);
+    await c.answerHearingCheck(commandId: '1x', heard: true);
+    await c.answerHearingCheck(commandId: '1a', heard: false);
+    expect(f.hearing.current.step, 0);
+    expect(f.hearing.current.beep, 2);
+    expect(f.hearing.current.progress, greaterThan(0));
     while (f.hearing.current.step != null) {
       await c.answerHearingCheck(commandId: '2', heard: true);
     }
@@ -586,8 +603,17 @@ void main() {
       expect(blocked(), isEmpty);
       await f.commands.blockTrack(commandId: '2', trackId: t.trackId);
       expect(blocked(), [t.trackId]);
+      final banned = f.bannedSongs.current.single;
+      expect(banned.track.title, t.title);
+      expect(banned.blockId, 'block-${t.trackId}');
+      final rows = f.home.current.where((s) => s.shelfId != 'me:liked');
+      expect(
+        rows.expand((s) => s.items).any((i) => i.track?.trackId == t.trackId),
+        isFalse,
+      );
       await f.commands.unblock(commandId: '3', blockId: 'block-${t.trackId}');
       expect(blocked(), isEmpty);
+      expect(f.bannedSongs.current, isEmpty);
     },
   );
 

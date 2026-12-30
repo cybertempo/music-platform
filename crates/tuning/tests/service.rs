@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use music_core::{FilterContext, FilterSegment, compose_af};
 use music_tuning::client::Client;
 use music_tuning::db::Form;
-use music_tuning::hearing::Ear;
+use music_tuning::hearing::{Ear, Problem};
 use music_tuning::listen::{Answer, Focus};
 use music_tuning::profiles::{Basis, Mode, Profiles, Target};
 use music_tuning::safety::{Listening, Warning};
@@ -314,7 +314,7 @@ async fn a_weaker_ear_is_helped_on_headphones_only() {
     s.set_output(out("Buds Nine"));
     s.start_check(1).unwrap();
     while let Some(c) = s.view().check {
-        let weak = c.beep.ear == Ear::Right && c.beep.hz > 3000.0;
+        let weak = c.beep.ear == Some(Ear::Right) && c.beep.hz > 3000.0;
         let hears = if weak { -30.0 } else { -60.0 };
         s.answer_check(c.beep.level_db.is_some_and(|l| l >= hears))
             .unwrap();
@@ -388,4 +388,48 @@ async fn a_hearing_check_ends_when_the_output_is_a_speaker_after_all() {
     s.set_speaker(false).unwrap();
     assert!(s.view().check.is_none());
     s.start_check(2).unwrap();
+}
+
+#[tokio::test]
+async fn a_changed_volume_starts_the_hearing_check_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let (s, _) = service(dir.path()).await;
+    s.set_output(out("Buds One"));
+    assert!(s.check_volume_changed(1).is_err());
+    s.start_check(1).unwrap();
+    let check = || s.view().check.unwrap();
+    // While it is being set, a change is what is wanted.
+    s.check_volume_changed(1).unwrap();
+    assert!(check().setting_volume && !check().volume_changed);
+    s.answer_check(true).unwrap();
+    s.answer_check(true).unwrap();
+    assert_eq!((check().setting_volume, check().number), (false, 2));
+    s.check_volume_changed(2).unwrap();
+    assert!(check().setting_volume && check().volume_changed);
+    s.answer_check(true).unwrap();
+    assert_eq!((check().volume_changed, check().number), (false, 1));
+}
+
+/// A check that stops early says why, and can be started again.
+#[tokio::test]
+async fn a_stopped_hearing_check_gives_a_reason_and_starts_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (s, _) = service(dir.path()).await;
+    s.set_output(out("Buds One"));
+    for heard in [true, false] {
+        s.start_check(1).unwrap();
+        assert!(s.view().last_check.is_none(), "the last reason is gone");
+        s.answer_check(true).unwrap();
+        while s.view().check.is_some() {
+            s.answer_check(heard).unwrap();
+        }
+        let why = if heard {
+            Problem::Guessing
+        } else {
+            Problem::TooQuiet
+        };
+        assert_eq!(s.view().last_check, Some(CheckResult::Failed(why)));
+    }
+    s.start_check(1).unwrap();
+    assert!(s.view().check.unwrap().setting_volume);
 }

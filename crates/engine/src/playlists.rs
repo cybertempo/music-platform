@@ -275,15 +275,16 @@ impl Engine {
 // ---- what not to suggest ----------------------------------------------------------------
 
 impl Engine {
-    /// Never suggests this song again. Upcoming suggestions of it leave the queue.
+    /// Never suggests this song again, in any version. Upcoming suggestions of it leave the queue.
     pub fn block_track(&self, id: &TrackId) -> Result<BlockId> {
         let block = self.library().block(BlockTarget::Track(id.clone()))?;
         self.drop_unwanted();
         Ok(block)
     }
 
-    /// Like blocking, and it counts against the song's artists in what is suggested. While
-    /// a moment is on it counts only in that moment, and nothing about it is kept after.
+    /// Suggests this song and its artists less often. It leaves the upcoming suggestions,
+    /// and stays out of them for some days. While a moment is on it counts only in that
+    /// moment, for as long as that lasts, and nothing about it is kept after.
     pub async fn dislike(&self, id: &TrackId) -> Result<()> {
         if !self.has(Feature::Dislikes) {
             return Err(Error::unsupported("disliking songs"));

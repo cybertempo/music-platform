@@ -92,6 +92,14 @@ pub struct HearingDto {
     /// Pitches done while a check runs; `None` when none does.
     pub step: Option<u32>,
     pub steps: u32,
+    /// Which beep of this pitch is asked about, from 1; 0 when none is.
+    pub beep: u32,
+    /// How far the check is, from 0 to 1. Every answer moves it.
+    pub progress: f64,
+    /// The listener is still setting the phone's volume, before the first question.
+    pub setting_volume: bool,
+    /// It has to be set again because it changed during the check.
+    pub volume_changed: bool,
     pub right_ear: bool,
     /// How the last check ended: whether it changes the sound, or what went wrong.
     pub last_helps: Option<bool>,
@@ -209,7 +217,13 @@ impl From<View> for TuningDto {
                 enabled: v.listener.hearing_on,
                 step: v.check.map(|c| c.step as u32),
                 steps: HearingCheck::STEPS as u32,
-                right_ear: v.check.is_some_and(|c| c.beep.ear == hearing::Ear::Right),
+                beep: v.check.map_or(0, |c| c.number as u32),
+                progress: v.check.map_or(0.0, |c| c.progress),
+                setting_volume: v.check.is_some_and(|c| c.setting_volume),
+                volume_changed: v.check.is_some_and(|c| c.volume_changed),
+                right_ear: v
+                    .check
+                    .is_some_and(|c| c.beep.ear == Some(hearing::Ear::Right)),
                 last_helps: match v.last_check {
                     Some(CheckResult::Done { helps, .. }) => Some(helps),
                     _ => None,
@@ -561,6 +575,12 @@ pub fn hearing_beep() -> Result<Option<Vec<u8>>, BridgeError> {
 #[flutter_rust_bridge::frb(sync)]
 pub fn hearing_answer(heard: bool) -> Result<(), BridgeError> {
     Ok(service_for(Feature::HeadphoneTuning)?.answer_check(heard)?)
+}
+
+/// The phone's volume changed during the check: back to setting it.
+#[flutter_rust_bridge::frb(sync)]
+pub fn hearing_volume_changed() -> Result<(), BridgeError> {
+    Ok(service_for(Feature::HeadphoneTuning)?.check_volume_changed(seed())?)
 }
 
 #[flutter_rust_bridge::frb(sync)]

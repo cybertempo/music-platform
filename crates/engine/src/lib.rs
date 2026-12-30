@@ -924,6 +924,7 @@ impl Engine {
             algorithm_version: RADIO_ALGORITHM_VERSION,
         };
         let blocks = self.blocked();
+        let thin_out = self.thin_out_disliked(&seed);
         let added = {
             let mut q = lock(&self.inner.queue);
             if self.which_queue() != queue {
@@ -935,7 +936,7 @@ impl Engine {
             let tracks: Vec<_> = page
                 .items
                 .into_iter()
-                .filter(|t| !blocks.blocks(t))
+                .filter(|t| !blocks.blocks(t) && !thin_out(t))
                 .filter(|t| !q.contains_track(&t.id) && seen.insert(t.id.clone()))
                 .map(|t| (t, reason.clone()))
                 .collect();
@@ -950,7 +951,9 @@ impl Engine {
     /// Adds the fallback playlist after the queue and returns how many tracks it added.
     async fn fetch_fallback(&self, id: &PlaylistId) -> Result<usize> {
         let queue = self.which_queue();
-        let tracks = self.playlist_songs(id).await?;
+        let mut tracks = self.playlist_songs(id).await?;
+        let blocked = self.blocked();
+        tracks.retain(|t| !blocked.blocks(t));
         let mut q = lock(&self.inner.queue);
         if tracks.is_empty() || self.which_queue() != queue {
             return Ok(0);

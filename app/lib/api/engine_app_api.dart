@@ -1,15 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:app_api/app_api.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
+import '../platform/audio_focus.dart';
 import '../platform/beep_player.dart';
 import '../diagnostics/diagnostics.dart';
 import '../diagnostics/wording.dart';
+import '../platform/phone_volume.dart';
 import '../platform/crash_log.dart';
 import '../player/master_volume.dart';
 import '../player/player_backend.dart';
 import '../update/updater.dart';
+import 'check_volume.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
 import 'data_saver.dart';
@@ -36,6 +41,8 @@ class EngineAppApi implements AppApi {
     this.exportText,
     this.beeps,
     this.reporter,
+    this.phoneVolume,
+    this.checkVolumeFile,
     this.appVersion = '',
     this.osLabel = '',
     MasterVolume? volume,
@@ -79,10 +86,13 @@ class EngineAppApi implements AppApi {
 
   /// The song that broke and the reports of what went wrong. Null: neither is shown.
   final Diagnostics? reporter;
+  /// The phone's own volume. Null: not known (desktop).
+  final PhoneVolume? phoneVolume;
+  final File? checkVolumeFile;
   final String appVersion;
   final String osLabel;
   @override
-  late final Commands commands;
+  late final EngineCommands commands;
 
   final _subs = <StreamSubscription<Object?>>[];
 
@@ -107,11 +117,13 @@ class EngineAppApi implements AppApi {
   /// Called after a list was replaced.
   void _forgetTracks() {
     // Not on every call: this looks at all of them.
-    final lists = liked.length + saved.length + localTrackIds.length;
+    final lists =
+        liked.length + saved.length + blocked.length + localTrackIds.length;
     if (tracks.length < lists + searchTrackIds.length + 2 * spareTracks) return;
     final shown = {
       ...liked,
       ...saved,
+      ...blocked.keys,
       ...localTrackIds,
       ...searchTrackIds,
       for (final e in queueDto?.entries ?? const <QueueEntryDto>[]) e.track.id,
@@ -234,7 +246,7 @@ class EngineAppApi implements AppApi {
     _restoreVolume(settingsRead: settingsRead);
     _readPosition(); // Play goes on from where the last session was.
     refreshQueue();
-    unawaited(loadTrackDetails([...liked, ...saved]));
+    unawaited(loadTrackDetails([...liked, ...saved, ...blocked.keys]));
     unawaited(
       playlists.start().catchError(
         (Object e) => noticeWarning('Couldn\'t load your playlists: $e'),
@@ -317,6 +329,7 @@ class EngineAppApi implements AppApi {
   }
 
   Future<void> dispose() async {
+    unawaited(checkVolume.end());
     dataSaverControl.dispose();
     for (final s in _subs) {
       // FRB stream cancels complete only when Rust drops the sink; don't await.
@@ -339,7 +352,9 @@ class EngineAppApi implements AppApi {
         final now = _now();
         if (status == Status.playing) positionMs += now - sampledAt;
         sampledAt = now;
+        final before = status;
         status = statusOf(state);
+        _endCheckForMusic(before);
         if (status != Status.error) errorCode = null;
         if (status == Status.loading || status == Status.idle) {
           _readPosition(); // Not always the beginning.
@@ -456,6 +471,7 @@ class EngineAppApi implements AppApi {
     publishLibrary();
     publishSearch(searchValue.current);
     momentMode.refresh();
+    _publishBanned();
     _republishPages();
   }
 
@@ -1247,16 +1263,76 @@ class EngineAppApi implements AppApi {
   >
   get blocks => blocksValue;
 
-  void publishBlocks() => blocksValue.set(
-    Supported([
-      for (final e in blocked.entries)
+  void publishBlocks() {
+    blocksValue.set(
+      Supported([
+        for (final e in blocked.entries)
+          (
+            blockId: '${e.value}',
+            target: e.key,
+            createdAt: blockedAt[e.key] ?? 0,
+          ),
+      ]),
+    );
+    _publishBanned();
+  }
+
+  late final bannedValue = Value<List<BannedSong>>(const []);
+  @override
+  Read<List<BannedSong>> get bannedSongs => bannedValue;
+
+  void _publishBanned() {
+    final list = <BannedSong>[
+      for (final MapEntry(key: id, value: blockId) in blocked.entries)
         (
-          blockId: '${e.value}',
-          target: e.key,
-          createdAt: blockedAt[e.key] ?? 0,
+          track: view(tracks[id] ?? _unknownTrack(id)),
+          blockId: '$blockId',
+          bannedAt: blockedAt[id] ?? 0,
         ),
-    ]),
+    ];
+    // Newest first; block IDs count up, for songs banned at the same moment.
+    list.sort((a, b) {
+      final at = b.bannedAt.compareTo(a.bannedAt);
+      return at != 0
+          ? at
+          : blocked[b.track.trackId]! - blocked[a.track.trackId]!;
+    });
+    if (!listEquals(list, bannedValue.current)) {
+      bannedValue.set(List.unmodifiable(list));
+    }
+  }
+
+  /// Stands in until the details arrive, so the song can always be unbanned.
+  static TrackDto _unknownTrack(String id) => TrackDto(
+    id: id,
+    title: 'Song details unavailable',
+    artist: '',
+    artists: const [],
+    source: id.split(':').first,
   );
+
+  /// Takes a song the listener turned down out of the home rows at once. The next load
+  /// leaves out its other versions too. [rows] says which rows it leaves.
+  void takeOffHome(String trackId, bool Function(String shelfId) rows) {
+    bool gone(Shelf s, MediaItem i) =>
+        i.kind == MediaKind.track && i.id == trackId && rows(s.shelfId);
+    if (!homeValue.current.any((s) => s.items.any((i) => gone(s, i)))) return;
+    homeValue.set([
+      for (final s in homeValue.current)
+        if (s.items.isEmpty || !s.items.every((i) => gone(s, i)))
+          (
+            shelfId: s.shelfId,
+            kind: s.kind,
+            title: s.title,
+            items: [
+              for (final i in s.items)
+                if (!gone(s, i)) i,
+            ],
+            loading: s.loading,
+            error: s.error,
+          ),
+    ]);
+  }
 
   // ---- not built yet: empty but valid ------------------------------------------
 
@@ -1335,6 +1411,7 @@ class EngineAppApi implements AppApi {
       ],
       selected: o.id,
     ));
+    unawaited(checkVolume.outputChanged());
     publishPlayback(); // The player names the output too.
   }
 
@@ -1391,6 +1468,12 @@ class EngineAppApi implements AppApi {
     enabled: false,
     step: null,
     steps: 0,
+    beep: 0,
+    progress: 0,
+    playing: false,
+    settingVolume: false,
+    volumeChanged: false,
+    phoneVolume: null,
     rightEar: false,
     helps: null,
     largeDifference: false,
@@ -1409,8 +1492,20 @@ class EngineAppApi implements AppApi {
   Read<Loudness> get loudness => loudnessValue;
 
   void onTuning(TuningDto t) {
+    final checked = _hearing?.step != null;
+    final tested = testing;
     tuningValue.set(tuningView(t));
-    hearingValue.set(hearingView(t.hearing));
+    _hearing = t.hearing;
+    _showHearing();
+    // However it ended: finished, closed, or the headphones were taken off.
+    if (checked && t.hearing.step == null) {
+      setBeepPlaying(false);
+      unawaited(beeps?.stop());
+      unawaited(checkVolume.end());
+    }
+    if (tested && !testing) {
+      unawaited(focus?.endTest());
+    }
     loudnessValue.set((
       on: t.loudness.on_,
       limitDb: t.loudness.limitDb,
@@ -1433,11 +1528,88 @@ class EngineAppApi implements AppApi {
     }
   }
 
-  static HearingCheck hearingView(HearingDto h) => (
+  /// What the engine last said about the hearing check, and what the app adds to it.
+  HearingDto? _hearing;
+  bool _beepPlaying = false;
+  double? _phoneVolume;
+
+  void _showHearing() {
+    if (_hearing case final h?) {
+      hearingValue.set(
+        hearingView(h, playing: _beepPlaying, phoneVolume: _phoneVolume),
+      );
+    }
+  }
+
+  /// Asks the phone for quiet during a headphone test, and hears of calls and alarms.
+  /// Null: not needed (desktop).
+  AudioFocus? focus;
+
+  /// A listening test or a hearing check is running.
+  bool get testing =>
+      hearing.current.step != null || tuning.current.test != null;
+
+  final _testInterrupted = Value<bool>(false);
+  @override
+  Read<bool> get testInterrupted => _testInterrupted;
+
+  void onTest({required bool interrupted}) {
+    _testInterrupted.set(interrupted);
+    if (interrupted) unawaited(commands.silenceBeep());
+  }
+
+  void setBeepPlaying(bool playing) {
+    if (_beepPlaying == playing) return;
+    _beepPlaying = playing;
+    _showHearing();
+  }
+
+  late final checkVolume = CheckVolume(
+    phoneVolume,
+    file: checkVolumeFile,
+    mute: () => masterVolume.setShare(Quieter.hearingCheck, 0),
+    unmute: () => masterVolume.setShare(Quieter.hearingCheck, 1),
+    onRead: (volume, {required moved}) {
+      if (_phoneVolume != volume) {
+        _phoneVolume = volume;
+        _showHearing();
+      }
+      // Nothing found so far holds at another volume. While it is being set, the
+      // engine takes no notice.
+      if (moved && !hearing.current.settingVolume) {
+        unawaited(commands.hearingVolumeChanged());
+      }
+    },
+    onFailed: () => noticeWarning(
+      "Couldn't put your phone's volume back. Check it before you play music.",
+    ),
+  );
+
+  /// Music that starts during a hearing check ends it, and is heard once the phone's
+  /// volume is back.
+  void _endCheckForMusic(Status before) {
+    if (checkVolume.running &&
+        status == Status.playing &&
+        before != Status.playing) {
+      unawaited(commands.cancelHearingCheck(commandId: 'music'));
+    }
+  }
+
+  static HearingCheck hearingView(
+    HearingDto h, {
+    bool playing = false,
+    double? phoneVolume,
+  }) => (
     saved: h.saved,
     enabled: h.enabled,
     step: h.step,
     steps: h.steps,
+    beep: h.beep,
+    progress: h.progress,
+    playing: playing && h.step != null,
+    settingVolume: h.settingVolume,
+    volumeChanged: h.volumeChanged,
+    phoneVolume: h.step == null ? null : phoneVolume,
     rightEar: h.rightEar,
     helps: h.lastHelps,
     largeDifference: h.largeDifference,

@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.16, 2026-12-30. Changes to this file go through a pull request and bump the version.
+Status: draft v0.17, 2026-12-30. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -102,6 +102,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | Stream | Contents |
 | --- | --- |
 | `dislikedTracks` | track IDs the listener disliked |
+| `bannedSongs` | the songs the listener banned, newest first: track, block ID (for `unblock`), banned at. A song whose details can't be loaded is listed with a stand-in title, so it can still be unbanned |
 | `library` | playlists, folders (ID, name, parent, children), Listen Later, tags (ID, name, count), liked songs, local files, server libraries |
 | `history` | paged listening log: event ID, track, played at, played ms, manual or automatic, device; not written in private mode or while a moment is on (M1) |
 | `localFolders` | folders added by the user: folder ID, display label, track count, last scan, scanning flag + progress, errors (M1) |
@@ -143,7 +144,8 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `autoEqResults` | replaced by `tuningChoices` in v0.8; stays `unsupported` |
 | `tuning` | the selected output's headphone tuning: noise-cancelling mode (normal, noise cancelling, transparency), enabled, comparing (the original is playing, equally loud), the saved tuning for this mode (estimate or measured, device, target or the listener's own sound, who measured them, difference in dB before and after, bass limited), modes that have one, the running listening test (round, rounds, what to listen for, side playing), whether the last test was applied, whether the listener's own sound is known, whether this output is marked as a speaker |
 | `tuningChoices` | search text, matching headphones (name, form, who measured it), guesses for the connected output, headphones worth imitating (name, expected difference before and after, bass limited), loading |
-| `hearing` | the hearing check (not a medical test): saved, helping the weaker ear, the running check (step of steps, which ear), how the last one ended (changes the sound or not, large difference between the ears, or the problem: volume too loud, too quiet, guessing) |
+| `hearing` | the hearing check (not a medical test): saved, helping the weaker ear, the running check (step of steps, which ear, which beep of this step, overall progress that grows with every answer, whether the beeps are playing now), the step before it where the listener sets the phone's own volume (and whether that is because it changed during the check), the phone's volume, how the last one ended (changes the sound or not, large difference between the ears, or the problem: volume too loud, too quiet, guessing) |
+| `testInterrupted` | a call, an alarm, another app or unplugged headphones stopped the running listening test or hearing check. It keeps its place and rejects answers until the listener goes on: `resume` for the listening test, `replayHearingBeep` for the hearing check |
 | `loudness` | estimated listening level: warnings on, limit in dB, level now, share of a week's safe listening used, the warning to show (too loud, week used up). Always an estimate: never call a level safe |
 | `lyrics(trackId)` | none, plain text, or synced lines (start ms, text, optional second line for romanization or translation); source label; offset ms |
 
@@ -218,7 +220,7 @@ work for any song shown, played or not; in an empty queue the first added song w
 | Cadence and intervals (M4) | `setCadence(off or match, spm?, source manual or sensor)`, `setTempoMultiplier(half, normal, double)`, `saveIntervalSchedule(schedule)`, `deleteIntervalSchedule(id)`, `startIntervals(scheduleId)`, `stopIntervals`, `planWorkoutQueue(scheduleId)` |
 | EQ | `setEq(enabled)`, `selectEqPreset(name)` (also turns the equalizer on), `setEqBand(index, gainDb)` (also turns it on and starts `Custom` from the current curve), `saveCustomEq` (keeps the current curve as `Custom`), `setPreamp(db)`, `setAutoHeadroom(on)`, `setEqBypass(on)` (the original at the same loudness, for comparing; ends when the curve or output changes), `assignEqToOutput(outputId, profile)` (the selected output gets its own curve, and later changes stay with it; an empty profile returns it to the shared curve), `searchAutoEq` and `applyAutoEq` (replaced by Tuning in v0.8) |
 | Tuning | `searchHeadphones(query)` (empty: loads the guesses; send it when the page opens), `loadTuningSuggestions(device?, form)`, `applyTuning(device?, target?, mine)` (`mine`: the listener's own sound), `setTuningEnabled(on)`, `setTuningMode(mode)`, `compareTuning(original)`, `removeTuning`, `startTuningTest`, `playTuningTestSide(a, b)`, `answerTuningTest(a, b, same)`, `undoTuningTestAnswer`, `cancelTuningTest`, `setTuningSpeaker(speaker)` |
-| Hearing check | `startHearingCheck` (pauses the music and plays the first beep), `answerHearingCheck(heard)` (plays the next), `replayHearingBeep`, `cancelHearingCheck`, `setHearingHelp(on)`, `removeHearingCheck` |
+| Hearing check | `startHearingCheck` (pauses the music and plays the volume test beep), `answerHearingCheck(heard)` (plays the next; while the volume is set, `true` means it is right), `replayHearingBeep`, `cancelHearingCheck`, `setHearingHelp(on)`, `removeHearingCheck` |
 | Loudness | `setLoudnessWarnings(on, limitDb)` (75 to 100), `dismissLoudnessWarning` |
 | Taste | `setTasteLanguages(codes)`, `loadTasteArtists`, `searchTasteArtists(query)` (empty: back to the suggestions), `setTasteArtist(artistId, on)`, `finishTasteSetup` (answers when the new home rows are there), `skipTasteSetup`. Every tap is saved at once |
 | Moment mode | `startMoment(text)`, `startMomentFromSongs(trackIds)` (empty: the next song played is the first pick), `stopMoment`, `previewMoment(text)`. A rejected start leaves the music and the mode as they were. While it follows picks, `play` and `playCollection` play only the chosen song, then similar ones |
@@ -260,11 +262,16 @@ before its turn a playlist's songs join `entries` (origin `manual`) and it leave
 loaded, for example offline, stays linked and is tried again; one that is empty or gone is dropped with a notice.
 `clearQueue` drops the links too.
 
-**Dislike.** The song is never suggested again and its artists are suggested less. `blockTrack` ("Don't recommend") only
-does the first. Both take upcoming suggestions of the song out of the queue; songs the listener queued stay. A like takes
-back a dislike and the other way round. While a moment is on, a dislike counts only in that moment: `dislikedTracks` holds
-the song until the moment ends or another starts, its artists aren't affected, and a like stays. Likes and `blockTrack`
-count for good, also in a moment.
+**Dislike and Ban.** *Dislike* (`dislike`) means "less like this": the song stays out of the suggestions for a week, after
+that it can come up about one day in five, and other songs by its artists come up less often. *Ban* (`blockTrack`, in the
+app "Ban", "Unban" and "Banned songs") means never: the app doesn't pick the song by itself anywhere (radio, the fallback
+playlist, Home, moments) until `unblock`, and its artists aren't affected. Both also cover other uploads and versions of the
+song that the engine recognises by recording code, or by title and artist; banning a remix or live take covers only that
+take, and a song the listener likes is never left out for resembling another. Both take the song out of the upcoming
+suggestions and the Home picks at once. What the listener plays or queues, their playlists and "Liked songs" aren't
+filtered. A like takes back a dislike and the other way round, but not a ban. While a moment is on, a dislike counts only
+in that moment, for as long as it lasts: `dislikedTracks` holds the song until the moment ends or another starts, its
+artists aren't affected, and a like stays. Likes and bans count for good, also in a moment.
 
 **Moment and the queue.** A moment plays from a queue of its own, with repeat and shuffle off. The first pick, or the
 start of a typed moment, sets the listener's queue aside, and songs added while waiting for that pick play after it. When
@@ -354,7 +361,7 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | First-launch setup (languages, artists) and picks on home | M2b | `taste`, `home` | Taste, `setMixRatio` |
 | Moment mode (typed or from picked songs) | M3 | `moment`, `home` (`me:moment` in place of `me:mix`), `queue` (reason `moment`) | Moment mode |
 | Recommender reasons and controls | M3 | `queue` (reasons), `recommendation`, `feedbackLog` | Recommendations, Feedback |
-| Blocks (automatic suggestions only) | M3 | `blocks` | `blockArtist`, `blockTrack`, `unblock` |
+| Blocks (automatic suggestions only) | M3 | `blocks`, `bannedSongs` (M1) | `blockArtist`, `blockTrack`, `unblock` |
 | Passage marks (pulse regions, favourites) | M3 | `passages`, `waveform`, `waveformDetail` | Passages |
 | Other history importers (Spotify, Apple, Last.fm) | M3 | `historyImports` | `startHistoryImport` |
 | Crossfade | M4 | `playbackModes` | `setCrossfade` |
