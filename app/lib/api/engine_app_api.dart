@@ -439,7 +439,116 @@ class EngineAppApi implements AppApi {
     publishPlayback();
     publishLibrary();
     publishSearch(searchValue.current);
+    momentMode.refresh();
+    _republishPages();
   }
+
+  /// Brings the like and saved marks up to date on Home and on every album, artist and
+  /// playlist that was opened: their songs can be liked without playing them. Pages
+  /// without a changed song are left alone.
+  void _republishPages() {
+    for (final v in _albums.values) {
+      final a = v.current;
+      if (a == null || !a.tracks.any(_outdated)) continue;
+      v.set((
+        title: a.title,
+        artists: a.artists,
+        year: a.year,
+        filmYear: a.filmYear,
+        artwork: a.artwork,
+        tracks: a.tracks.map(_marked).toList(),
+        totalDuration: a.totalDuration,
+        offlineState: a.offlineState,
+      ));
+    }
+    for (final v in _artists.values) {
+      final a = v.current;
+      if (a == null || !a.topTracks.any(_outdated)) continue;
+      v.set((
+        name: a.name,
+        romanizedName: a.romanizedName,
+        artwork: a.artwork,
+        topTracks: a.topTracks.map(_marked).toList(),
+        albums: a.albums,
+        singles: a.singles,
+        appearsOn: a.appearsOn,
+        relatedArtists: a.relatedArtists,
+        blocked: a.blocked,
+      ));
+    }
+    for (final v in _playlists.values) {
+      final p = v.current;
+      if (p == null || !p.entries.any((e) => _outdated(e.track))) continue;
+      v.set((
+        playlistId: p.playlistId,
+        revision: p.revision,
+        title: p.title,
+        description: p.description,
+        artwork: p.artwork,
+        owner: p.owner,
+        entries: [
+          for (final e in p.entries)
+            (entryId: e.entryId, track: _marked(e.track)),
+        ],
+        totalDuration: p.totalDuration,
+        offlineState: p.offlineState,
+        smart: p.smart,
+        folderId: p.folderId,
+        editable: p.editable,
+      ));
+    }
+    bool old(MediaItem i) => i.track != null && _outdated(i.track!);
+    if (!homeValue.current.any((s) => s.items.any(old))) return;
+    homeValue.set([
+      for (final s in homeValue.current)
+        (
+          shelfId: s.shelfId,
+          kind: s.kind,
+          title: s.title,
+          items: [
+            for (final i in s.items)
+              if (!old(i))
+                i
+              else
+                (
+                  kind: i.kind,
+                  id: i.id,
+                  title: i.title,
+                  romanizedTitle: i.romanizedTitle,
+                  subtitle: i.subtitle,
+                  artwork: i.artwork,
+                  track: _marked(i.track!),
+                ),
+          ],
+          loading: s.loading,
+          error: s.error,
+        ),
+    ]);
+  }
+
+  bool _outdated(TrackView t) =>
+      t.liked != liked.contains(t.trackId) ||
+      t.offlineState != _offline(t.trackId);
+
+  OfflineState? _offline(String id) =>
+      saved.contains(id) ? OfflineState.ready : null;
+
+  TrackView _marked(TrackView t) => (
+    trackId: t.trackId,
+    title: t.title,
+    romanizedTitle: t.romanizedTitle,
+    artists: t.artists,
+    album: t.album,
+    artwork: t.artwork,
+    durationMs: t.durationMs,
+    sourceLabel: t.sourceLabel,
+    versionLabel: t.versionLabel,
+    availability: t.availability,
+    reason: t.reason,
+    offlineState: _offline(t.trackId),
+    liked: liked.contains(t.trackId),
+    inListenLater: t.inListenLater,
+  );
 
   void noticeWarning(String message) => addNotice('warning', message, const []);
 
@@ -511,7 +620,7 @@ class EngineAppApi implements AppApi {
     versionLabel: '',
     availability: Availability.available,
     reason: null,
-    offlineState: saved.contains(t.id) ? OfflineState.ready : null,
+    offlineState: _offline(t.id),
     liked: liked.contains(t.id),
     inListenLater: false,
   );
