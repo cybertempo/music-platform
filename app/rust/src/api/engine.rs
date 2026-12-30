@@ -28,7 +28,7 @@ pub(crate) fn engine() -> Result<&'static Engine, BridgeError> {
 /// Build the plugin registry. A plugin that fails to start is left out with a
 /// warning; the app still starts and plays what it can.
 fn registry(env: &HostEnv) -> Registry {
-    let mut reg = Registry::new();
+    let mut reg = super::diagnostics::begin(env, Registry::new());
     // NewPipe runs in the host app (Android). Off Android nothing attaches to it,
     // so it reports Unsupported and the next resolver is tried.
     if reg.has(Feature::NewPipe) {

@@ -10,6 +10,7 @@ publish.workspace = true
 music-core.workspace = true
 music-cache.workspace = true
 music-library.workspace = true
+music-diagnostics.workspace = true
 music-recommend.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true

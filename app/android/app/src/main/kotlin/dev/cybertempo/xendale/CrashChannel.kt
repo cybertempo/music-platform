@@ -33,6 +33,7 @@ internal object CrashChannel {
         installJvmHandler(context.applicationContext)
         MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
+                "device" -> result.success(device(context))
                 "recentExits" -> result.success(recentExits(context))
                 "tombstone" -> result.success(
                     tombstone(context, call.argument<Number>("timeMs")?.toLong()),
@@ -41,6 +42,14 @@ internal object CrashChannel {
             }
         }
     }
+
+    /** For the system information: which phone, not whose. */
+    private fun device(context: Context): Map<String, Any> = mapOf(
+        "model" to "${Build.MANUFACTURER} ${Build.MODEL}",
+        "system" to "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+        "processor" to Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
+        "freeBytes" to context.filesDir.usableSpace,
+    )
 
     private fun installJvmHandler(context: Context) {
         if (installed) return

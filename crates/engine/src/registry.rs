@@ -5,6 +5,7 @@ use music_core::{
     AudioFilter, AudioPreference, Availability, Error, Feature, Features, MusicSource,
     PlaylistProvider, ResolvedStream, Result, SourceId, StreamResolver, TrackId,
 };
+use music_diagnostics::Diagnostics;
 
 /// The plugins and features in use. Built once at startup, read-only afterwards.
 /// Adding a plugin = one [`Feature`] and one `with_*` call in the app crate.
@@ -15,6 +16,7 @@ pub struct Registry {
     providers: Vec<Arc<dyn PlaylistProvider>>,
     filters: Vec<Arc<dyn AudioFilter>>,
     features: Features,
+    diagnostics: Diagnostics,
 }
 
 impl Registry {
@@ -26,6 +28,15 @@ impl Registry {
     pub fn with_features(mut self, features: Features) -> Self {
         self.features = features;
         self
+    }
+
+    /// Where problems are reported. Nothing is remembered without it.
+    pub fn with_diagnostics(mut self, d: Diagnostics) -> Self {
+        self.diagnostics = d;
+        self
+    }
+    pub fn diagnostics(&self) -> &Diagnostics {
+        &self.diagnostics
     }
 
     pub fn has(&self, f: Feature) -> bool {
@@ -95,7 +106,7 @@ impl Registry {
             match r.resolve(track, pref).await {
                 Ok(s) => return Ok(s),
                 Err(e) if e.should_fall_back() => {
-                    tracing::warn!(resolver = r.id(), error = %e, "falling back");
+                    tracing::warn!(report = "step", resolver = r.id(), error = %e, "falling back");
                     // What went wrong says more than a resolver that can't do it at all.
                     if last.is_none() || !matches!(e, Error::Unsupported { .. }) {
                         last = Some(e);

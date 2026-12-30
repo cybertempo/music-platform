@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.16, 2026-12-30. Changes to this file go through a pull request and bump the version.
+Status: draft v0.17, 2026-12-30. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -69,11 +69,12 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | Stream | Contents |
 | --- | --- |
 | `playback` | status (idle, loading, buffering, playing, paused, ended, error), current entry ID, track, position ms + sampled-at time, duration ms, volume (0–100, app volume only), output route name, error code |
+| `playbackTrouble` | the song that broke and what the app is doing about it, or null: state (reconnecting, waiting for a connection, waiting for the provider, failed), attempt of attempts, next try at, error code, title and detail ready to show, actions that help (retry, skip, rescan, details), report ID |
 | `queue` | revision, entries (entry ID, track, origin: manual, radio, linked, fallback; pinned flag; recommendation reason if any: reason code, short text, source, algorithm version), current index, repeat (off, one, all, count N), shuffle (off, tracks, albums), end behaviour (stop, continue radio, play fallback playlist + its playlist ID), temporary flag (true while "Play temporarily" holds the previous queue), point (the entry the queue stops after or loops up to, if any), linked playlists that play after it, in order (link ID, playlist ID, title, artwork, track count if known) |
 | `outputs` | available outputs (ID, name, kind: speaker, headphones, Bluetooth, USB, HDMI, cast receiver), selected output, per-output EQ profile name |
 | `playbackModes` | crossfade seconds (0 = off), gapless same-album on/off, loudness normalisation on/off, hold-to-preview available, and per effect (crossfade, Lift, Pulse, EQ, normalisation) whether this backend and output support it, with a reason when not (M4 effects: `unsupported` until M4) |
 | `linkedTracks` | rules: rule ID, track A, track B (B always follows A); rejected cycles come back as `invalid` |
-| `notices` | short-lived messages with an optional Undo: notice ID, kind (info, undo, warning, error), text code, related IDs, expires-at |
+| `notices` | short-lived messages with an optional Undo: notice ID, kind (info, undo, warning, error), text code, related IDs, expires-at. A song passed over because it can't play is a warning that names it, with its track ID as the related ID |
 
 ### Discovery and search
 
@@ -172,7 +173,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | --- | --- |
 | `sources` | per source: browsing up/down, audio up/down, reason when down (offline, rate limited, `blocked_by_provider`: the provider is asking this network to prove it isn't a bot, extractor outdated, server unreachable), retry-after if known, short status message, and whether saved, local and Navidrome music still play (they do) |
 | `session` | private mode on/off and which outside requests still happen, mix ratio (familiar %), sleep timer (remaining, mode, fade-out) |
-| `connectivity` | online, offline, or limited (network up but a source unreachable); last change time |
+| `connectivity` | online, offline (the device certainly has no network; unknown counts as online), or limited (network up but a source unreachable); last change time |
 | `settings` | script display (original, original + romanized, romanized), translation language, crash reports (opt-in, off by default), scrobbling summary, Discord status (desktop, later), startup behaviour, language of the app |
 | `scrobbling` | services (Last.fm, ListenBrainz): connected, on/off (off by default), pending count; nothing queued in private mode (M2b) |
 | `appUpdate` | current version, channel (beta, stable), available version + notes, state (up to date, available, downloading, ready, failed + reason) |
@@ -182,6 +183,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `plugins` | compiled modules: module ID, name, kind (source, recipe, filter), version, declared capabilities, on/off |
 | `backups` | last export (time, label), restore state (idle, reading, needs credentials for servers, done, failed + reason) (M2b) |
 | `diagnostics` | per device and source: status checks with pass/fail and redacted detail (after core passes) |
+| `reports` | the Diagnostics page: reports, newest first (report ID, category crash, playback, recovered or problem, when, how often, title, summary, facts, timeline, technical facts, crash trace), system information, space used and allowed. Never holds sign-in data, stream links, cookies or file names, and is never sent anywhere |
 | `uiPrefs` | key-value store owned by the UI (skin, layout, bottom-bar order, panel sizes); the engine stores but never reads it |
 
 `TrackView`: track ID, title, romanized title (optional), artists (each: artist ID, name, romanized name optional), album (album ID optional, title), artwork handle, duration ms,
@@ -232,7 +234,7 @@ work for any song shown, played or not; in an empty queue the first added song w
 | Devices (M5) | `startPairing`, `confirmPairing(code)`, `revokeDevice(deviceId)`, `controlDevice(deviceId or this)`, `handoff(deviceId)`, `castTo(receiverId)`, `stopCasting` |
 | Settings | `setScriptDisplay(mode)`, `setTranslationLanguage(code)`, `setCrashReports(on)`, `setAppLanguage(code)`, `setFeature(id, on)`, `setPluginEnabled(moduleId, on)`, `setUpdateChannel(beta, stable)`, `checkForUpdate`, `openUpdate`, `updateHelpers` (desktop), `openSystemSetting(batteryOptimisation, notifications, localFiles)` |
 | Backup (M2b) | `exportBackup()` (shell opens the save dialog), `restoreBackup()` (shell opens the picker; server passwords are asked again, never copied) |
-| Diagnostics | `runDiagnostics`, `exportDiagnostics()` (redacted; shell opens the save dialog) |
+| Diagnostics | `runDiagnostics` (send it when the page opens), `exportDiagnostics()` (redacted; copied on a phone, saved on a computer), `copyReport(reportId?)`, `exportReport(reportId?, text or json)` (shell opens the save dialog), `clearReports`, `setReportLimit(bytes)` |
 | Window (desktop) | `setWindowMode(normal, compact, alwaysOnTop)` |
 | UI prefs | `setUiPref(key, value)`, `removeUiPref(key)` |
 
@@ -374,7 +376,8 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Handoff | M5 | `handoff` | `handoff` |
 | Casting to known receivers | M5 | `devices`, `outputs` | `castTo`, `stopCasting` |
 | Sync status and history sync | M5 | `sync` | `setHistorySync` |
-| Diagnostics with redacted export | after core | `diagnostics` | Diagnostics |
+| Diagnostics with redacted export | M2b | `diagnostics`, `reports` | Diagnostics |
+| Recovery of a song that broke, by cause | M2b | `playbackTrouble`, `connectivity` | `resume` (try now), `next`, `rescanLocalFolder` |
 | Discord status (desktop) | later | `settings` | added with its row update |
 | Customizable bottom bar | later | `uiPrefs` | UI prefs (UI-only) |
 | Synchronized rooms, optional hub | later | reserved: `rooms`, `servers` kind hub | added before its milestone |

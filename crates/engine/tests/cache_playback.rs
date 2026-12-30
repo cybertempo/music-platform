@@ -397,3 +397,53 @@ async fn reaching_a_preloaded_song_does_not_look_it_up_again() {
         "no second lookup for the preloaded song"
     );
 }
+
+/// The player can't read a file although every byte arrived and was kept as sent. What was
+/// kept is thrown away and fetched again, once.
+#[tokio::test]
+async fn a_kept_file_the_player_cannot_read_is_fetched_again_once() {
+    let (url, origin) = start_origin(false).await;
+    let resolver = Arc::new(LocalResolver {
+        url,
+        len: origin.data.len() as u64,
+        query_mode: false,
+        resolves: AtomicUsize::new(0),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let env = HostEnv {
+        os: Os::Linux,
+        device_id: DeviceId("test".into()),
+        device_name: "test".into(),
+        data_dir: dir.path().join("data"),
+        cache_dir: dir.path().join("cache"),
+        music_root: dir.path().join("music"),
+        library_dirs: vec![],
+    };
+    std::fs::create_dir_all(&env.data_dir).unwrap();
+    let (engine, mut cmds) = Engine::new(env, Registry::new().with_resolver(resolver).unwrap());
+    let entry = engine.enqueue(vec![track("a")])[0];
+    engine.play_entry(entry, 0).await.unwrap();
+
+    let mut plays = async || {
+        loop {
+            if let Some(PlayerCommand::Load { location, .. }) = cmds.0.recv().await {
+                let StreamLocation::Proxied { url, .. } = location else {
+                    panic!("not cached")
+                };
+                let body = reqwest::get(url).await.unwrap().bytes().await.unwrap();
+                assert_eq!(body, origin.data);
+                return origin.requests.load(Ordering::SeqCst);
+            }
+        }
+    };
+    let unreadable = || PlayerEvent::Error {
+        entry: Some(entry),
+        kind: PlayerErrorKind::Decode,
+        message: "Failed to recognize file format.".into(),
+    };
+    let first = plays().await;
+    engine.on_player_event(unreadable()).await.unwrap();
+    assert!(plays().await >= first + 11, "every chunk again");
+    engine.on_player_event(unreadable()).await.unwrap();
+    assert_eq!(engine.playback_state(), PlaybackState::Error);
+}

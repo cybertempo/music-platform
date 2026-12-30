@@ -585,6 +585,71 @@ typedef Notice = ({
   List<String> relatedIds,
   int expiresAt,
 });
+
+/// What the app is doing about a song that broke. `waitingForProvider`: the source asked
+/// for a pause. `failed`: it stopped trying.
+enum TroubleState {
+  reconnecting,
+  waitingForConnection,
+  waitingForProvider,
+  failed,
+}
+
+/// The buttons that make sense for a problem, most useful first. `rescan`: look for the
+/// song's file again (`rescanLocalFolder`). `details`: open `reportId`.
+enum TroubleAction { retry, skip, rescan, details }
+
+/// A song that broke, for the line under its title; null while there is nothing to say.
+/// `title` ("Reconnecting…") and `detail` are ready to show and never name a cause that
+/// isn't known. `attempt` of `attempts` is the try under way or waited for (0: none yet),
+/// at `nextTryAt` (ms since 1970). Once `failed`, `nextTryAt` is when the source wants
+/// to be asked again, if it said so. Never show this as a full-screen error: position,
+/// queue, shuffle and repeat are as they were.
+typedef PlaybackTrouble = ({
+  TroubleState state,
+  int attempt,
+  int attempts,
+  int? nextTryAt,
+  ErrorCode errorCode,
+  String title,
+  String detail,
+  List<TroubleAction> actions,
+  String? reportId,
+});
+
+/// `problem`: anything that is neither a crash nor about playing a song (library, lyrics,
+/// updates).
+enum ReportCategory { crash, playback, recovered, problem }
+
+typedef ReportFact = ({String label, String value});
+
+/// One thing that went wrong, ready to show. `at`: when it began; `count`: how often
+/// within minutes. `facts` are for everyone, `technical` and `trace` go under
+/// "Technical details". Facts that weren't measured say so.
+typedef DiagnosticReport = ({
+  String reportId,
+  ReportCategory category,
+  int at,
+  int count,
+  String title,
+  String summary,
+  List<ReportFact> facts,
+  List<({int at, String text})> timeline,
+  List<ReportFact> technical,
+  String? trace,
+});
+
+/// Newest first, at most 100 besides the crashes. `system`: app, engine, device and
+/// storage. Nothing here ever leaves the device by itself.
+typedef DiagnosticReports = ({
+  List<DiagnosticReport> reports,
+  List<ReportFact> system,
+  int usedBytes,
+  int limitBytes,
+});
+
+enum ReportFormat { text, json }
+
 typedef DownloadSettings = ({
   Quality quality,
   bool wifiOnly,
@@ -963,6 +1028,12 @@ abstract interface class AppApi {
   >
   get backups;
   Read<AvailabilityResult<List<({bool pass, String detail})>>> get diagnostics;
+
+  /// The song that broke and what is being done about it, or null.
+  Read<PlaybackTrouble?> get playbackTrouble;
+
+  /// The Diagnostics page. Send `runDiagnostics` when it opens.
+  Read<AvailabilityResult<DiagnosticReports>> get reports;
 
   Read<Playback> get playback;
   Read<QueueView> get queue;
@@ -1806,6 +1877,20 @@ abstract interface class Commands {
   Future<Reply> restoreBackup({required String commandId});
   Future<Reply> runDiagnostics({required String commandId});
   Future<Reply> exportDiagnostics({required String commandId});
+
+  /// Copies one report, or all with the system information, as text.
+  Future<Reply> copyReport({required String commandId, String? reportId});
+
+  /// Saves one report, or all, to a file the listener chooses.
+  Future<Reply> exportReport({
+    required String commandId,
+    required ReportFormat format,
+    String? reportId,
+  });
+  Future<Reply> clearReports({required String commandId});
+
+  /// How much space reports may take, 128 KB to 16 MB. The oldest go first.
+  Future<Reply> setReportLimit({required String commandId, required int bytes});
   Future<Reply> setWindowMode({
     required String commandId,
     required String mode,

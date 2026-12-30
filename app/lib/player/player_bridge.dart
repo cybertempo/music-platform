@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import '../src/rust/api/dto.dart';
 import '../src/rust/api/engine.dart';
@@ -10,9 +9,13 @@ import 'player_backend.dart';
 /// that is currently loaded. While one entry replaces another, the backend may still
 /// speak of the old one, so nothing is reported until the new one is open.
 class PlayerBridge {
-  PlayerBridge(this.backend);
+  PlayerBridge(this.backend, {this.onError});
 
   final PlayerBackend backend;
+
+  /// Runs before the engine hears of an error, which it answers by what the network is
+  /// like. Must not throw.
+  final Future<void> Function()? onError;
   BigInt? _entry;
 
   /// The engine's number for the Load that [_entry] came with; 0 while nothing is
@@ -114,28 +117,20 @@ class PlayerBridge {
         }(),
       BackendDuration(:final duration) when entry != null =>
         PlayerEventDto.duration(entryId: entry, durationMs: BigInt.from(duration.inMilliseconds)),
-      BackendError(:final message, :final forbidden, :final network) => PlayerEventDto.error(
+      BackendError(:final message, :final forbidden, :final network, :final unreadable) => PlayerEventDto.error(
           entryId: entry,
           kind: forbidden
               ? PlayerErrorKindDto.forbidden
               : network
                   ? PlayerErrorKindDto.network
-                  : PlayerErrorKindDto.other,
-          message: '$message [${await _connection()}]'),
+                  : unreadable
+                      ? PlayerErrorKindDto.decode
+                      : PlayerErrorKindDto.other,
+          message: message),
       _ => null,
     };
+    if (e is BackendError) await onError?.call();
     if (dto != null) await send(dto);
-  }
-
-  /// The kind of connection the phone or computer has now, by the names its network
-  /// cards go by (no permission needed). For the crash report.
-  static Future<String> _connection() async {
-    try {
-      final names = [for (final i in await NetworkInterface.list()) i.name];
-      return connectionKind(names);
-    } on Object {
-      return 'connection unknown';
-    }
   }
 
   bool _isNews(Duration position) {
@@ -150,20 +145,4 @@ class PlayerBridge {
     }
     await backend.dispose();
   }
-}
-
-/// `[wlan0, tun0]` → `Wi-Fi + VPN`
-String connectionKind(List<String> interfaces) {
-  final kinds = {
-    for (final n in interfaces)
-      if (n.startsWith('wlan'))
-        'Wi-Fi'
-      else if (n.startsWith('rmnet') || n.startsWith('ccmni'))
-        'mobile data'
-      else if (n.startsWith('tun') || n.startsWith('wg') || n.startsWith('ppp'))
-        'VPN'
-      else if (n != 'lo' && !n.startsWith('dummy'))
-        'other',
-  };
-  return kinds.isEmpty ? 'no connection' : kinds.join(' + ');
 }

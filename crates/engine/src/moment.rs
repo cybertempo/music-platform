@@ -477,7 +477,7 @@ impl Engine {
         if let Some(first) = first {
             // The mode is on either way: a song that won't play is announced by itself.
             if let Err(e) = self.play(first).await {
-                tracing::warn!(error = %e, "the moment's first song didn't play");
+                tracing::warn!(report = "step", error = %e, "the moment's first song didn't play");
             }
         }
         self.save_session();
@@ -527,7 +527,7 @@ impl Engine {
         } else if let Some(first) = first
             && let Err(e) = self.play(first).await
         {
-            tracing::warn!(error = %e, "the moment's first song didn't play");
+            tracing::warn!(report = "step", error = %e, "the moment's first song didn't play");
         }
         self.save_session();
         Ok(())

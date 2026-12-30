@@ -40,7 +40,7 @@ struct Registry {
     assets: HashMap<String, Arc<Asset>>,
     order: VecDeque<String>,
     /// Why the last stream was cut off, and when.
-    problem: Option<(std::time::Instant, String)>,
+    problem: Option<(std::time::Instant, Arc<CacheError>)>,
 }
 
 type Shared = Arc<Mutex<Registry>>;
@@ -105,10 +105,19 @@ impl Proxy {
 
     /// Why the last stream was cut off, if that was less than `within` ago. The player
     /// only sees its connection close.
-    pub fn recent_problem(&self, within: std::time::Duration) -> Option<String> {
+    pub fn recent_problem(&self, within: std::time::Duration) -> Option<Arc<CacheError>> {
         let reg = lock(&self.registry);
         let (at, why) = reg.problem.as_ref()?;
         (at.elapsed() < within).then(|| why.clone())
+    }
+
+    pub fn forget_problem(&self) {
+        lock(&self.registry).problem = None;
+    }
+
+    /// What the handle `token` serves.
+    pub fn asset(&self, token: &str) -> Option<Arc<Asset>> {
+        lock(&self.registry).assets.get(token).cloned()
     }
 
     pub fn open_handles(&self) -> usize {
@@ -218,12 +227,14 @@ async fn serve(
             };
             match read {
                 Ok(bytes) => Some((
-                    Ok::<Bytes, CacheError>(bytes),
+                    Ok::<Bytes, Arc<CacheError>>(bytes),
                     (asset, piece_end, stop, epoch, reg),
                 )),
                 Err(e) => {
-                    tracing::warn!(error = %e, "proxy read failed");
-                    lock(&reg).problem = Some((std::time::Instant::now(), e.to_string()));
+                    // What it means for the song is decided, and reported, by the engine.
+                    tracing::warn!(report = "step", error = %e, "reading the stream failed");
+                    let e = Arc::new(e);
+                    lock(&reg).problem = Some((std::time::Instant::now(), e.clone()));
                     Some((Err(e), (asset, stop, stop, epoch, reg)))
                 }
             }
