@@ -24,6 +24,12 @@ Widget _queueRow(BuildContext c, Luma l, QueueView q, int i) {
   final e = q.entries[i], t = e.track;
   final pos = i - q.currentIndex - 1;
   final current = pos < 0;
+  final point = l.supports(UiCapability.queuePoints) ? q.point : null;
+  final marked = point != null && point.entryId == e.entryId;
+  final looping =
+      point?.kind == QueuePointKind.loopTo &&
+      i <= q.entries.indexWhere((v) => v.entryId == point?.entryId);
+  void menu() => l.parts.songMenu(c, l, t, entry: e);
   final hint = current
       ? 'Now playing'
       : e.pinned
@@ -71,7 +77,12 @@ Widget _queueRow(BuildContext c, Luma l, QueueView q, int i) {
   ].join(' · ');
   final radius = BorderRadius.circular(c.tokens.radiusL);
   return Material(
-    color: c.colors.surfaceContainer,
+    color: looping
+        ? Color.alphaBlend(
+            c.colors.primary.withValues(alpha: .09),
+            c.colors.surfaceContainer,
+          )
+        : c.colors.surfaceContainer,
     borderRadius: radius,
     clipBehavior: Clip.antiAlias,
     child: Stack(
@@ -84,6 +95,8 @@ Widget _queueRow(BuildContext c, Luma l, QueueView q, int i) {
               children: [
                 Expanded(
                   child: InkWell(
+                    onLongPress: menu,
+                    onSecondaryTap: menu,
                     onTap: () => send(
                       c,
                       l.cmd.play(commandId: l.id, entryId: e.entryId),
@@ -116,7 +129,19 @@ Widget _queueRow(BuildContext c, Luma l, QueueView q, int i) {
                                   maxLines: c.large ? 2 : 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                if (hint != null)
+                                if (marked)
+                                  InkWell(
+                                    onTap: () => _setPoint(c, l, e, null),
+                                    child: Text(
+                                      point.kind == QueuePointKind.stopAfter
+                                          ? 'Stops here'
+                                          : 'Loops to here',
+                                      style: c.detail.copyWith(
+                                        color: c.colors.primary,
+                                      ),
+                                    ),
+                                  )
+                                else if (hint != null)
                                   Text(
                                     hint,
                                     style: c.detail.copyWith(
@@ -131,17 +156,19 @@ Widget _queueRow(BuildContext c, Luma l, QueueView q, int i) {
                     ),
                   ),
                 ),
-                Builder(
-                  builder: (anchor) => IconButton(
-                    tooltip: 'More options for ${t.title}',
-                    icon: const Icon(Icons.more_vert),
-                    onPressed: () => _queueOptions(anchor, l, e),
-                  ),
-                ),
+                if (t.liked) _heart(c),
+                _moreSong(l, t, entry: e),
               ],
             ),
           ),
         ),
+        if (marked)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Container(height: 2, color: c.colors.primary),
+          ),
         if (!current)
           Positioned(left: 0, top: 0, bottom: 0, width: 48, child: handle),
       ],
@@ -149,142 +176,63 @@ Widget _queueRow(BuildContext c, Luma l, QueueView q, int i) {
   );
 }
 
-enum _QueueAction { next, like, block, pin, details, remove }
-
-typedef _QueueOption = ({
-  _QueueAction action,
-  String name,
-  IconData icon,
-  String? hint,
-});
-
-List<_QueueOption> _queueOptionsFor(QueueView q, Entry e) {
-  final t = e.track;
-  _QueueOption option(
-    _QueueAction action,
-    String name,
-    IconData icon, [
-    String? hint,
-  ]) => (action: action, name: name, icon: icon, hint: hint);
-  return [
-    if (q.entries.indexWhere((v) => v.entryId == e.entryId) >
-        q.currentIndex + 1)
-      option(_QueueAction.next, 'Play next', Icons.playlist_play),
-    option(
-      _QueueAction.like,
-      t.liked ? 'Unlike' : 'Like',
-      t.liked ? Icons.favorite : Icons.favorite_border,
+void _setPoint(BuildContext c, Luma l, Entry entry, QueuePointKind? kind) {
+  final q = l.api.queue.current;
+  final index = q.entries.indexWhere((v) => v.entryId == entry.entryId);
+  if (index < 0 || index < q.currentIndex) return;
+  if (kind == null && q.point?.entryId != entry.entryId) return;
+  send(
+    c,
+    l.cmd.setQueuePoint(
+      commandId: l.id,
+      expectedRevision: q.revision,
+      point: kind == null ? null : (entryId: entry.entryId, kind: kind),
     ),
-    option(_QueueAction.block, "Don't recommend", Icons.not_interested),
-    option(
-      _QueueAction.pin,
-      e.pinned ? 'Unpin' : 'Pin',
-      Icons.push_pin_outlined,
-      e.pinned ? null : 'Stays when suggestions change',
-    ),
-    option(_QueueAction.details, 'Song details', Icons.info_outline),
-    option(
-      _QueueAction.remove,
-      'Remove from queue',
-      Icons.remove_circle_outline,
-    ),
-  ];
+  );
 }
 
-Future<void> _queueOptions(BuildContext c, Luma l, Entry entry) async {
-  final id = entry.entryId;
-  final t = entry.track;
-  final host = Scaffold.of(c).context;
-  final items = _queueOptionsFor(l.api.queue.current, entry);
-  final heading = Text(t.title, style: c.headline);
-  Widget tile(_QueueOption item, [VoidCallback? tap]) => ListTile(
-    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-    leading: Icon(item.icon),
-    title: Text(item.name),
-    subtitle: item.hint == null ? null : Text(item.hint!),
-    onTap: tap,
-  );
-  final _QueueAction? choice;
-  if (MediaQuery.sizeOf(c).width >= c.tokens.desktop) {
-    final box = c.findRenderObject()! as RenderBox;
-    final overlay =
-        Navigator.of(c).overlay!.context.findRenderObject()! as RenderBox;
-    choice = await showMenu<_QueueAction>(
-      context: c,
-      position: RelativeRect.fromRect(
-        box.localToGlobal(Offset.zero, ancestor: overlay) & box.size,
-        Offset.zero & overlay.size,
-      ),
-      items: [
-        PopupMenuItem(enabled: false, child: heading),
-        for (final item in items)
-          PopupMenuItem(
-            value: item.action,
-            padding: EdgeInsets.zero,
-            child: tile(item),
-          ),
-      ],
-    );
-  } else {
-    choice = await showModalBottomSheet<_QueueAction>(
-      context: c,
-      showDragHandle: true,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: heading,
-            ),
-            for (final item in items)
-              tile(item, () => Navigator.pop(ctx, item.action)),
-          ],
-        ),
-      ),
-    );
-  }
-  if (choice == null || !host.mounted) return;
+List<_Option> _queueOptionsFor(BuildContext c, Luma l, Entry e) {
   final q = l.api.queue.current;
-  final i = q.entries.indexWhere((e) => e.entryId == id);
-  if (i < 0) return;
-  final e = q.entries[i];
-  final rev = q.revision;
-  switch (choice) {
-    case _QueueAction.next:
-      if (i > q.currentIndex + 1) _moveBy(host, l, id, q.currentIndex + 1 - i);
-    case _QueueAction.like:
-      send(
-        host,
-        e.track.liked
-            ? l.cmd.unlike(commandId: l.id, trackId: t.trackId)
-            : l.cmd.like(commandId: l.id, trackId: t.trackId),
-      );
-    case _QueueAction.block:
-      if (await send(
-            host,
-            l.cmd.blockTrack(commandId: l.id, trackId: t.trackId),
-          ) &&
-          host.mounted)
-        notice(host, "Won't be suggested again");
-    case _QueueAction.pin:
-      send(
-        host,
-        l.cmd.pinEntry(
-          commandId: l.id,
-          entryId: id,
-          expectedRevision: rev,
-          on: !e.pinned,
+  final index = q.entries.indexWhere((v) => v.entryId == e.entryId);
+  final point = q.point?.entryId == e.entryId ? q.point?.kind : null;
+  final stop = point == QueuePointKind.stopAfter,
+      loop = point == QueuePointKind.loopTo;
+  return [
+    if (index > q.currentIndex + 1)
+      _Option('Play next', Icons.playlist_play, () {
+        final live = l.api.queue.current;
+        final i = live.entries.indexWhere((v) => v.entryId == e.entryId);
+        if (i > live.currentIndex + 1)
+          _confirm(
+            c,
+            l.cmd.move(
+              commandId: l.id,
+              entryId: e.entryId,
+              toIndex: live.currentIndex + 1,
+              expectedRevision: live.revision,
+            ),
+            'Plays next',
+          );
+      }),
+    if (l.supports(UiCapability.queuePoints)) ...[
+      _Option(
+        'Add after this…',
+        Icons.playlist_add,
+        () => _sheet(c, _QueuePicker(l, e.entryId)),
+      ),
+      if (index >= q.currentIndex) ...[
+        _Option(
+          stop ? "Don't stop here" : "Stop after this song",
+          Icons.stop_circle_outlined,
+          () => _setPoint(c, l, e, stop ? null : QueuePointKind.stopAfter),
         ),
-      );
-    case _QueueAction.details:
-      _sheet(host, songDetails(l, t));
-    case _QueueAction.remove:
-      send(
-        host,
-        l.cmd.remove(commandId: l.id, entryId: id, expectedRevision: rev),
-      );
-  }
+        _Option(
+          loop ? 'Stop looping' : 'Loop up to this song',
+          Icons.repeat,
+          () => _setPoint(c, l, e, loop ? null : QueuePointKind.loopTo),
+          'Plays the queue from the top to here, again and again',
+        ),
+      ],
+    ],
+  ];
 }

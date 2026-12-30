@@ -248,6 +248,7 @@ class _ShellState extends State<LumaShell> {
                       open(Slot.search),
                 },
           child: Scaffold(
+            bottomNavigationBar: _notices(l),
             body: SafeArea(
               child: _withWarning(
                 l,

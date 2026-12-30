@@ -30,6 +30,11 @@ part 'blocks/search_page.dart';
 part 'blocks/search_group.dart';
 part 'blocks/version_picker.dart';
 part 'blocks/queue_row.dart';
+part 'blocks/song_menu.dart';
+part 'blocks/playlist_picker.dart';
+part 'blocks/linked_playlists.dart';
+part 'blocks/queue_picker.dart';
+part 'blocks/notices.dart';
 part 'blocks/queue_page.dart';
 part 'blocks/end_control.dart';
 part 'layouts/layouts_helpers.dart';
@@ -107,6 +112,9 @@ String _commandId() => '${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
 /// Optional UI controls whose commands have no support read in the contract.
 /// Enable only when the hosting adapter implements the corresponding commands.
 enum UiCapability {
+  queuePoints,
+  linkedPlaylists,
+  dislikes,
   headphoneTuning,
   loudnessWarning,
   offlineExtras,
@@ -182,6 +190,9 @@ class Parts {
     this.transport = _transport,
     this.volume = _volume,
     this.seekBar = _seekBar,
+    this.songMenu = _showSongMenu,
+    this.playlistPicker = _playlistPicker,
+    this.linkedPlaylists = _linkedPlaylists,
     this.queueRow = _queueRow,
     this.searchGroup = _searchGroup,
     this.versionPicker = _versionPicker,
@@ -194,6 +205,10 @@ class Parts {
   final Widget Function(BuildContext, Luma, Playback) transport;
   final Widget Function(BuildContext, Luma, Playback) volume;
   final Widget Function(BuildContext, Luma, Playback) seekBar;
+  final Future<void> Function(BuildContext, Luma, TrackView, {Entry? entry})
+  songMenu;
+  final Widget Function(Luma, TrackView) playlistPicker;
+  final Widget Function(BuildContext, Luma, QueueView) linkedPlaylists;
   final Widget Function(BuildContext, Luma, QueueView, int) queueRow;
   final Widget Function(BuildContext, Luma, SearchGroup) searchGroup;
   final Widget Function(BuildContext, Luma, TrackView, VersionKind)

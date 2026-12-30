@@ -1518,6 +1518,12 @@ class FakeAppApi implements AppApi {
   @override
   Read<Set<String>> get dislikedTracks => _disliked;
   final _blockedTracks = <String>{};
+  void _publishBlocks() => _blocks.emit(
+    Supported([
+      for (final id in _blockedTracks)
+        (target: id, blockId: 'block-$id', createdAt: 0),
+    ]),
+  );
   final _deleted = <String, Playlist>{};
   final _pinned = {'drive'};
   final _manual = {'t2'};
@@ -2391,6 +2397,12 @@ class _Commands implements Commands {
     return unsupported;
   }
 
+  void _publishAdded(List<Entry> rows) {
+    final first = q.entries.isEmpty && rows.isNotEmpty;
+    f._edit(rows, index: first ? 0 : null);
+    if (first) f._state(Status.paused, entry: rows.first, ms: 0);
+  }
+
   @override
   Future<Reply> playNext({
     required String commandId,
@@ -2402,7 +2414,7 @@ class _Commands implements Commands {
       if (t == null) return invalid;
       f._pick(t);
       rows.insert(q.currentIndex + 1, f._make(t));
-      f._edit(rows);
+      _publishAdded(rows);
       return ack;
     });
   }
@@ -2422,7 +2434,7 @@ class _Commands implements Commands {
       for (final t in rows.skip(q.entries.length)) {
         f._pick(t.track);
       }
-      f._edit(rows);
+      _publishAdded(rows);
       return ack;
     });
   }
@@ -2438,7 +2450,7 @@ class _Commands implements Commands {
       if (at == 0) return const Rejected(ErrorCode.not_found);
     }
     rows.insertAll(at, [for (final t in songs) f._make(t)]);
-    f._edit(rows);
+    _publishAdded(rows);
     return ack;
   }
 
@@ -4395,6 +4407,7 @@ class _Commands implements Commands {
   }) async {
     if (track(trackId) == null) return invalid;
     f._blockedTracks.add(trackId);
+    f._publishBlocks();
     f._unsuggest(trackId);
     return Ack(createdId: 'block-$trackId');
   }
@@ -4404,9 +4417,10 @@ class _Commands implements Commands {
     required String commandId,
     required String blockId,
   }) async {
-    return f._blockedTracks.remove(blockId.replaceFirst('block-', ''))
-        ? ack
-        : const Rejected(ErrorCode.not_found);
+    if (!f._blockedTracks.remove(blockId.replaceFirst('block-', '')))
+      return const Rejected(ErrorCode.not_found);
+    f._publishBlocks();
+    return ack;
   }
 
   @override

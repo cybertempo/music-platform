@@ -10,6 +10,9 @@ void main() {
       'headphone_tuning': UiCapability.headphoneTuning,
       'loudness_warning': UiCapability.loudnessWarning,
       'recommendations': UiCapability.mixRatio,
+      'queue_points': UiCapability.queuePoints,
+      'linked_playlists': UiCapability.linkedPlaylists,
+      'dislikes': UiCapability.dislikes,
       'playlists': UiCapability.createPlaylist,
     };
     // The IDs must be the build's own, or the screens would never show.
