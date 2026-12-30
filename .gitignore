@@ -5,3 +5,27 @@ build/
 .DS_Store
 .idea/
 *.iml
+
+# Local signing, access, deployment and device data
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+key.properties
+local.properties
+.vercel/
+cookies.txt
+*.har
+*.apk
+*.aab
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
+*.log

@@ -1,0 +1,21 @@
+Xendale
+Copyright the Xendale contributors
+SPDX-License-Identifier: GPL-3.0-only
+
+The licence is included in GPL-3.0.txt. This software comes without
+warranty to the extent permitted by law. Source and build instructions
+are available at https://github.com/cybertempo/xendale. Choose the tag
+matching the version shown in the app.
+
+Xendale uses the following GPLv3 components.
+
+RustyPipe 0.11.4, ThetaDev and contributors
+https://crates.io/crates/rustypipe/0.11.4
+https://codeberg.org/ThetaDev/rustypipe
+
+NewPipeExtractor v0.27.1, Team NewPipe and contributors (Android)
+https://github.com/TeamNewPipe/NewPipeExtractor/tree/v0.27.1
+
+The font licences are in the accompanying OFL files. Icon notices are
+in NOTICES.txt. Flutter also generates notices for package dependencies.
+These licences do not grant rights to music or other third-party content.
