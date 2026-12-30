@@ -341,6 +341,28 @@ class Updater {
 
   Directory get _dir => Directory('${cacheDir.path}/updates');
 
+  /// At start: deletes the package this version was installed from, which Android leaves
+  /// behind. A newer one from the last day stays: its installer may still be open.
+  void clearInstalled() {
+    try {
+      if (!_dir.existsSync()) return;
+      final mine = Version.tryParse(current);
+      final dayAgo = DateTime.now().subtract(const Duration(days: 1));
+      for (final f in _dir.listSync().whereType<File>()) {
+        final name = RegExp(r'update-(.+)-\d+\.apk$').firstMatch(f.path);
+        final version = Version.tryParse(name?.group(1) ?? '');
+        final pending =
+            mine != null &&
+            version != null &&
+            version > mine &&
+            f.lastModifiedSync().isAfter(dayAgo);
+        if (!pending) f.deleteSync();
+      }
+    } on FileSystemException {
+      // Only tidying up: tried again next time.
+    }
+  }
+
   /// Deletes what was downloaded.
   void _discard() {
     _staged = null;

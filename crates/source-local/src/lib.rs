@@ -514,6 +514,33 @@ fn read_track(
     Ok((track, lyrics))
 }
 
+/// Deletes the covers of songs that are gone or were edited (their ID changed). One
+/// written after `started` may belong to a file that changed during the scan.
+fn drop_old_covers(art_dir: &Path, index: &Index, started: std::time::SystemTime) {
+    let wanted: std::collections::HashSet<PathBuf> = index
+        .entries
+        .values()
+        .flat_map(|e| &e.track.artwork)
+        .filter_map(|a| a.url.strip_prefix("file://").map(PathBuf::from))
+        .collect();
+    let Ok(files) = std::fs::read_dir(art_dir) else {
+        return;
+    };
+    for f in files.filter_map(std::result::Result::ok) {
+        let ours = f
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with("local-"));
+        let old = f
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|m| m < started);
+        if ours && old && !wanted.contains(&f.path()) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
 fn scan(
     source: &SourceId,
     roots: &[PathBuf],
@@ -521,6 +548,7 @@ fn scan(
     art_dir: &Path,
     progress: &Progress,
 ) -> (Index, ScanReport, HashMap<PathBuf, FolderStats>) {
+    let started = std::time::SystemTime::now();
     let mut index = Index::default();
     let mut report = ScanReport::default();
     let mut stats: HashMap<PathBuf, FolderStats> = HashMap::new();
@@ -572,6 +600,10 @@ fn scan(
         }
     }
     report.tracks = index.order.len();
+    // A folder that isn't there now, or a file that can't be read, may be back later.
+    if report.missing_roots == 0 && report.unreadable == 0 {
+        drop_old_covers(art_dir, &index, started);
+    }
     (index, report, stats)
 }
 
@@ -775,6 +807,29 @@ mod tests {
             music,
             art,
         }
+    }
+
+    #[tokio::test]
+    async fn covers_of_removed_songs_go_unless_a_folder_is_missing() {
+        let f = fixture();
+        std::fs::remove_file(f.music.join("broken.mp3")).unwrap();
+        let gone = f.music.join("Film songs");
+        let src = LocalSource::new(vec![f.music.clone(), gone.clone()], f.art.clone()).unwrap();
+        src.rescan().await.unwrap();
+        let covers = || f.art.read_dir().unwrap().count();
+        let all = covers();
+        assert!(all > 1);
+        std::fs::write(f.art.join("other.jpg"), b"not ours").unwrap();
+        // File times can be coarse.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        std::fs::remove_dir_all(&gone).unwrap();
+        src.rescan().await.unwrap();
+        assert_eq!(covers(), all + 1, "the folder may come back");
+
+        let src = LocalSource::new(vec![f.music.clone()], f.art.clone()).unwrap();
+        src.rescan().await.unwrap();
+        assert_eq!(covers(), all, "one cover went, the other file stays");
     }
 
     #[tokio::test]

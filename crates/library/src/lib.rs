@@ -13,6 +13,7 @@
 mod dislikes;
 mod followed;
 mod schema;
+mod tidy;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};

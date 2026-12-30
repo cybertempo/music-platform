@@ -236,6 +236,7 @@ impl Engine {
         }
         // Songs played in earlier runs may have left the cache over its limit.
         engine.inner.media.prune_soon();
+        engine.tidy_library_soon();
         if let Some(e) = problem {
             *lock(&engine.inner.library_problem) = Some(e.to_string());
             engine.emit(EngineEvent::Warning {
@@ -742,6 +743,17 @@ impl Engine {
             file.set_extension(ext);
         }
         file
+    }
+
+    /// Drops the oldest stored details of songs and artists the listener never chose, in
+    /// the background, so the library doesn't grow for ever.
+    fn tidy_library_soon(&self) {
+        let me = self.clone();
+        runtime::handle().spawn_blocking(move || match me.library().tidy() {
+            Ok(0) => {}
+            Ok(rows) => tracing::info!(rows, "cleared old song details"),
+            Err(e) => tracing::warn!(error = %e, "couldn't clear old song details"),
+        });
     }
 
     /// Sets how many bytes of streamed songs are kept for quick replays, and trims
