@@ -99,6 +99,10 @@ Uint8List? hearingBeep() => RustLib.instance.api.crateApiTuningHearingBeep();
 void hearingAnswer({required bool heard}) =>
     RustLib.instance.api.crateApiTuningHearingAnswer(heard: heard);
 
+/// The phone's volume changed during the check: back to setting it.
+void hearingVolumeChanged() =>
+    RustLib.instance.api.crateApiTuningHearingVolumeChanged();
+
 void hearingCancel() => RustLib.instance.api.crateApiTuningHearingCancel();
 
 void hearingSetEnabled({required bool on_}) =>
@@ -185,6 +189,18 @@ class HearingDto {
   /// Pitches done while a check runs; `None` when none does.
   final int? step;
   final int steps;
+
+  /// Which beep of this pitch is asked about, from 1; 0 when none is.
+  final int beep;
+
+  /// How far the check is, from 0 to 1. Every answer moves it.
+  final double progress;
+
+  /// The listener is still setting the phone's volume, before the first question.
+  final bool settingVolume;
+
+  /// It has to be set again because it changed during the check.
+  final bool volumeChanged;
   final bool rightEar;
 
   /// How the last check ended: whether it changes the sound, or what went wrong.
@@ -197,6 +213,10 @@ class HearingDto {
     required this.enabled,
     this.step,
     required this.steps,
+    required this.beep,
+    required this.progress,
+    required this.settingVolume,
+    required this.volumeChanged,
     required this.rightEar,
     this.lastHelps,
     required this.largeDifference,
@@ -209,6 +229,10 @@ class HearingDto {
       enabled.hashCode ^
       step.hashCode ^
       steps.hashCode ^
+      beep.hashCode ^
+      progress.hashCode ^
+      settingVolume.hashCode ^
+      volumeChanged.hashCode ^
       rightEar.hashCode ^
       lastHelps.hashCode ^
       largeDifference.hashCode ^
@@ -223,6 +247,10 @@ class HearingDto {
           enabled == other.enabled &&
           step == other.step &&
           steps == other.steps &&
+          beep == other.beep &&
+          progress == other.progress &&
+          settingVolume == other.settingVolume &&
+          volumeChanged == other.volumeChanged &&
           rightEar == other.rightEar &&
           lastHelps == other.lastHelps &&
           largeDifference == other.largeDifference &&

@@ -329,7 +329,24 @@ void main() {
       await c.answerHearingCheck(commandId: '0', heard: true),
       isA<Rejected>(),
     );
+    f.hearingBeeps = 3;
+    f.hearingVolumeStep = true;
     await c.startHearingCheck(commandId: '1');
+    await c.answerHearingCheck(commandId: '1v', heard: false);
+    expect(f.hearing.current.settingVolume, isTrue);
+    await c.answerHearingCheck(commandId: '1w', heard: true);
+    expect(f.hearing.current.settingVolume, isFalse);
+    f.interruptTest();
+    expect(f.testInterrupted.current, isTrue);
+    await c.replayHearingBeep(commandId: '1i');
+    expect(f.testInterrupted.current, isFalse);
+    f.changeHearingVolume();
+    expect(f.hearing.current.volumeChanged, isTrue);
+    await c.answerHearingCheck(commandId: '1x', heard: true);
+    await c.answerHearingCheck(commandId: '1a', heard: false);
+    expect(f.hearing.current.step, 0);
+    expect(f.hearing.current.beep, 2);
+    expect(f.hearing.current.progress, greaterThan(0));
     while (f.hearing.current.step != null) {
       await c.answerHearingCheck(commandId: '2', heard: true);
     }
