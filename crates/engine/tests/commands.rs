@@ -571,3 +571,39 @@ async fn the_tapped_place_plays_even_if_its_song_is_there_twice() {
     let q = e.queue_snapshot();
     assert_eq!(q.current, Some(q.entries[0].id));
 }
+
+#[tokio::test]
+async fn a_file_on_the_device_shares_the_like_of_its_song() {
+    let (e, _c) = engine();
+    let by = |mut t: Track| {
+        t.artists = vec![ArtistRef {
+            id: None,
+            name: "Drake".into(),
+        }];
+        t
+    };
+    // Known to the app only through its source, as a song in the music folders is.
+    let file = id("good:file");
+    let streamed = Track {
+        title: "file".into(),
+        ..by(track("down", "stream"))
+    };
+    e.library().like(&streamed).unwrap();
+    assert!(
+        e.liked_among(std::slice::from_ref(&file))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    e.remember(&[by(track("good", "file"))]);
+    let shown = [file.clone(), id("good:other"), id("gone:x")];
+    let liked = e.liked_among(&shown).await.unwrap();
+    assert_eq!(liked, shown[..1]);
+    e.unlike(&file).await.unwrap();
+    assert!(e.library().liked().unwrap().is_empty());
+
+    // Liked itself, and never played.
+    e.like(&id("good:own")).await.unwrap();
+    let own = [id("good:own")];
+    assert_eq!(e.liked_among(&own).await.unwrap(), own);
+}

@@ -120,14 +120,17 @@ struct Title {
     name: String,
     /// What kind of take it is. Empty for the song itself.
     take: String,
+    /// The take in full ("live at wembley"), and "clean" for a censored one.
+    recording: String,
     /// The film it is from, if the title says.
     film: Option<String>,
 }
 
 #[derive(Debug, Clone)]
-struct Version {
+pub(crate) struct Version {
     take: String,
-    film: Option<String>,
+    pub recording: String,
+    pub film: Option<String>,
     artist_ids: HashSet<ArtistId>,
     artist_names: HashSet<String>,
 }
@@ -168,14 +171,16 @@ impl Versions {
     }
 }
 
-fn recording(t: &Track) -> Option<String> {
+pub(crate) fn recording(t: &Track) -> Option<String> {
     let code: String = (t.isrc.as_deref()?.chars())
         .filter(char::is_ascii_alphanumeric)
         .collect();
     (code.len() == 12).then(|| code.to_ascii_uppercase())
 }
 
-fn version(t: &Track) -> Option<(String, Version)> {
+/// The song's name, plain, and which version of it this is. `None` if the title can't tell
+/// songs apart.
+pub(crate) fn version(t: &Track) -> Option<(String, Version)> {
     let mut names = HashSet::new();
     for a in &t.artists {
         let whole = a.name.strip_suffix(" - Topic").unwrap_or(&a.name);
@@ -189,6 +194,7 @@ fn version(t: &Track) -> Option<(String, Version)> {
     }
     let v = Version {
         take: title.take,
+        recording: title.recording,
         film: title.film,
         artist_ids: t.artists.iter().filter_map(|a| a.id.clone()).collect(),
         artist_names: names,
@@ -197,7 +203,7 @@ fn version(t: &Track) -> Option<(String, Version)> {
 }
 
 /// "A, B & C feat. D" is four artists.
-fn each_artist(line: &str) -> Vec<String> {
+pub(crate) fn each_artist(line: &str) -> Vec<String> {
     let mut out = vec![String::new()];
     for part in line.split_inclusive([',', '&', ';', '/']) {
         let ends = part.ends_with([',', '&', ';', '/']);
@@ -222,6 +228,7 @@ fn read_title(raw: &str, artists: &HashSet<String>) -> Title {
     let mut found = Title {
         name: String::new(),
         take: String::new(),
+        recording: String::new(),
         film: None,
     };
     let (outside, brackets) = split_brackets(raw);
@@ -279,6 +286,9 @@ impl Title {
         if words.iter().all(|w| UPLOAD.contains(w) || year(w))
             && words.iter().any(|w| UPLOAD_SURE.contains(w))
         {
+            if words.contains(&"clean") {
+                self.recording.push_str(" clean");
+            }
             return true;
         }
         // "Live at Wembley", "Kygo Remix", "Slowed + Reverb", "Radio Edit".
@@ -294,6 +304,8 @@ impl Title {
             // Every concert is "live", but each remix is its own.
             self.take
                 .push_str(if *first == "live" { "live" } else { &text });
+            self.recording.push(' ');
+            self.recording.push_str(&text);
             return true;
         }
         false
@@ -331,7 +343,7 @@ fn split_brackets(s: &str) -> (String, Vec<String>) {
 }
 
 /// Lower case, without punctuation. Marks inside words of Indian and other scripts stay.
-fn plain(s: &str) -> String {
+pub(crate) fn plain(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         match c {
