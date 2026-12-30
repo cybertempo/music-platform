@@ -82,7 +82,7 @@ If the saved value can't be read, music starts at 30%. The code is `app/lib/play
 anything automatic can only set a share of the chosen volume.
 
 The hearing check's beeps are separate from the music volume, because the check needs known levels. They
-will get a fixed limit of their own, about 85 dB by estimate. That comes with the new hearing check.
+have a fixed limit of their own, about 85 dB by estimate. That is in the new hearing check, merged for 0.1.4.
 
 ## Ban and less like this are different
 

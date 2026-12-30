@@ -91,7 +91,7 @@ app, it shows the queue and song you left, paused.
 
 ## The queue
 
-Open **Queue** to see what plays next. The menu beside each song can pin it, move it up or down, or
+Open **Queue** to see what plays next. **(next update)** Swipe a song to the right to remove it. The menu beside each song can pin it, move it up or down, or
 remove it. A pinned song is protected when automatic songs are refreshed.
 
 Each queue row has one dot on the left to drag it, and three dots on the right for a menu. The menu can add a song or playlist after it, stop or loop the queue up to it without deleting the rest, add it to a playlist, like it, dislike it, or leave it out of automatic songs. A message after an action can cover the bottom tabs for a few seconds.
@@ -166,18 +166,19 @@ Tips:
 - Hold **Original** to compare. Both sides play equally loud, so louder doesn't win by accident.
 - Set the equalizer in your earbuds' own app to neutral, or the two will add up.
 - Noise cancelling changes the sound, so *Off*, *On* and *Transparency* each keep their own tuning.
+- **(next update)** The earbud mode buttons go away. There is one tuning per device.
 - If a Bluetooth or USB device is really a speaker, turn on **This is a speaker**.
 
 Tuning changes the balance of bass, voices and treble. It can't change how wide the sound feels or
 how well noise is blocked.
 
 **Interruptions.** The hearing check doesn't stop for calls, alarms or unplugged headphones. If
-one happens during it, cancel the check and start again. In the listening test, wait until a
+one happens during it, cancel the check and start again. **(next update)** The new hearing check stops for them and waits until you continue. In the listening test, wait until a
 navigation prompt has ended before you answer.
 
 **Hearing check.** This optional check plays quiet beeps and gives a clearly weaker ear a little
 help. It is not a medical test. It can seem stuck on "Step 1 of 8" and then close. That is a fault in the
-app, not your hearing. A corrected version is being prepared.
+app, not your hearing. A corrected version is in the next update.
 
 ## Loud-volume warning
 

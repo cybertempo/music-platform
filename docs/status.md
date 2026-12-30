@@ -65,8 +65,8 @@
 |---|---|
 | Headphone tuning and blind listening test | Released |
 | Loud-volume warning | Released |
-| Hearing check | Released, with known faults: it can close early, and it doesn't stop for calls |
-| [Hearing check that sets the volume first](https://github.com/cybertempo/xendale/pull/69) | In review |
+| Hearing check | Released, with known faults: it can close early, and it doesn't stop for calls. Replaced by the new check, merged for 0.1.4. |
+| [Hearing check that sets the volume first, and stops for calls](https://github.com/cybertempo/xendale/pull/69) | Merged for 0.1.4 |
 | [Ten-band equalizer](https://github.com/cybertempo/xendale/pull/68) | Engine ready, for 0.1.4. The screen isn't built yet. |
 | Waves (working name): slowly raises and lowers the music, never above your own volume | Planned. The contract calls it `pulse`. |
 | Matching songs to your step pace | Planned |
@@ -93,14 +93,13 @@ Not released yet:
 
 - Saved songs as normal files in `Music/Xendale`. Downloads wait for their turn after this.
 - For 0.1.4: Downloads moves into Library and loses its own tab. "Don't recommend" becomes "Ban", with a list of banned songs. "Dislike" becomes "less like this": the song and similar ones come up less often, but can still appear. A banned song is never picked by the app.
+- For 0.1.4: the earbud mode buttons go away, with one tuning per device. The equalizer gets genre presets and several named tunings.
+- For 0.1.4: Moment mode is an icon in the song view, not a Home tile. Swiping a queue song to the right removes it.
 - [Ten-band equalizer](https://github.com/cybertempo/xendale/pull/68) is merged for 0.1.4, but its screen isn't built yet.
 
 In review, not released:
 
 - [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/xendale/pull/75).
-- [Hearing check that sets the volume first](https://github.com/cybertempo/xendale/pull/69). The new hearing check
-  also limits how loud its beeps can be, and both headphone tests stop for calls, alarms and unplugged
-  headphones until the listener continues.
 
 Also planned: an audit of the app on Android, on an emulator and with a short manual checklist on a phone.
 
@@ -121,8 +120,9 @@ Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 - The app has closed by itself at least once, in native code, on 0.1.0. 0.1.2 and 0.1.3 include a fix for the
   likely cause, which hasn't been tried on a phone.
 - When the app skips a song that can't be played, it doesn't say so on the screen.
-- The hearing check can seem stuck on "Step 1 of 8" and then close. A fix is in review.
-- The hearing check doesn't stop for calls, alarms or unplugged headphones, so a beep can still play.
+- The hearing check can seem stuck on "Step 1 of 8" and then close. The new hearing check, merged for 0.1.4, fixes this.
+- The hearing check doesn't stop for calls, alarms or unplugged headphones, so a beep can still play. The
+  new hearing check, merged for 0.1.4, stops for both headphone tests.
   The listening test pauses for a call, but goes on while a navigation prompt lowers the sound, which
   can spoil an answer.
 
