@@ -13,6 +13,8 @@ use crate::open_files::Reservation;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
+    #[error("transfer paused by save policy")]
+    SavePaused,
     #[error(transparent)]
     Fetch(#[from] FetchError),
     /// The refreshed source is a different file; the partial copy was discarded.
@@ -430,7 +432,7 @@ impl Asset {
         }
         let (first, last) = (offset / chunk, (end - 1) / chunk);
         for i in first..=last {
-            self.ensure_chunk(i as usize).await?;
+            self.ensure_chunk(i as usize, &|| true).await?;
         }
         let mut all = bytes::BytesMut::new();
         for i in first..=last {
@@ -560,7 +562,7 @@ impl Asset {
         }
         let this = Arc::clone(self);
         tokio::spawn(async move {
-            if let Err(e) = this.ensure_chunk(0).await {
+            if let Err(e) = this.ensure_chunk(0, &|| true).await {
                 tracing::debug!(error = %e, "background chunk 0 failed; the next read retries");
             }
         });
@@ -585,8 +587,17 @@ impl Asset {
     /// Fills every missing chunk, checks each one on disk and publishes the file
     /// atomically. Returns the published path.
     pub async fn save(&self) -> Result<PathBuf, CacheError> {
+        self.save_while(|| true).await
+    }
+
+    /// Check the caller's transfer policy before each network request, including
+    /// retries. A shared playback request remains independent of this save.
+    pub async fn save_while(
+        &self,
+        allowed: impl Fn() -> bool + Sync,
+    ) -> Result<PathBuf, CacheError> {
         for _ in 0..=REPAIRS {
-            if let Some(path) = self.try_save().await? {
+            if let Some(path) = self.try_save(&allowed).await? {
                 return Ok(path);
             }
         }
@@ -594,10 +605,13 @@ impl Asset {
     }
 
     /// `None` if something on disk wasn't right. The next try fetches that again.
-    async fn try_save(&self) -> Result<Option<PathBuf>, CacheError> {
+    async fn try_save(
+        &self,
+        allowed: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<PathBuf>, CacheError> {
         let n = self.state.lock().await.meta.done.len();
         for i in 0..n {
-            self.ensure_chunk(i).await?;
+            self.ensure_chunk(i, allowed).await?;
         }
         let fin = final_path(&self.cfg);
         let (published, chunk_bytes, len, epoch) = {
@@ -683,7 +697,11 @@ impl Asset {
         Ok(())
     }
 
-    async fn ensure_chunk(&self, i: usize) -> Result<(), CacheError> {
+    async fn ensure_chunk(
+        &self,
+        i: usize,
+        allowed: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), CacheError> {
         let lock = {
             let n = self.state.lock().await.meta.done.len();
             if i >= n {
@@ -715,9 +733,12 @@ impl Asset {
             }
             (start, end, s.fetcher.clone(), s.epoch)
         };
+        if !allowed() {
+            return Err(CacheError::SavePaused);
+        }
         let bytes = match fetcher.fetch(start, end).await {
             Ok(b) => b,
-            Err(FetchError::Expired) => self.refresh_and_fetch(start, end).await?,
+            Err(FetchError::Expired) => self.refresh_and_fetch(start, end, allowed).await?,
             Err(e) => return Err(e.into()),
         };
         if bytes.len() as u64 != end - start + 1 {
@@ -813,7 +834,15 @@ impl Asset {
 
     /// Refreshes the source once. A different identity restarts the partial file;
     /// a second refusal stops.
-    async fn refresh_and_fetch(&self, start: u64, end: u64) -> Result<Bytes, CacheError> {
+    async fn refresh_and_fetch(
+        &self,
+        start: u64,
+        end: u64,
+        allowed: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Bytes, CacheError> {
+        if !allowed() {
+            return Err(CacheError::SavePaused);
+        }
         let (identity, fetcher) = self.source.open().await?;
         {
             let mut s = self.state.lock().await;
@@ -838,6 +867,9 @@ impl Asset {
                 return Err(CacheError::IdentityChanged);
             }
             s.fetcher = fetcher.clone();
+        }
+        if !allowed() {
+            return Err(CacheError::SavePaused);
         }
         match fetcher.fetch(start, end).await {
             Ok(b) => Ok(b),
