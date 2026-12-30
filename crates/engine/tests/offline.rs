@@ -175,9 +175,23 @@ async fn a_missing_or_damaged_saved_file_is_not_used() {
     engine.remember(&[track("a")]);
     let saved = engine.save(&track("a").id).await.unwrap();
 
-    // Cut short (a damaged copy): playback goes back to streaming.
+    // Cut short (a damaged copy): the whole one in the cache plays.
     std::fs::write(&saved, b"short").unwrap();
     let ids = engine.enqueue(vec![track("a")]);
+    engine.play_entry(ids[0], 0).await.unwrap();
+    match next_load(&mut cmds).await {
+        PlayerCommand::Load {
+            location: StreamLocation::File { path },
+            ..
+        } => {
+            assert_ne!(path, saved);
+            assert_eq!(std::fs::read(path).unwrap(), audio());
+        }
+        other => panic!("expected the cached copy, got {other:?}"),
+    }
+
+    // Without that one too, it is streamed again.
+    std::fs::remove_dir_all(dir.path().join("cache")).unwrap();
     engine.play_entry(ids[0], 0).await.unwrap();
     match next_load(&mut cmds).await {
         PlayerCommand::Load {

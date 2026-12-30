@@ -154,13 +154,21 @@ impl Media {
         stream.content_length.is_some() && stream.fetch != FetchStrategy::Whole
     }
 
-    /// A copy of `track` the cache holds in full, in any format.
-    pub(crate) async fn complete_copy(&self, track: &TrackId) -> Option<PathBuf> {
+    /// A copy of `track` the cache holds in full: the one a lookup with `pref` chose, or
+    /// without it one in any format.
+    pub(crate) async fn complete_copy(
+        &self,
+        track: &TrackId,
+        pref: Option<&AudioPreference>,
+    ) -> Option<PathBuf> {
         let (dir, prefix) = (self.dir.clone(), hex(&format!("{track}|")));
-        tokio::task::spawn_blocking(move || music_cache::complete_copy(&dir, &prefix))
-            .await
-            .ok()
-            .flatten()
+        let wish = pref.map(wish);
+        tokio::task::spawn_blocking(move || {
+            music_cache::complete_copy(&dir, &prefix, wish.as_deref())
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// Opens (or reuses) the asset for `track` in this format.
@@ -191,8 +199,8 @@ impl Media {
             id: id.clone(),
             extension: extension(stream.container).into(),
             chunk_bytes,
-            head_bytes: music_cache::HEAD_BYTES,
             mime: mime(stream.container, stream.codec).into(),
+            chosen_for: wish(pref),
         };
         let source = Arc::new(ResolverSource {
             registry,
@@ -311,6 +319,11 @@ impl Source for ResolverSource {
 /// Stable, filesystem-safe asset ID for a track in one format.
 fn asset_id(track: &TrackId, stream: &ResolvedStream) -> String {
     hex(&format!("{track}|{}", format_key(stream)))
+}
+
+/// What a song was asked for with, for [`AssetConfig::chosen_for`].
+fn wish(pref: &AudioPreference) -> String {
+    format!("{:?} up to {:?} kbps", pref.codecs, pref.max_bitrate_kbps)
 }
 
 fn hex(raw: &str) -> String {

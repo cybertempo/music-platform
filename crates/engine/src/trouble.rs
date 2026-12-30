@@ -321,6 +321,7 @@ impl Engine {
             if !self.in_hand(attempt.recovery) {
                 return Ok(());
             }
+            self.inner.registry.links().forget(&attempt.track);
             let prepared = self.prepare(&attempt.track).await;
             if let Err(e) = &prepared {
                 let mut p = lock(&self.inner.play);

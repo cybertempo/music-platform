@@ -29,6 +29,19 @@ pub enum FetchError {
 #[async_trait]
 pub trait ChunkFetcher: Send + Sync {
     async fn fetch(&self, start: u64, end: u64) -> Result<Bytes, FetchError>;
+
+    /// Like [`ChunkFetcher::fetch`], and passes the bytes on as they arrive, in order. What
+    /// was passed on before a failure is good as far as it goes.
+    async fn fetch_live(
+        &self,
+        start: u64,
+        end: u64,
+        arrived: &mut (dyn FnMut(Bytes) + Send),
+    ) -> Result<Bytes, FetchError> {
+        let all = self.fetch(start, end).await?;
+        arrived(all.clone());
+        Ok(all)
+    }
 }
 
 /// Resolves (or re-resolves) a stream. Called on open and once per expiry.
@@ -97,6 +110,15 @@ impl std::fmt::Debug for HttpFetcher {
 #[async_trait]
 impl ChunkFetcher for HttpFetcher {
     async fn fetch(&self, start: u64, end: u64) -> Result<Bytes, FetchError> {
+        self.fetch_live(start, end, &mut |_| {}).await
+    }
+
+    async fn fetch_live(
+        &self,
+        start: u64,
+        end: u64,
+        arrived: &mut (dyn FnMut(Bytes) + Send),
+    ) -> Result<Bytes, FetchError> {
         let mut req = match self.mode {
             RangeMode::Header => self
                 .client
@@ -122,12 +144,12 @@ impl ChunkFetcher for HttpFetcher {
                 if first_byte(&resp).is_some_and(|b| b != start) {
                     return Err(FetchError::Protocol("another range was sent".into()));
                 }
-                body(resp, 0, len, true).await
+                body(resp, 0, len, true, arrived).await
             }
             // With a range query the 200 body is exactly the range.
-            200 if self.mode == RangeMode::Query => body(resp, 0, len, true).await,
+            200 if self.mode == RangeMode::Query => body(resp, 0, len, true, arrived).await,
             // Server ignored the range and sends the whole file: take the range from it.
-            200 => body(resp, start, len, false).await,
+            200 => body(resp, start, len, false, arrived).await,
             403 | 410 => Err(FetchError::Expired),
             401 => Err(FetchError::Denied(status)),
             500..=599 => Err(FetchError::Network(format!("HTTP {status}"))),
@@ -156,6 +178,7 @@ async fn body(
     mut skip: u64,
     len: u64,
     exact: bool,
+    arrived: &mut (dyn FnMut(Bytes) + Send),
 ) -> Result<Bytes, FetchError> {
     let mut out = BytesMut::new();
     loop {
@@ -175,6 +198,9 @@ async fn body(
             piece.truncate(room as usize);
         }
         out.extend_from_slice(&piece);
+        if !piece.is_empty() {
+            arrived(piece);
+        }
         if !exact && out.len() as u64 == len {
             break;
         }

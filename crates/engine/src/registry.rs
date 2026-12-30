@@ -6,6 +6,8 @@ use music_core::{
     PlaylistProvider, ResolvedStream, Result, SourceId, StreamResolver, TrackId,
 };
 
+use crate::links::Links;
+
 /// The plugins and features in use. Built once at startup, read-only afterwards.
 /// Adding a plugin = one [`Feature`] and one `with_*` call in the app crate.
 #[derive(Default, Clone)]
@@ -15,6 +17,7 @@ pub struct Registry {
     providers: Vec<Arc<dyn PlaylistProvider>>,
     filters: Vec<Arc<dyn AudioFilter>>,
     features: Features,
+    links: Arc<Links>,
 }
 
 impl Registry {
@@ -84,7 +87,33 @@ impl Registry {
     /// Try each resolver that handles `track`, in priority order. Moves on when
     /// the error suggests another resolver might work (extractor outdated,
     /// unsupported, rate limited); returns the first hard error otherwise.
+    ///
+    /// Always asks. [`Registry::link`] is quicker when an earlier answer will do.
     pub async fn resolve(&self, track: &TrackId, pref: &AudioPreference) -> Result<ResolvedStream> {
+        let stream = self.ask(track, pref).await?;
+        self.links.put(track, pref, &stream);
+        Ok(stream)
+    }
+
+    /// Like [`Registry::resolve`], but uses the link from a recent lookup if there is one.
+    /// It doesn't wait for a lookup under way, which may be stuck: whoever presses Play
+    /// again wants a new try.
+    pub(crate) async fn link(
+        &self,
+        track: &TrackId,
+        pref: &AudioPreference,
+    ) -> Result<ResolvedStream> {
+        match self.links.get(track, pref) {
+            Some(known) => Ok(known),
+            None => self.resolve(track, pref).await,
+        }
+    }
+
+    pub(crate) fn links(&self) -> &Links {
+        &self.links
+    }
+
+    async fn ask(&self, track: &TrackId, pref: &AudioPreference) -> Result<ResolvedStream> {
         if let Some(src) = self.sources.get(track.source())
             && src.availability() == Availability::Offline
         {

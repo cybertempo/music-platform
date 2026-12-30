@@ -7,9 +7,10 @@ use crate::asset::Meta;
 const PROGRESS: &str = ".progress.json";
 
 /// The largest complete copy among the assets whose ID starts with `id_prefix` (one song
-/// in any format), marked as just used so [`crate::prune`] keeps it longest. Reads the
-/// folder, so call it off the async threads.
-pub fn complete_copy(dir: &Path, id_prefix: &str) -> Option<PathBuf> {
+/// in any format), marked as just used so [`crate::prune`] keeps it longest. With
+/// `chosen_for`, only copies that were chosen for that wish count (see
+/// [`crate::AssetConfig::chosen_for`]). Reads the folder, so call it off the async threads.
+pub fn complete_copy(dir: &Path, id_prefix: &str, chosen_for: Option<&str>) -> Option<PathBuf> {
     let mut whole: Vec<(u64, String, PathBuf, Meta)> = Vec::new();
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -27,6 +28,9 @@ pub fn complete_copy(dir: &Path, id_prefix: &str) -> Option<PathBuf> {
         };
         let len = meta.identity.content_length;
         if meta.done.is_empty() || !meta.done.iter().all(|d| *d) {
+            continue;
+        }
+        if chosen_for.is_some_and(|w| !meta.chosen_for.iter().any(|c| c == w)) {
             continue;
         }
         if let Some(path) = data_file(dir, id, len) {
@@ -74,17 +78,17 @@ mod tests {
     fn picks_the_best_whole_copy_of_the_song() {
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path();
-        assert_eq!(complete_copy(d, "a7c"), None);
+        assert_eq!(complete_copy(d, "a7c", None), None);
         put(d, "a7c01", "part", 8, &[true, true]);
         put(d, "a7c02", "webm", 12, &[true, true, true]);
         put(d, "a7c03", "part", 40, &[true, false]);
         put(d, "b7c01", "webm", 90, &[true]);
-        assert_eq!(complete_copy(d, "a7c"), Some(d.join("a7c02.webm")));
+        assert_eq!(complete_copy(d, "a7c", None), Some(d.join("a7c02.webm")));
         // Damaged, at the same length.
         std::fs::write(d.join("a7c02.webm"), [1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1]).unwrap();
-        assert_eq!(complete_copy(d, "a7c"), Some(d.join("a7c01.part")));
+        assert_eq!(complete_copy(d, "a7c", None), Some(d.join("a7c01.part")));
         // Cut short by something else: not whole any more.
         std::fs::write(d.join("a7c01.part"), [1u8; 3]).unwrap();
-        assert_eq!(complete_copy(d, "a7c"), None);
+        assert_eq!(complete_copy(d, "a7c", None), None);
     }
 }

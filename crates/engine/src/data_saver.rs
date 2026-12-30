@@ -95,10 +95,10 @@ impl Engine {
     /// connection). Devices that can't tell never call this and count as not.
     pub fn set_on_mobile_data(&self, on: bool) {
         self.with_quality_change(|| {
-            self.inner
-                .data_saver
-                .on_mobile_data
-                .store(on, Ordering::Relaxed);
+            let runtime = &self.inner.data_saver;
+            if runtime.on_mobile_data.swap(on, Ordering::Relaxed) != on {
+                self.inner.registry.links().clear();
+            }
         });
     }
 
@@ -151,13 +151,18 @@ impl Engine {
         pref
     }
 
-    /// While saving data: a copy of `id` the cache already holds in full, whatever its
-    /// quality.
-    pub(crate) async fn copy_without_network(&self, id: &TrackId) -> Option<std::path::PathBuf> {
-        if !self.data_saver().active {
-            return None;
-        }
-        self.inner.media.complete_copy(id).await
+    /// A copy of `id` the cache already holds in full, so it plays at once and nothing is
+    /// looked up: one that was chosen for `pref`, or any while saving data.
+    pub(crate) async fn copy_without_network(
+        &self,
+        id: &TrackId,
+        pref: &AudioPreference,
+    ) -> Option<std::path::PathBuf> {
+        let any = self.data_saver().active;
+        self.inner
+            .media
+            .complete_copy(id, (!any).then_some(pref))
+            .await
     }
 
     /// Whether the next song may be fetched now. `position_ms` is in the current song.

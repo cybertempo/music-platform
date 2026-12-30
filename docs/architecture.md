@@ -84,7 +84,7 @@ built (`app/rust/src/plugins.rs` or `app/rust/src/api/engine.rs`). See
 3. It finds the audio, in this order: a stream already looked up for this entry, a saved copy,
    then the resolvers.
 4. YouTube audio goes through the cache, which fetches 1 MiB pieces and hands the player a
-   `127.0.0.1` address. The first 256 KiB are passed on early, so the music starts sooner.
+   `127.0.0.1` address. Bytes are passed on as they arrive, so the music starts sooner.
 5. The engine checks its token. If the listener chose something else meanwhile, the work is dropped.
    Otherwise the player gets a `Load` command.
 6. After 30 seconds of real listening, the song is written to the history.

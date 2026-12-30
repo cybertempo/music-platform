@@ -71,7 +71,7 @@ fn config(dir: &Path) -> AssetConfig {
         id: "song".into(),
         extension: "webm".into(),
         chunk_bytes: CHUNK,
-        head_bytes: 0,
+        chosen_for: "best".into(),
         mime: "audio/webm".into(),
     }
 }

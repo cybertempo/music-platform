@@ -13,6 +13,7 @@ pub mod bus;
 pub mod cadence;
 mod commands;
 mod data_saver;
+mod links;
 mod media;
 pub mod moment;
 mod playlists;
@@ -568,6 +569,7 @@ impl Engine {
     /// from the same place.
     fn fail(&self, p: &mut PlayState, track: &TrackId, error: Error) {
         self.note(track, &format!("gave up: {error}"));
+        self.inner.registry.links().forget(track);
         p.resume_at = Some(p.position_ms);
         self.settle(p, Outcome::GaveUp);
         if self.unload(p) {
@@ -589,11 +591,11 @@ impl Engine {
         if let Some(path) = self.saved_file(id) {
             return Ok(Prepared::Saved(path));
         }
-        if let Some(path) = self.copy_without_network(id).await {
+        let pref = self.streaming_preference();
+        if let Some(path) = self.copy_without_network(id, &pref).await {
             return Ok(Prepared::Saved(path));
         }
-        let pref = self.streaming_preference();
-        let stream = match self.inner.registry.resolve(id, &pref).await {
+        let stream = match self.inner.registry.link(id, &pref).await {
             // Playing isn't a missing feature: something that finds songs is out of order.
             Err(Error::Unsupported { operation }) => Err(Error::internal(operation)),
             other => other,
