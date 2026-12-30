@@ -67,7 +67,7 @@
 | Loud-volume warning | Released |
 | Hearing check | Released, with known faults: it can close early, and it doesn't stop for calls |
 | [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69) | In review |
-| [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) | In review |
+| [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) | In review. Planned after 0.1.3. |
 | Waves (working name): slowly raises and lowers the music, never above your own volume | Planned. The contract calls it `pulse`. |
 | Matching songs to your step pace | Planned |
 | Interval training | Planned |
@@ -94,11 +94,9 @@ Not released yet:
 - [First-launch setup](https://github.com/cybertempo/music-platform/pull/81): choose languages and favourite artists, edit your taste, and play Home rows picked from it. Merged on main.
 - Saved songs as normal files in `Music/Xendale`. Downloads wait for their turn after this.
 
-In review, for 0.1.3:
-
-
 Merged on main, for 0.1.3:
 
+- [A like shows straight away on every open page](https://github.com/cybertempo/music-platform/pull/90).
 - [Play after Android restarts the app](https://github.com/cybertempo/music-platform/pull/82): the song keeps its place and plays after the app is swiped away and reopened, instead of showing 0:00 and "Coming later".
 - [Real playback device name](https://github.com/cybertempo/music-platform/pull/83), [sharp covers](https://github.com/cybertempo/music-platform/pull/84) and the [data saver's settings](https://github.com/cybertempo/music-platform/pull/89), off by default, [queue rows](https://github.com/cybertempo/music-platform/pull/85), [right-to-left lyrics](https://github.com/cybertempo/music-platform/pull/86), and [Moment mode's screens](https://github.com/cybertempo/music-platform/pull/87).
 
