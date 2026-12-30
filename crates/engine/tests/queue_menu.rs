@@ -336,7 +336,7 @@ fn random_edits_never_leave_a_point_behind() {
             };
             let s = q.snapshot();
             if let Some(p) = s.point {
-                let at = s.entries.iter().position(|e| e.id == p.entry());
+                let at = s.entries.iter().position(|e| Some(e.id) == q.point_entry());
                 let now = s.entries.iter().position(|e| Some(e.id) == s.current);
                 assert!(at.is_some(), "the point is on a queued song");
                 let wraps = s.repeat == RepeatMode::All && matches!(p, QueuePoint::StopAfter(_));
@@ -688,6 +688,44 @@ async fn a_kept_playlist_works_offline_and_follows_its_source() {
     assert_eq!(copy.entries.len(), 2);
     a.e.library().unfollow_playlist(&pid("B")).unwrap();
     assert_eq!(a.e.library_playlists().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_selection_becomes_a_playlist_and_a_removed_song_makes_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = open(dir.path(), None);
+    let picked = [track("c").id, track("a").id];
+    let id = a.e.create_playlist("Picked", &picked).await.unwrap();
+    let made = a.e.library_playlist(&id).unwrap();
+    let songs: Vec<_> = made.entries.iter().map(|e| e.track.id.clone()).collect();
+    assert_eq!(
+        (made.playlist.title.as_str(), songs),
+        ("Picked", picked.to_vec())
+    );
+    assert!(a.e.create_playlist(" ", &picked).await.is_err());
+    assert_eq!(a.e.library_playlists().unwrap().len(), 1);
+
+    a.play(&["a", "b", "c", "d"]).await;
+    let ids: Vec<_> = (a.e.queue_snapshot().entries.iter())
+        .map(|e| e.id)
+        .collect();
+    a.e.edit_queue(|q| q.group_entries(None, &[ids[3], ids[2]]))
+        .unwrap();
+    a.sent();
+    a.e.edit_queue(|q| q.remove_entries(None, &ids[..2]))
+        .unwrap();
+    assert_eq!(a.now(), "d");
+    // It loads in the background, and can't end before that.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while loads(&a.sent()) == 0 {
+        assert!(std::time::Instant::now() < deadline, "d never loaded");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    a.e.edit_queue(|q| q.undo_edit(None)).unwrap();
+    assert_eq!(a.now(), "d", "what plays goes on");
+    assert_eq!(a.e.queue_snapshot().entries.len(), 4);
+    a.song_ends().await;
+    assert_eq!(a.now(), "c");
 }
 
 #[tokio::test]

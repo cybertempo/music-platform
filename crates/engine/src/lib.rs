@@ -46,7 +46,7 @@ pub use music_library::Library;
 pub use playlists::{LibraryEntry, LibraryPlaylistView};
 pub use queue::{
     Advance, EndBehaviour, EntryOrigin, LinkRule, LinkedPlaylist, MAX_LINKED_PLAYLISTS, Queue,
-    QueueEntry, QueuePoint, QueueSnapshot, Reason, RepeatMode, ShuffleMode, Trigger,
+    QueueEntry, QueueGroup, QueuePoint, QueueSnapshot, Reason, RepeatMode, ShuffleMode, Trigger,
 };
 pub use registry::Registry;
 use steps::{Plan, Request, Turn};

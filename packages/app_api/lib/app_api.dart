@@ -129,7 +129,16 @@ enum QueuePointKind {
 
   /// The queue starts again from its first entry, until the point is cleared.
   loopTo,
+
+  /// Like `stopAfter`, for the last song of a group, whichever that is by then.
+  stopAfterGroup,
+
+  /// Once the queue gets to the group, that plays over and over until the point is
+  /// cleared, the group ends or a song after it is played.
+  loopGroup,
 }
+
+/// For a group, `entryId` is its last song. To set one, any of its songs will do.
 
 typedef QueuePoint = ({String entryId, QueuePointKind kind});
 
@@ -142,6 +151,10 @@ typedef LinkedPlaylist = ({
   ArtworkHandle? artwork,
   int? trackCount,
 });
+
+/// Songs that stay together in the queue: always one unbroken run of at least two, in
+/// queue order. A song added or dropped between two of them belongs to it too.
+typedef QueueGroup = ({String groupId, String? name, List<String> entryIds});
 typedef QueueView = ({
   int revision,
   List<Entry> entries,
@@ -153,6 +166,7 @@ typedef QueueView = ({
   bool temporary,
   QueuePoint? point,
   List<LinkedPlaylist> linkedPlaylists,
+  List<QueueGroup> groups,
 });
 
 enum SourceDownReason {
@@ -1131,6 +1145,66 @@ abstract interface class Commands {
     required String entryId,
     required int toIndex,
   });
+
+  /// Moves entries next to each other, in the order given. The first ends up at
+  /// `toIndex`, counted without them. Dropped inside a group they join it; moved away
+  /// from their group they leave it.
+  Future<Reply> moveEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+    required int toIndex,
+  });
+
+  /// If the current entry is among them, the next one that stays plays.
+  Future<Reply> removeEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+  });
+
+  /// Takes back the last `move`, `moveEntries`, `remove`, `removeEntries`,
+  /// `shuffleEntries`, `groupEntries` or `ungroup`, once. What plays goes on playing. Rejected with
+  /// `not_found` when there is none, also after shuffling or clearing the queue.
+  Future<Reply> undoQueueEdit({
+    required String commandId,
+    required int expectedRevision,
+  });
+
+  /// Groups two or more entries, in the order given, where the first of them that is
+  /// still to come is. The current entry leads if it is one of them. `Ack.createdId` is
+  /// the group. `point`: also stop after it or loop it.
+  Future<Reply> groupEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+    QueuePointKind? point,
+  });
+
+  /// Up to 40 characters; an empty name takes it away.
+  Future<Reply> renameGroup({
+    required String commandId,
+    required int expectedRevision,
+    required String groupId,
+    required String name,
+  });
+
+  /// Mixes those of these songs that are still to come, gathered where the first of them
+  /// is. The rest of the queue keeps its order. `undoQueueEdit` takes it back.
+  Future<Reply> shuffleEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+  });
+
+  /// Ends a group, or takes only `entryIds` out of it. Each song goes back beside the
+  /// songs it was between, if one of them is still to come; otherwise it stays here.
+  Future<Reply> ungroup({
+    required String commandId,
+    required int expectedRevision,
+    required String groupId,
+    List<String>? entryIds,
+  });
   Future<Reply> pinEntry({
     required String commandId,
     required String entryId,
@@ -1279,10 +1353,14 @@ abstract interface class Commands {
   });
   Future<Reply> clearTrim({required String commandId, required String trackId});
   Future<Reply> shareLink({required String commandId, required String trackId});
+
+  /// `Ack.createdId` is the playlist. With `trackIds` it has those songs from the start;
+  /// if one can't be found, nothing is made.
   Future<Reply> createPlaylist({
     required String commandId,
     required String name,
     String? folderId,
+    List<String> trackIds = const [],
   });
   Future<Reply> renamePlaylist({
     required String commandId,
@@ -1317,6 +1395,15 @@ abstract interface class Commands {
     required String commandId,
     required String id,
     required String entryId,
+    required int toIndex,
+    required int expectedRevision,
+  });
+
+  /// Like `moveEntries`, in a playlist.
+  Future<Reply> movePlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
     required int toIndex,
     required int expectedRevision,
   });

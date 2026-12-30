@@ -17,6 +17,7 @@ mod recordings;
 mod schema;
 mod versions;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -630,15 +631,32 @@ impl Library {
         to: usize,
         expected: u64,
     ) -> Result<u64> {
+        self.move_playlist_entries(id, &[entry], to, expected)
+    }
+
+    /// Moves entries next to each other, in the order given, so the first ends up at index
+    /// `to` (clamped), counted without them. Returns the new revision.
+    pub fn move_playlist_entries(
+        &self,
+        id: &PlaylistId,
+        entries: &[PlaylistEntryId],
+        to: usize,
+        expected: u64,
+    ) -> Result<u64> {
+        let moved: HashSet<i64> = entries.iter().map(|e| e.0).collect();
+        if entries.is_empty() || moved.len() != entries.len() {
+            return Err(Error::invalid("each song must be named once"));
+        }
         self.write(|tx| {
             check_revision(tx, id, expected)?;
             let mut order = entry_order(tx, id)?;
-            let from = order
-                .iter()
-                .position(|e| *e == entry.0)
-                .ok_or_else(|| Error::not_found("playlist entry"))?;
-            let e = order.remove(from);
-            order.insert(to.min(order.len()), e);
+            let before = order.len();
+            order.retain(|e| !moved.contains(e));
+            if before - order.len() != entries.len() {
+                return Err(Error::not_found("playlist entry"));
+            }
+            let to = to.min(order.len());
+            order.splice(to..to, entries.iter().map(|e| e.0));
             for (i, e) in order.iter().enumerate() {
                 tx.execute(
                     "UPDATE playlist_entries SET position = ?1 WHERE entry_id = ?2",

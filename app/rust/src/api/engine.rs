@@ -205,6 +205,7 @@ pub fn queue_snapshot() -> Result<QueueDto, BridgeError> {
         },
         temporary: s.temporary,
         point: s.point.map(Into::into),
+        groups: s.groups.into_iter().map(Into::into).collect(),
         linked: s
             .linked
             .iter()

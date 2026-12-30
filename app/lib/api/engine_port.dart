@@ -1,7 +1,7 @@
 import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
-    show Int64List;
+    show Int64List, Uint64List;
 
 import '../src/rust/api/browse.dart' as rust_browse;
 import '../src/rust/api/browse.dart'
@@ -22,7 +22,8 @@ import '../src/rust/api/data_saver.dart' show DataSaverDto, DataSaverModeDto;
 import '../src/rust/api/moment.dart' as rust_moment;
 import '../src/rust/api/moment.dart' show MomentDto;
 import '../src/rust/api/playlists.dart' as rust_playlists;
-import '../src/rust/api/playlists.dart' show LibraryPlaylistDto, QueuePointDto;
+import '../src/rust/api/playlists.dart'
+    show GroupPointDto, LibraryPlaylistDto, QueuePointDto;
 import '../src/rust/api/taste.dart' as rust_taste;
 import '../src/rust/api/taste.dart';
 import '../src/rust/api/tuning.dart' as rust_tuning;
@@ -66,8 +67,12 @@ export '../src/rust/api/playlists.dart'
         LibraryEntryDto,
         LibraryPlaylistDto,
         LinkedPlaylistDto,
+        GroupPointDto,
+        QueueGroupDto,
         QueuePointDto,
+        QueuePointDto_LoopGroup,
         QueuePointDto_LoopTo,
+        QueuePointDto_StopAfterGroup,
         QueuePointDto_StopAfter;
 export '../src/rust/api/taste.dart'
     show TasteArtistDto, TasteDto, TasteLanguageDto, TasteStatusDto;
@@ -157,6 +162,21 @@ abstract interface class EnginePort {
   Future<List<BigInt>> queueAdd(List<String> trackIds, int expectedRevision);
   void queueRemove(BigInt entryId, int expectedRevision);
   void queueMove(BigInt entryId, int to, int expectedRevision);
+  void queueMoveEntries(List<BigInt> entries, int to, int expectedRevision);
+  void queueRemoveEntries(List<BigInt> entries, int expectedRevision);
+  void queueUndoEdit(int expectedRevision);
+  void queueShuffleEntries(List<BigInt> entries, int expectedRevision);
+  BigInt queueGroup(
+    List<BigInt> entries,
+    GroupPointDto point,
+    int expectedRevision,
+  );
+  void queueRenameGroup(BigInt groupId, String name, int expectedRevision);
+  void queueUngroup(
+    BigInt groupId,
+    List<BigInt>? entries,
+    int expectedRevision,
+  );
   void queuePin(BigInt entryId, bool pinned, int expectedRevision);
   void queueClear(int expectedRevision);
   void queueSetRepeat(RepeatDto mode, int expectedRevision);
@@ -182,7 +202,7 @@ abstract interface class EnginePort {
 
   /// The listener's own playlists, then the online ones they keep.
   Future<List<LibraryPlaylistDto>> libraryPlaylists();
-  String createPlaylist(String name);
+  Future<String> createPlaylist(String name, List<String> trackIds);
   void renamePlaylist(String id, String name);
   void setPlaylistDescription(String id, String text);
   void deletePlaylist(String id);
@@ -194,6 +214,12 @@ abstract interface class EnginePort {
   );
   void removeFromPlaylist(String id, List<int> entryIds, int expectedRevision);
   void movePlaylistEntry(String id, int entryId, int to, int expectedRevision);
+  void movePlaylistEntries(
+    String id,
+    List<int> entryIds,
+    int to,
+    int expectedRevision,
+  );
   Future<String> duplicatePlaylist(String id);
   Future<void> followPlaylist(String id);
   void unfollowPlaylist(String id);
@@ -285,6 +311,8 @@ class FrbEnginePort implements EnginePort {
   const FrbEnginePort();
 
   static BigInt _b(int v) => BigInt.from(v);
+  static Uint64List _u64s(List<BigInt> v) =>
+      Uint64List.fromList([for (final x in v) x.toInt()]);
 
   @override
   Set<String> enabledFeatures() => rust_engine.enabledFeatures().toSet();
@@ -431,6 +459,55 @@ class FrbEnginePort implements EnginePort {
         expectedRevision: _b(expectedRevision),
       );
   @override
+  void queueMoveEntries(List<BigInt> entries, int to, int expectedRevision) =>
+      rust_playlists.queueMoveEntries(
+        entries: _u64s(entries),
+        to: to,
+        expectedRevision: _b(expectedRevision),
+      );
+  @override
+  void queueRemoveEntries(List<BigInt> entries, int expectedRevision) =>
+      rust_playlists.queueRemoveEntries(
+        entries: _u64s(entries),
+        expectedRevision: _b(expectedRevision),
+      );
+  @override
+  void queueUndoEdit(int expectedRevision) =>
+      rust_playlists.queueUndoEdit(expectedRevision: _b(expectedRevision));
+  @override
+  void queueShuffleEntries(List<BigInt> entries, int expectedRevision) =>
+      rust_playlists.queueShuffleEntries(
+        entries: _u64s(entries),
+        expectedRevision: _b(expectedRevision),
+      );
+  @override
+  BigInt queueGroup(
+    List<BigInt> entries,
+    GroupPointDto point,
+    int expectedRevision,
+  ) => rust_playlists.queueGroup(
+    entries: _u64s(entries),
+    point: point,
+    expectedRevision: _b(expectedRevision),
+  );
+  @override
+  void queueRenameGroup(BigInt groupId, String name, int expectedRevision) =>
+      rust_playlists.queueRenameGroup(
+        groupId: groupId,
+        name: name,
+        expectedRevision: _b(expectedRevision),
+      );
+  @override
+  void queueUngroup(
+    BigInt groupId,
+    List<BigInt>? entries,
+    int expectedRevision,
+  ) => rust_playlists.queueUngroup(
+    groupId: groupId,
+    entries: entries == null ? null : _u64s(entries),
+    expectedRevision: _b(expectedRevision),
+  );
+  @override
   void queuePin(BigInt entryId, bool pinned, int expectedRevision) =>
       rust.queuePin(
         entryId: entryId,
@@ -490,8 +567,8 @@ class FrbEnginePort implements EnginePort {
   Future<List<LibraryPlaylistDto>> libraryPlaylists() =>
       rust_playlists.libraryPlaylists();
   @override
-  String createPlaylist(String name) =>
-      rust_playlists.createPlaylist(name: name);
+  Future<String> createPlaylist(String name, List<String> trackIds) =>
+      rust_playlists.createPlaylist(name: name, trackIds: trackIds);
   @override
   void renamePlaylist(String id, String name) =>
       rust_playlists.renamePlaylist(id: id, name: name);
@@ -532,6 +609,18 @@ class FrbEnginePort implements EnginePort {
   ) => rust_playlists.movePlaylistEntry(
     id: id,
     entryId: entryId,
+    to: to,
+    expectedRevision: _b(expectedRevision),
+  );
+  @override
+  void movePlaylistEntries(
+    String id,
+    List<int> entryIds,
+    int to,
+    int expectedRevision,
+  ) => rust_playlists.movePlaylistEntries(
+    id: id,
+    entryIds: Int64List.fromList(entryIds),
     to: to,
     expectedRevision: _b(expectedRevision),
   );

@@ -2,7 +2,7 @@
 //! dislikes.
 
 use music_core::{Error, Feature, Playlist, PlaylistId, QueueEntryId};
-use music_engine::{LibraryPlaylistView, QueuePoint};
+use music_engine::{Engine, LibraryPlaylistView, QueueGroup, QueuePoint};
 use music_library::PlaylistEntryId;
 
 use super::commands::{art, invalid, on_engine, track_id, track_ids};
@@ -16,6 +16,10 @@ pub enum QueuePointDto {
     StopAfter(u64),
     /// The queue starts again from its first song after this entry.
     LoopTo(u64),
+    /// The music stops after this group.
+    StopAfterGroup(u64),
+    /// This group plays over and over.
+    LoopGroup(u64),
 }
 
 impl From<QueuePoint> for QueuePointDto {
@@ -23,6 +27,26 @@ impl From<QueuePoint> for QueuePointDto {
         match p {
             QueuePoint::StopAfter(e) => Self::StopAfter(e.0),
             QueuePoint::LoopTo(e) => Self::LoopTo(e.0),
+            QueuePoint::StopAfterGroup(g) => Self::StopAfterGroup(g),
+            QueuePoint::LoopGroup(g) => Self::LoopGroup(g),
+        }
+    }
+}
+
+/// Songs that stay together in the queue.
+#[derive(Debug, Clone)]
+pub struct QueueGroupDto {
+    pub group_id: u64,
+    pub name: Option<String>,
+    pub entries: Vec<u64>,
+}
+
+impl From<QueueGroup> for QueueGroupDto {
+    fn from(g: QueueGroup) -> Self {
+        Self {
+            group_id: g.id,
+            name: g.name,
+            entries: g.entries.into_iter().map(|e| e.0).collect(),
         }
     }
 }
@@ -104,11 +128,12 @@ pub async fn library_playlists() -> Result<Vec<LibraryPlaylistDto>, BridgeError>
     Ok(all.into_iter().map(Into::into).collect())
 }
 
-/// Returns the new playlist's ID.
-#[flutter_rust_bridge::frb(sync)]
-pub fn create_playlist(name: String) -> Result<String, BridgeError> {
-    let id = engine()?.playlist_library()?.create_playlist(&name)?;
-    Ok(id.to_string())
+/// Makes a playlist, with songs in it if there are any. Returns its ID.
+pub async fn create_playlist(name: String, track_ids: Vec<String>) -> Result<String, BridgeError> {
+    let ids = self::track_ids(&track_ids)?;
+    on_engine(move |e| async move { e.create_playlist(&name, &ids).await })
+        .await
+        .map(|id| id.to_string())
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -181,6 +206,22 @@ pub fn move_playlist_entry(
         to as usize,
         expected_revision,
     )?;
+    Ok(())
+}
+
+/// Moves songs next to each other, in the order given.
+#[flutter_rust_bridge::frb(sync)]
+pub fn move_playlist_entries(
+    id: String,
+    entry_ids: Vec<i64>,
+    to: u32,
+    expected_revision: u64,
+) -> Result<(), BridgeError> {
+    let id = playlist_id(&id)?;
+    let entries: Vec<_> = entry_ids.into_iter().map(PlaylistEntryId).collect();
+    let e = with_switch(Feature::QueueSelection, "moving several songs")?;
+    let lib = e.playlist_library()?;
+    lib.move_playlist_entries(&id, &entries, to as usize, expected_revision)?;
     Ok(())
 }
 
@@ -292,8 +333,115 @@ pub fn queue_set_point(
     let point = point.map(|p| match p {
         QueuePointDto::StopAfter(id) => QueuePoint::StopAfter(QueueEntryId(id)),
         QueuePointDto::LoopTo(id) => QueuePoint::LoopTo(QueueEntryId(id)),
+        QueuePointDto::StopAfterGroup(id) => QueuePoint::StopAfterGroup(id),
+        QueuePointDto::LoopGroup(id) => QueuePoint::LoopGroup(id),
     });
     Ok(e.edit_queue(|q| q.set_point(Some(expected_revision), point))?)
+}
+
+// ---- several songs of the queue ----------------------------------------------------------
+
+/// The engine, if this build has the feature.
+fn with_switch(f: Feature, what: &str) -> Result<&'static Engine, BridgeError> {
+    let e = engine()?;
+    if e.registry().has(f) {
+        Ok(e)
+    } else {
+        Err(Error::unsupported(what).into())
+    }
+}
+
+fn entry_ids(ids: Vec<u64>) -> Vec<QueueEntryId> {
+    ids.into_iter().map(QueueEntryId).collect()
+}
+
+/// Moves songs next to each other, in the order given.
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_move_entries(
+    entries: Vec<u64>,
+    to: u32,
+    expected_revision: u64,
+) -> Result<(), BridgeError> {
+    let e = with_switch(Feature::QueueSelection, "moving several songs")?;
+    let ids = entry_ids(entries);
+    Ok(e.edit_queue(|q| q.move_entries(Some(expected_revision), &ids, to as usize))?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_remove_entries(entries: Vec<u64>, expected_revision: u64) -> Result<(), BridgeError> {
+    let e = with_switch(Feature::QueueSelection, "removing several songs")?;
+    let ids = entry_ids(entries);
+    Ok(e.edit_queue(|q| q.remove_entries(Some(expected_revision), &ids))?)
+}
+
+/// Takes back the last move, removal, grouping or ungrouping.
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_undo_edit(expected_revision: u64) -> Result<(), BridgeError> {
+    Ok(engine()?.edit_queue(|q| q.undo_edit(Some(expected_revision)))?)
+}
+
+/// Mixes those of these songs that are still to come.
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_shuffle_entries(entries: Vec<u64>, expected_revision: u64) -> Result<(), BridgeError> {
+    let e = with_switch(Feature::QueueSelection, "shuffling some songs")?;
+    let ids = entry_ids(entries);
+    let seed = super::commands::seed();
+    Ok(e.edit_queue(|q| q.shuffle_entries(Some(expected_revision), &ids, seed))?)
+}
+
+/// What the queue does at a new group.
+#[derive(Debug, Clone, Copy)]
+pub enum GroupPointDto {
+    None,
+    StopAfter,
+    Loop,
+}
+
+/// Returns the group's ID.
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_group(
+    entries: Vec<u64>,
+    point: GroupPointDto,
+    expected_revision: u64,
+) -> Result<u64, BridgeError> {
+    let e = with_switch(Feature::QueueGroups, "groups in the queue")?;
+    let point: Option<fn(u64) -> QueuePoint> = match point {
+        GroupPointDto::None => None,
+        GroupPointDto::StopAfter => Some(QueuePoint::StopAfterGroup),
+        GroupPointDto::Loop => Some(QueuePoint::LoopGroup),
+    };
+    if point.is_some() {
+        with_switch(Feature::QueuePoints, "stopping or looping at a group")?;
+    }
+    let ids = entry_ids(entries);
+    Ok(e.edit_queue(|q| {
+        let g = q.group_entries(Some(expected_revision), &ids)?;
+        if let Some(p) = point {
+            q.set_point(None, Some(p(g)))?;
+        }
+        Ok(g)
+    })?)
+}
+
+/// An empty name takes it away.
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_rename_group(
+    group_id: u64,
+    name: String,
+    expected_revision: u64,
+) -> Result<(), BridgeError> {
+    Ok(engine()?.edit_queue(|q| q.rename_group(Some(expected_revision), group_id, &name))?)
+}
+
+/// Ends a group, or takes only some songs out of it.
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_ungroup(
+    group_id: u64,
+    entries: Option<Vec<u64>>,
+    expected_revision: u64,
+) -> Result<(), BridgeError> {
+    let ids = entries.map(entry_ids);
+    Ok(engine()?.edit_queue(|q| q.ungroup(Some(expected_revision), group_id, ids.as_deref()))?)
 }
 
 // ---- dislikes ---------------------------------------------------------------------------

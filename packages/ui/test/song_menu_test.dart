@@ -190,7 +190,7 @@ void main() {
     expect(find.text('Play next'), findsOneWidget);
     expect(f.playback.current.track!.trackId, samples.first.trackId);
   });
-  for (final kind in QueuePointKind.values) {
+  for (final kind in [QueuePointKind.stopAfter, QueuePointKind.loopTo]) {
     testWidgets('queue mark toggles and clears: $kind', (t) async {
       await mount(t, l.block(Slot.queue));
       await tap(t, dots(2));

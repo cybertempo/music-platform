@@ -820,8 +820,20 @@ class EngineCommands extends UnsupportedCommands {
       (:final entryId, kind: QueuePointKind.loopTo) => QueuePointDto.loopTo(
         _entry(entryId),
       ),
+      (:final entryId, kind: QueuePointKind.stopAfterGroup) =>
+        QueuePointDto.stopAfterGroup(_groupOf(entryId)),
+      (:final entryId, kind: QueuePointKind.loopGroup) =>
+        QueuePointDto.loopGroup(_groupOf(entryId)),
     }, expectedRevision),
   );
+
+  BigInt _groupOf(String entryId) {
+    for (final g in api.queue.current.groups) {
+      if (g.entryIds.contains(entryId)) return _entry(g.groupId);
+    }
+    throw const FormatException('this song is in no group');
+  }
+
   @override
   Future<Reply> linkPlaylist({
     required String commandId,
@@ -855,6 +867,81 @@ class EngineCommands extends UnsupportedCommands {
     required String entryId,
     required int toIndex,
   }) => _run(() => _e.queueMove(_entry(entryId), toIndex, expectedRevision));
+  @override
+  Future<Reply> moveEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+    required int toIndex,
+  }) => _run(
+    () => _e.queueMoveEntries(
+      [for (final x in entryIds) _entry(x)],
+      toIndex,
+      expectedRevision,
+    ),
+  );
+  @override
+  Future<Reply> removeEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+  }) => _run(
+    () => _e.queueRemoveEntries([
+      for (final x in entryIds) _entry(x),
+    ], expectedRevision),
+  );
+  @override
+  Future<Reply> undoQueueEdit({
+    required String commandId,
+    required int expectedRevision,
+  }) => _run(() => _e.queueUndoEdit(expectedRevision));
+  @override
+  Future<Reply> groupEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+    QueuePointKind? point,
+  }) => _runId(() async {
+    final then = switch (point) {
+      null => GroupPointDto.none,
+      QueuePointKind.stopAfterGroup => GroupPointDto.stopAfter,
+      QueuePointKind.loopGroup => GroupPointDto.loop,
+      _ => throw const FormatException('not a point for a group'),
+    };
+    final ids = [for (final x in entryIds) _entry(x)];
+    return '${_e.queueGroup(ids, then, expectedRevision)}';
+  });
+  @override
+  Future<Reply> renameGroup({
+    required String commandId,
+    required int expectedRevision,
+    required String groupId,
+    required String name,
+  }) =>
+      _run(() => _e.queueRenameGroup(_entry(groupId), name, expectedRevision));
+  @override
+  Future<Reply> shuffleEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+  }) => _run(
+    () => _e.queueShuffleEntries([
+      for (final x in entryIds) _entry(x),
+    ], expectedRevision),
+  );
+  @override
+  Future<Reply> ungroup({
+    required String commandId,
+    required int expectedRevision,
+    required String groupId,
+    List<String>? entryIds,
+  }) => _run(
+    () => _e.queueUngroup(
+      _entry(groupId),
+      entryIds == null ? null : [for (final x in entryIds) _entry(x)],
+      expectedRevision,
+    ),
+  );
   @override
   Future<Reply> pinEntry({
     required String commandId,
@@ -923,9 +1010,12 @@ class EngineCommands extends UnsupportedCommands {
     required String commandId,
     required String name,
     String? folderId,
+    List<String> trackIds = const [],
   }) async => folderId != null
       ? unsupported
-      : _runId(() => api.playlists.edit((e) async => e.createPlaylist(name)));
+      : _runId(
+          () => api.playlists.edit((e) => e.createPlaylist(name, trackIds)),
+        );
   @override
   Future<Reply> renamePlaylist({
     required String commandId,
@@ -984,6 +1074,22 @@ class EngineCommands extends UnsupportedCommands {
     id,
     (e) =>
         e.movePlaylistEntry(id, int.parse(entryId), toIndex, expectedRevision),
+  );
+  @override
+  Future<Reply> movePlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int toIndex,
+    required int expectedRevision,
+  }) => _edit(
+    id,
+    (e) => e.movePlaylistEntries(
+      id,
+      [for (final x in entryIds) int.parse(x)],
+      toIndex,
+      expectedRevision,
+    ),
   );
   @override
   Future<Reply> duplicatePlaylist({

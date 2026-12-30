@@ -555,3 +555,26 @@ fn likes_are_fast() {
     assert_eq!(l.liked_among(&known).unwrap().len(), 1000);
     println!("10,000 songs marked: {:?}", t0.elapsed());
 }
+
+#[test]
+fn several_playlist_songs_move_together_in_the_order_given() {
+    let l = Library::open_in_memory("Phone-1").unwrap();
+    let p = l.create_playlist("Mix").unwrap();
+    let songs = [track("a"), track("b"), track("c"), track("d"), track("e")];
+    let (e, rev) = l.add_to_playlist(&p, &songs, 0).unwrap();
+    let order = || -> Vec<_> {
+        let p = l.playlist(&p).unwrap();
+        p.entries.iter().map(|(_, t, _)| t.clone()).collect()
+    };
+    let rev = l.move_playlist_entries(&p, &[e[4], e[0]], 1, rev).unwrap();
+    assert_eq!(order(), [id("b"), id("e"), id("a"), id("c"), id("d")]);
+    let rev = l.move_playlist_entries(&p, &[e[1]], 99, rev).unwrap();
+    assert_eq!(order(), [id("e"), id("a"), id("c"), id("d"), id("b")]);
+    // Nothing changes when a song is unknown, named twice, or the playlist has changed.
+    let gone = music_library::PlaylistEntryId(999);
+    assert!(l.move_playlist_entries(&p, &[e[0], gone], 0, rev).is_err());
+    assert!(l.move_playlist_entries(&p, &[e[0], e[0]], 0, rev).is_err());
+    assert!(l.move_playlist_entries(&p, &[], 0, rev).is_err());
+    assert!(l.move_playlist_entries(&p, &[e[0]], 0, rev - 1).is_err());
+    assert_eq!(order(), [id("e"), id("a"), id("c"), id("d"), id("b")]);
+}

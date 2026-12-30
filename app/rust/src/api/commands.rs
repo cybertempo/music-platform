@@ -327,11 +327,14 @@ pub fn queue_set_shuffle(on: bool, expected_revision: u64) -> Result<(), BridgeE
     } else {
         ShuffleMode::Off
     };
-    let seed = std::time::SystemTime::now()
+    Ok(engine()?.edit_queue(|q| q.set_shuffle(Some(expected_revision), mode, seed()))?)
+}
+
+pub(super) fn seed() -> u64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0);
-    Ok(engine()?.edit_queue(|q| q.set_shuffle(Some(expected_revision), mode, seed))?)
+        .unwrap_or(0)
 }
 
 #[flutter_rust_bridge::frb(sync)]

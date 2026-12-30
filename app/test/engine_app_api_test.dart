@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:app_api/app_api.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    as frb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:music_app/api/check_volume.dart';
@@ -279,6 +281,7 @@ class FakePort implements EnginePort {
     end: const EndBehaviourDto.stop(),
     temporary: false,
     linked: const [],
+    groups: const [],
   );
   Map<SearchKindDto, List<SourceResultsDto>> results = {};
   Completer<void>? searchGate;
@@ -304,6 +307,8 @@ class FakePort implements EnginePort {
       null => 'none',
       QueuePointDto_StopAfter(:final field0) => 'stop $field0',
       QueuePointDto_LoopTo(:final field0) => 'loop $field0',
+      QueuePointDto_StopAfterGroup(:final field0) => 'stopGroup $field0',
+      QueuePointDto_LoopGroup(:final field0) => 'loopGroup $field0',
     }} $expectedRevision',
   );
   @override
@@ -340,8 +345,8 @@ class FakePort implements EnginePort {
   Future<List<LibraryPlaylistDto>> libraryPlaylists() async =>
       lists.values.toList();
   @override
-  String createPlaylist(String name) {
-    check('create $name');
+  Future<String> createPlaylist(String name, List<String> trackIds) async {
+    check('create $name $trackIds');
     putList('library:1', title: name);
     return 'library:1';
   }
@@ -390,6 +395,9 @@ class FakePort implements EnginePort {
   @override
   void movePlaylistEntry(String id, int entryId, int to, int revision) =>
       check('moveIn $id $entryId $to $revision');
+  @override
+  void movePlaylistEntries(String id, List<int> ids, int to, int revision) =>
+      check('moveSeveralIn $id $ids $to $revision');
   @override
   Future<String> duplicatePlaylist(String id) async {
     check('duplicate $id');
@@ -689,6 +697,29 @@ class FakePort implements EnginePort {
   @override
   void queueMove(BigInt entryId, int to, int r) =>
       check('move $entryId $to $r');
+  @override
+  void queueMoveEntries(List<BigInt> entries, int to, int r) =>
+      check('moveSeveral $entries $to $r');
+  @override
+  void queueRemoveEntries(List<BigInt> entries, int r) =>
+      check('removeSeveral $entries $r');
+  @override
+  void queueUndoEdit(int r) => check('undoEdit $r');
+  @override
+  void queueShuffleEntries(List<BigInt> entries, int r) =>
+      check('mix $entries $r');
+  @override
+  void queueRenameGroup(BigInt groupId, String name, int r) =>
+      check('nameGroup $groupId $name $r');
+  @override
+  BigInt queueGroup(List<BigInt> entries, GroupPointDto point, int r) {
+    check('group $entries ${point.name} $r');
+    return BigInt.from(9);
+  }
+
+  @override
+  void queueUngroup(BigInt groupId, List<BigInt>? entries, int r) =>
+      check('ungroup $groupId $entries $r');
   @override
   void queuePin(BigInt entryId, bool pinned, int r) =>
       check('pin $entryId $pinned');
@@ -1061,6 +1092,7 @@ void main() {
       end: const EndBehaviourDto.radio(),
       temporary: false,
       linked: const [],
+      groups: const [],
     );
     port.events$.add(
       EngineEventDto.queueUpdated(seq: BigInt.one, revision: BigInt.from(4)),
@@ -1151,6 +1183,7 @@ void main() {
         end: const EndBehaviourDto.stop(),
         temporary: false,
         linked: const [],
+        groups: const [],
       );
       port.position = 47000;
       again = EngineAppApi(port, player: backend, now: () => 1000)..start();
@@ -3031,12 +3064,126 @@ void main() {
             trackCount: 2,
           ),
         ],
+        groups: [
+          QueueGroupDto(
+            groupId: BigInt.from(9),
+            name: 'Trip',
+            entries: frb.Uint64List.fromList([11, 10]),
+          ),
+        ],
       );
       api.refreshQueue();
       final q = api.queue.current;
       expect(q.point, (entryId: '10', kind: QueuePointKind.loopTo));
       expect(q.linkedPlaylists.single.linkId, '7');
       expect(q.linkedPlaylists.single.title, 'Mine');
+      expect(q.groups.single.groupId, '9');
+      expect(q.groups.single.name, 'Trip');
+      expect(q.groups.single.entryIds, ['11', '10']);
+      port.queue = QueueDto(
+        revision: BigInt.from(7),
+        entries: const [],
+        shuffled: false,
+        repeat: const RepeatDto.off(),
+        end: const EndBehaviourDto.stop(),
+        temporary: false,
+        point: QueuePointDto.loopGroup(BigInt.from(9)),
+        linked: const [],
+        groups: port.queue.groups,
+      );
+      api.refreshQueue();
+      expect(api.queue.current.point, (
+        entryId: '10',
+        kind: QueuePointKind.loopGroup,
+      ));
+      await c.setQueuePoint(
+        commandId: '9',
+        expectedRevision: 7,
+        point: (entryId: '11', kind: QueuePointKind.loopGroup),
+      );
+      expect(port.calls.last, 'point loopGroup 9 7');
+      final none = await c.setQueuePoint(
+        commandId: '10',
+        expectedRevision: 7,
+        point: (entryId: '12', kind: QueuePointKind.stopAfterGroup),
+      );
+      expect((none as Rejected).reason, ErrorCode.invalid);
+    });
+
+    test('several songs are moved, removed, grouped and kept', () async {
+      const two = ['11', '10'];
+      await c.moveEntries(
+        commandId: '1',
+        expectedRevision: 5,
+        entryIds: two,
+        toIndex: 3,
+      );
+      await c.removeEntries(commandId: '2', expectedRevision: 5, entryIds: two);
+      await c.undoQueueEdit(commandId: '3', expectedRevision: 5);
+      final made = await c.groupEntries(
+        commandId: '4',
+        expectedRevision: 5,
+        entryIds: two,
+      );
+      expect((made as Ack).createdId, '9');
+      await c.ungroup(commandId: '5', expectedRevision: 5, groupId: '9');
+      await c.ungroup(
+        commandId: '6',
+        expectedRevision: 5,
+        groupId: '9',
+        entryIds: ['11'],
+      );
+      await c.movePlaylistEntries(
+        commandId: '7',
+        id: 'library:0',
+        entryIds: ['4', '2'],
+        toIndex: 1,
+        expectedRevision: 0,
+      );
+      final list = await c.createPlaylist(
+        commandId: '8',
+        name: 'Picked',
+        trackIds: ['ytmusic:a', 'ytmusic:b'],
+      );
+      expect((list as Ack).createdId, 'library:1');
+      expect(port.calls.skip(port.calls.length - 8), [
+        'moveSeveral [11, 10] 3 5',
+        'removeSeveral [11, 10] 5',
+        'undoEdit 5',
+        'group [11, 10] none 5',
+        'ungroup 9 null 5',
+        'ungroup 9 [11] 5',
+        'moveSeveralIn library:0 [4, 2] 1 0',
+        'create Picked [ytmusic:a, ytmusic:b]',
+      ]);
+      await c.groupEntries(
+        commandId: '10',
+        expectedRevision: 5,
+        entryIds: two,
+        point: QueuePointKind.loopGroup,
+      );
+      await c.renameGroup(
+        commandId: '11',
+        expectedRevision: 5,
+        groupId: '9',
+        name: 'Trip',
+      );
+      await c.shuffleEntries(
+        commandId: '12',
+        expectedRevision: 5,
+        entryIds: two,
+      );
+      expect(port.calls.skip(port.calls.length - 3), [
+        'group [11, 10] loop 5',
+        'nameGroup 9 Trip 5',
+        'mix [11, 10] 5',
+      ]);
+      final bad = await c.groupEntries(
+        commandId: '9',
+        expectedRevision: 5,
+        entryIds: ['x', '1'],
+      );
+      expect((bad as Rejected).reason, ErrorCode.invalid);
     });
 
     test('a dislike takes back a like, and a like a dislike', () async {

@@ -18,21 +18,10 @@ pub enum QueuePoint {
     StopAfter(QueueEntryId),
     /// The queue plays from its first entry up to this one, over and over.
     LoopTo(QueueEntryId),
-}
-
-impl QueuePoint {
-    pub fn entry(self) -> QueueEntryId {
-        match self {
-            Self::StopAfter(e) | Self::LoopTo(e) => e,
-        }
-    }
-
-    fn at(self, e: QueueEntryId) -> Self {
-        match self {
-            Self::StopAfter(_) => Self::StopAfter(e),
-            Self::LoopTo(_) => Self::LoopTo(e),
-        }
-    }
+    /// Like `StopAfter`, for the last song that this group has by then.
+    StopAfterGroup(u64),
+    /// Once the queue gets to this group, it plays that over and over.
+    LoopGroup(u64),
 }
 
 /// A playlist that plays after the queue's own songs. Its songs are loaded shortly
@@ -75,17 +64,45 @@ impl Queue {
         self.point
     }
 
+    /// The entry after which the queue turns.
+    pub fn point_entry(&self) -> Option<QueueEntryId> {
+        self.entry_of(self.point?)
+    }
+
+    fn entry_of(&self, p: QueuePoint) -> Option<QueueEntryId> {
+        match p {
+            QueuePoint::StopAfter(e) | QueuePoint::LoopTo(e) => Some(e),
+            QueuePoint::StopAfterGroup(g) | QueuePoint::LoopGroup(g) => {
+                self.group(g)?.entries.last().copied()
+            }
+        }
+    }
+
+    /// Where the loop starts again, if there is one.
+    pub(super) fn loop_start(&self) -> Option<usize> {
+        match self.point? {
+            QueuePoint::LoopTo(_) => Some(0),
+            QueuePoint::LoopGroup(g) => self.index_of(*self.group(g)?.entries.first()?),
+            _ => None,
+        }
+    }
+
     /// Sets the point, replacing any other, or takes it away. An entry that has already
     /// played can't be one, except for a stop while the whole queue repeats.
     pub fn set_point(&mut self, expected: Option<u64>, point: Option<QueuePoint>) -> Result<()> {
         self.check(expected)?;
         if let Some(p) = point {
-            self.index_of(p.entry())
-                .ok_or_else(|| Error::not_found("queue entry"))?;
+            let entry = (self.entry_of(p).filter(|e| self.index_of(*e).is_some()))
+                .ok_or_else(|| Error::not_found("queue entry or group"))?;
             if !self.reaches(p) {
                 return Err(Error::invalid("the queue is already past this song"));
             }
-            self.passing.retain(|e| *e != p.entry());
+            // What loops doesn't play only once.
+            let looped: Vec<_> = match p {
+                QueuePoint::LoopGroup(g) => self.group(g).map_or(vec![], |g| g.entries.clone()),
+                _ => vec![entry],
+            };
+            self.passing.retain(|e| !looped.contains(e));
         }
         self.point = point;
         self.bump();
@@ -94,24 +111,28 @@ impl Queue {
 
     /// Whether playback stops once the current entry ends.
     pub fn stops_here(&self) -> bool {
-        self.current.is_some() && self.point == self.current.map(QueuePoint::StopAfter)
+        self.current.is_some() && !self.loops() && self.point_entry() == self.current
     }
 
     pub(super) fn loops_here(&self) -> bool {
-        self.current.is_some() && self.point == self.current.map(QueuePoint::LoopTo)
+        self.current.is_some() && self.loops() && self.point_entry() == self.current
     }
 
     pub(super) fn loops(&self) -> bool {
-        matches!(self.point, Some(QueuePoint::LoopTo(_)))
+        self.point.is_some_and(Self::is_loop)
+    }
+
+    fn is_loop(p: QueuePoint) -> bool {
+        matches!(p, QueuePoint::LoopTo(_) | QueuePoint::LoopGroup(_))
     }
 
     fn reaches(&self, p: QueuePoint) -> bool {
-        match (self.index_of(p.entry()), self.current_index()) {
+        let at = self.entry_of(p).and_then(|e| self.index_of(e));
+        match (at, self.current_index()) {
             (None, _) => false,
             (Some(_), None) => true,
             (Some(at), Some(now)) => {
-                at >= now
-                    || (matches!(p, QueuePoint::StopAfter(_)) && self.repeat == RepeatMode::All)
+                at >= now || (!Self::is_loop(p) && self.repeat == RepeatMode::All)
             }
         }
     }
@@ -124,18 +145,30 @@ impl Queue {
     }
 
     /// Before entries leave the queue: a point on one of them moves to the entry before,
-    /// so the music still stops or loops at the same place.
+    /// so the music still stops or loops at the same place. One on a group follows that.
     pub(super) fn save_point_from(&mut self, leaving: &[QueueEntryId]) {
-        let Some(p) = self.point.filter(|p| leaving.contains(&p.entry())) else {
-            return;
+        let (at, moved): (_, fn(QueueEntryId) -> QueuePoint) = match self.point {
+            Some(QueuePoint::StopAfter(e)) => (e, QueuePoint::StopAfter),
+            Some(QueuePoint::LoopTo(e)) => (e, QueuePoint::LoopTo),
+            Some(QueuePoint::StopAfterGroup(g)) => {
+                let all = (self.group(g)).filter(|g| g.entries.iter().all(|e| leaving.contains(e)));
+                match all.and_then(|g| g.entries.last()) {
+                    Some(e) => (*e, QueuePoint::StopAfter),
+                    None => return,
+                }
+            }
+            _ => return,
         };
-        let before = self.index_of(p.entry()).and_then(|i| {
+        if !leaving.contains(&at) {
+            return;
+        }
+        let before = self.index_of(at).and_then(|i| {
             self.entries[..i]
                 .iter()
                 .rev()
                 .find(|e| !leaving.contains(&e.id))
         });
-        self.point = before.map(|e| p.at(e.id));
+        self.point = before.map(|e| moved(e.id));
     }
 
     // ---- playlists behind the queue ----------------------------------------------
@@ -232,7 +265,7 @@ impl Queue {
         let next = self.current_index().map_or(0, |i| i + 1);
         let drop: Vec<QueueEntryId> = self.entries[next..]
             .iter()
-            .filter(|e| e.origin.is_automatic() && !e.pinned && unwanted(&e.track))
+            .filter(|e| e.is_loose() && unwanted(&e.track))
             .map(|e| e.id)
             .collect();
         if !drop.is_empty() {

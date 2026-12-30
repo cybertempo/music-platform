@@ -528,6 +528,118 @@ void main() {
     expect(list().title, 'Mine');
     expect(f.notices.current, isEmpty);
   });
+  test('songs of the queue are moved, grouped, put back and undone', () async {
+    final c = f.commands;
+    await c.clearQueue(
+      commandId: '0',
+      expectedRevision: f.queue.current.revision,
+    );
+    await c.addToQueue(
+      commandId: '1',
+      expectedRevision: f.queue.current.revision,
+      trackIds: ['t1', 't2', 't3', 't4', 't5'],
+    );
+    final names = {
+      for (final (i, e) in f.queue.current.entries.indexed) e.entryId: '$i',
+    };
+    final ids = names.keys.toList();
+    String show() =>
+        [for (final e in f.queue.current.entries) names[e.entryId] ?? 'x']
+            .join();
+    String groups() => f.queue.current.groups
+        .map((g) => g.entryIds.map((e) => names[e] ?? 'x').join())
+        .join(' ');
+    int rev() => f.queue.current.revision;
+    List<String> pick(String s) => [
+      for (final i in s.split('')) ids[int.parse(i)],
+    ];
+    const start = '012345';
+    expect(show(), start);
+    Future<Reply> move(String s, int to) => c.moveEntries(
+      commandId: 'm',
+      expectedRevision: rev(),
+      entryIds: pick(s),
+      toIndex: to,
+    );
+    Future<Reply> undo() =>
+        c.undoQueueEdit(commandId: 'u', expectedRevision: rev());
+
+    await move('41', 2);
+    expect(show(), '024135');
+    await undo();
+    expect(show(), start);
+    expect((await undo() as Rejected).reason, ErrorCode.not_found);
+
+    final made = await c.groupEntries(
+      commandId: 'g',
+      expectedRevision: rev(),
+      entryIds: pick('42'),
+    );
+    final group = (made as Ack).createdId!;
+    expect((show(), groups()), ('013425', '42'));
+    await c.insertAfter(
+      commandId: 'i',
+      expectedRevision: rev(),
+      entryId: ids[4],
+      trackIds: ['t1'],
+    );
+    expect(groups(), '4x2');
+    await move('1', 3);
+    expect(groups(), '41x2');
+    await move('1', 0);
+    expect(groups(), '4x2');
+    await undo();
+    expect((show(), groups()), ('0341x25', '41x2'));
+    await c.renameGroup(
+      commandId: 'n',
+      expectedRevision: rev(),
+      groupId: group,
+      name: ' Trip ',
+    );
+    expect(f.queue.current.groups.single.name, 'Trip');
+    await c.setQueuePoint(
+      commandId: 'l',
+      expectedRevision: rev(),
+      point: (entryId: ids[4], kind: QueuePointKind.loopGroup),
+    );
+    expect(f.queue.current.point?.entryId, ids[2]);
+    await c.shuffleEntries(
+      commandId: 's',
+      expectedRevision: rev(),
+      entryIds: f.queue.current.groups.single.entryIds,
+    );
+    expect((show(), groups()), ('032x145', '2x14'));
+    expect(f.queue.current.point?.entryId, ids[4]);
+    await undo();
+    expect((show(), groups()), ('0341x25', '41x2'));
+    await c.ungroup(commandId: 'x', expectedRevision: rev(), groupId: group);
+    expect(f.queue.current.point, isNull);
+    expect((show(), groups()), ('03412x5', ''));
+    await c.removeEntries(
+      commandId: 'r',
+      expectedRevision: rev(),
+      entryIds: pick('23'),
+    );
+    expect(show(), '041x5');
+
+    final list = await c.createPlaylist(
+      commandId: 'p',
+      name: 'Picked',
+      trackIds: ['t3', 't1', 't2'],
+    ) as Ack;
+    Playlist open() => f.library.current.playlists.firstWhere(
+      (p) => p.playlistId == list.createdId,
+    );
+    await c.movePlaylistEntries(
+      commandId: 'q',
+      id: list.createdId!,
+      entryIds: [open().entries[2].entryId, open().entries[0].entryId],
+      toIndex: 1,
+      expectedRevision: 0,
+    );
+    expect(open().entries.map((e) => e.track.trackId), ['t1', 't2', 't3']);
+  });
+
   test('a dislike in a moment is gone after it, and the like stays', () async {
     final f = FakeAppApi();
     final id = f.queue.current.entries.first.track.trackId;

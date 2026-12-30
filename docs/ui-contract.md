@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.16, 2026-12-30. Changes to this file go through a pull request and bump the version.
+Status: draft v0.17, 2026-12-30. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -69,7 +69,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | Stream | Contents |
 | --- | --- |
 | `playback` | status (idle, loading, buffering, playing, paused, ended, error), current entry ID, track, position ms + sampled-at time, duration ms, volume (0–100, app volume only), output route name, error code |
-| `queue` | revision, entries (entry ID, track, origin: manual, radio, linked, fallback; pinned flag; recommendation reason if any: reason code, short text, source, algorithm version), current index, repeat (off, one, all, count N), shuffle (off, tracks, albums), end behaviour (stop, continue radio, play fallback playlist + its playlist ID), temporary flag (true while "Play temporarily" holds the previous queue), point (the entry the queue stops after or loops up to, if any), linked playlists that play after it, in order (link ID, playlist ID, title, artwork, track count if known) |
+| `queue` | revision, entries (entry ID, track, origin: manual, radio, linked, fallback; pinned flag; recommendation reason if any: reason code, short text, source, algorithm version), current index, repeat (off, one, all, count N), shuffle (off, tracks, albums), end behaviour (stop, continue radio, play fallback playlist + its playlist ID), temporary flag (true while "Play temporarily" holds the previous queue), point (the entry the queue stops after or loops up to, if any), linked playlists that play after it, in order (link ID, playlist ID, title, artwork, track count if known), groups (group ID, name if any, entry IDs in queue order) |
 | `outputs` | available outputs (ID, name, kind: speaker, headphones, Bluetooth, USB, HDMI, cast receiver), selected output, per-output EQ profile name |
 | `playbackModes` | crossfade seconds (0 = off), gapless same-album on/off, loudness normalisation on/off, hold-to-preview available, and per effect (crossfade, Lift, Pulse, EQ, normalisation) whether this backend and output support it, with a reason when not (M4 effects: `unsupported` until M4) |
 | `linkedTracks` | rules: rule ID, track A, track B (B always follows A); rejected cycles come back as `invalid` |
@@ -196,14 +196,14 @@ work for any song shown, played or not; in an empty queue the first added song w
 | Area | Commands |
 | --- | --- |
 | Playback | `play(trackId or entryId)`, `playCollection(kind, id, startIndex, shuffle)`, `pause`, `resume`, `seek(ms)`, `seekBy(ms)` (±10 s buttons), `next`, `previous`, `setVolume(0–100)`, `selectOutput(outputId)`, `playTemporarily(trackIds)` (restores the previous queue afterwards) |
-| Queue | `playNext(trackId)`, `addToQueue(trackIds)`, `insertAfter(entryId, trackIds)`, `addCollectionToQueue(album or playlist, id, afterEntryId?)` (no revision; without an entry: after the songs the listener queued), `setQueuePoint(stop after or loop to an entry, or none)`, `remove(entryId)`, `move(entryId, toIndex)`, `pinEntry(entryId, on)`, `setRepeat(off, one, all, count N)`, `setShuffle(off, tracks, albums)`, `setEndBehaviour(stop, radio, fallback playlistId)`, `clearAutoplay`, `clearQueue` |
+| Queue | `playNext(trackId)`, `addToQueue(trackIds)`, `insertAfter(entryId, trackIds)`, `addCollectionToQueue(album or playlist, id, afterEntryId?)` (no revision; without an entry: after the songs the listener queued), `setQueuePoint(stop after or loop to an entry, stop after or loop a group, or none)`, `remove(entryId)`, `move(entryId, toIndex)`, `moveEntries(entryIds, toIndex)`, `removeEntries(entryIds)`, `undoQueueEdit`, `shuffleEntries(entryIds)`, `groupEntries(entryIds, stop after or loop?)`, `renameGroup(groupId, name)`, `ungroup(groupId, entryIds?)`, `pinEntry(entryId, on)`, `setRepeat(off, one, all, count N)`, `setShuffle(off, tracks, albums)`, `setEndBehaviour(stop, radio, fallback playlistId)`, `clearAutoplay`, `clearQueue` |
 | Linked playlists | `linkPlaylist(playlistId)`, `unlinkPlaylist(linkId)`, `moveLinkedPlaylist(linkId, toIndex)` |
 | Linked tracks | `linkTracks(trackA, trackB)`, `unlinkTracks(ruleId)` |
 | Playback modes | `setCrossfade(seconds)` (M4), `setGapless(on)`, `setNormalisation(on)`, `startHoldPreview(trackId)` / `endHoldPreview` (M4) |
 | Search | `search(query, kind)`, `loadMore(target)`, `openLink(text)`, `clearRecentSearches`, `removeRecentSearch(query)` |
 | Browse | `loadHome`, `refreshHome`, `loadExplore(section)`, `openArtist(artistId)`, `openAlbum(albumId)`, `openPlaylist(playlistId)`, `openTrackDetails(trackId)` |
 | Track | `chooseVersion(trackId, versionTrackId)`, `correctIdentity(trackId, recordingId)`, `setTrim(trackId, startMs?, endMs?)` (M2b), `clearTrim(trackId)` (M2b), `shareLink(trackId)` (returns the public provider page link, never a stream link) |
-| Playlists | `createPlaylist(name, folderId?)`, `renamePlaylist(id, name)`, `setPlaylistDescription(id, text)`, `deletePlaylist(id)` (with Undo notice), `addToPlaylist(id, trackIds, expectedRevision)`, `removeFromPlaylist(id, entryIds, expectedRevision)`, `movePlaylistEntry(id, entryId, toIndex, expectedRevision)`, `duplicatePlaylist(id)` (an online one becomes an editable copy), `addPlaylistToLibrary(playlistId)` and `removePlaylistFromLibrary(playlistId)` (keep an online playlist; `savePlaylist` downloads) |
+| Playlists | `createPlaylist(name, folderId?, trackIds?)`, `renamePlaylist(id, name)`, `setPlaylistDescription(id, text)`, `deletePlaylist(id)` (with Undo notice), `addToPlaylist(id, trackIds, expectedRevision)`, `removeFromPlaylist(id, entryIds, expectedRevision)`, `movePlaylistEntry(id, entryId, toIndex, expectedRevision)`, `movePlaylistEntries(id, entryIds, toIndex, expectedRevision)`, `duplicatePlaylist(id)` (an online one becomes an editable copy), `addPlaylistToLibrary(playlistId)` and `removePlaylistFromLibrary(playlistId)` (keep an online playlist; `savePlaylist` downloads) |
 | Folders and tags (M2a) | `createFolder(name, parentId?)`, `renameFolder(folderId, name)`, `deleteFolder(folderId)` (playlists move up), `moveToFolder(playlistId or folderId, folderId?)`, `createTag(name)`, `renameTag(tagId, name)`, `deleteTag(tagId)`, `tag(trackIds, tagId)`, `untag(trackIds, tagId)` |
 | Listen Later (M2a) | `addToListenLater(trackIds)`, `removeFromListenLater(trackIds)` |
 | Smart playlists (M2b) | `previewSmartPlaylist(rules)`, `createSmartPlaylist(name, rules, options)`, `updateSmartPlaylist(id, rules, options)`, `refreshSmartPlaylist(id)` |
@@ -248,13 +248,30 @@ Fixture: 45 minutes of pre-1990 Malayalam or Tamil, medium energy, at most two s
 
 **Interval schedule.** `{ id, name, steps: [{ kind: work | rest, durationS, targetSpm?, energy?: low | medium | high }], repeat: N }`.
 
-**Queue point.** `{ entryId, kind: stopAfter | loopTo }`, one at a time, on the current entry or a later one.
+**Queue point.** `{ entryId, kind: stopAfter | loopTo | stopAfterGroup | loopGroup }`, one at a time, on the current entry or a later one.
 `stopAfter`: the music stops when that entry ends, Play goes on with the next one, and the point is gone. If what
 comes next still has to be loaded (a linked playlist, radio, the fallback), Play loads it; `playback` is `loading` meanwhile.
 `loopTo`: the queue plays from its first entry to that one, over and over, until the point is cleared or an entry
 after it is played. Nothing leaves the queue. The point moves with its entry; if the entry is removed it goes to the
 one before. It wins over the end behaviour and over repeat: repeating one song, or each song a number of times, waits
 until the point is gone. Next at a `stopAfter` entry plays on; at a `loopTo` entry it starts the loop again.
+
+**Several songs and groups.** What is selected is the UI's own state; it sends entry IDs in the order they were tapped.
+`moveEntries` puts them next to each other in that order; `toIndex` counts the queue without them. `groupEntries` puts them
+where the first of them that is still to come is, and the current entry leads if it is one of them. A group is always one
+unbroken run of two or more songs: what is added or dropped between two of its songs joins it (also `playNext` while it
+plays), a song moved away leaves it, one next to its own group's edge stays, and with fewer than two left it is gone. There
+are no groups inside groups. Shuffle moves a group as one and keeps its order; a queue point works inside it; suggestions in
+it count as the listener's own. `ungroup` puts each song right after the one it used to follow if that is playing or still to
+come, or else right before the one that used to follow it if that is still to come, or else leaves it where the group is; the
+current entry and played ones don't move. `shuffleEntries`
+mixes only those of the songs that are still to come. `undoQueueEdit` takes back the last `move`, `moveEntries`, `remove`,
+`removeEntries`, `shuffleEntries`, `groupEntries` or `ungroup` once: order, pins, groups and the point are as before, songs added since stay, and
+what plays goes on. Switches: `queue_selection`, `queue_groups`.
+
+**Points on a group.** `stopAfterGroup` and `loopGroup` follow the group: `entryId` is whichever song is its last, and any of
+its songs sets one. `loopGroup` starts once the queue gets to the group and ends when a song after it is played, the point is
+cleared or the group is gone. When only one song is left of a group, a loop ends and a stop stays on that song.
 
 **Linked playlists.** They play in order once the songs the listener queued run out, ahead of radio suggestions. Shortly
 before its turn a playlist's songs join `entries` (origin `manual`) and it leaves `linkedPlaylists`. One that can't be
@@ -303,6 +320,8 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Album shuffle | M1 | `queue` | `setShuffle(albums)` |
 | End of queue: stop, radio, fallback playlist | M1 | `queue` | `setEndBehaviour` |
 | Queue song menu: add after, stop or loop here | M1 | `queue` (point) | `insertAfter`, `addCollectionToQueue`, `setQueuePoint` |
+| Several queue songs at once, undo | M1 | `queue`, `playlist` | `moveEntries`, `removeEntries`, `shuffleEntries`, `undoQueueEdit`, `movePlaylistEntries` |
+| Groups in the queue | M1 | `queue` (groups) | `groupEntries`, `ungroup`, `renameGroup`, `setQueuePoint` |
 | Linked playlists | M1 | `queue` (linked playlists) | Linked playlists |
 | Linked tracks | M1 | `linkedTracks`, `queue` | Linked tracks |
 | Gapless same-album, normalisation | M1 | `playbackModes` | `setGapless`, `setNormalisation` |

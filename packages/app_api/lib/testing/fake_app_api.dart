@@ -1409,6 +1409,7 @@ class FakeAppApi implements AppApi {
     endBehaviour: EndBehaviour.continueRadio,
     point: null,
     linkedPlaylists: const [],
+    groups: const [],
   ));
   @override
   Read<QueueView> get queue => _queue;
@@ -2274,9 +2275,11 @@ class FakeAppApi implements AppApi {
     EndBehaviour? end,
     QueuePoint? Function()? point,
     List<LinkedPlaylist>? linked,
+    List<QueueGroup>? groups,
   }) {
     final q = queue.current;
     final at = point == null ? q.point : point();
+    final whole = _whole(groups ?? q.groups, rows);
     _queue.emit((
       revision: q.revision + 1,
       entries: List.unmodifiable(rows),
@@ -2288,10 +2291,71 @@ class FakeAppApi implements AppApi {
       playlistId: end == null ? q.playlistId : playlistId,
       temporary: false,
       endBehaviour: end ?? q.endBehaviour,
-      point: rows.any((e) => e.entryId == at?.entryId) ? at : null,
+      point: _pointIn(at, q.groups, whole, rows),
       linkedPlaylists: List.unmodifiable(linked ?? q.linkedPlaylists),
+      groups: whole,
     ));
   }
+
+  static bool _ofGroup(QueuePointKind? k) =>
+      k == QueuePointKind.stopAfterGroup || k == QueuePointKind.loopGroup;
+
+  /// A point on a group follows that; any other its song.
+  static QueuePoint? _pointIn(
+    QueuePoint? p,
+    List<QueueGroup> before,
+    List<QueueGroup> groups,
+    List<Entry> rows,
+  ) {
+    if (p == null) return null;
+    if (!_ofGroup(p.kind)) {
+      return rows.any((e) => e.entryId == p.entryId) ? p : null;
+    }
+    final id = [
+      ...groups,
+      ...before,
+    ].where((g) => g.entryIds.contains(p.entryId)).firstOrNull?.groupId;
+    final g = groups.where((g) => g.groupId == id).firstOrNull;
+    return g == null ? null : (entryId: g.entryIds.last, kind: p.kind);
+  }
+
+  /// A group is all that lies from its first to its last song, and at least two.
+  static List<QueueGroup> _whole(List<QueueGroup> groups, List<Entry> rows) => [
+    for (final g in groups)
+      if ([
+            for (final (i, e) in rows.indexed)
+              if (g.entryIds.contains(e.entryId)) i,
+          ]
+          case [final first, ..., final last])
+        (
+          groupId: g.groupId,
+          name: g.name,
+          entryIds: [for (final e in rows.sublist(first, last + 1)) e.entryId],
+        ),
+  ];
+
+  /// The songs each grouped one was between: the one before it, and the next one
+  /// outside its group.
+  final _homes = <String, List<({String id, String? after, String? before})>>{};
+  ({QueueView queue, List<Entry> removed})? _undoable;
+
+  String? _groupOf(String entryId) => queue.current.groups
+      .where((g) => g.entryIds.contains(entryId))
+      .firstOrNull
+      ?.groupId;
+
+  /// The groups without some of their songs.
+  List<QueueGroup> _groupsWithout(Iterable<String> ids) => [
+    for (final g in queue.current.groups)
+      (
+        groupId: g.groupId,
+        name: g.name,
+        entryIds: [
+          for (final e in g.entryIds)
+            if (!ids.contains(e)) e,
+        ],
+      ),
+  ].where((g) => g.entryIds.length > 1).toList();
 
   /// Drops upcoming suggestions of a song that must not be suggested.
   void _unsuggest(String trackId) {
@@ -2560,6 +2624,14 @@ class _Commands implements Commands {
   Future<Reply> next({required String commandId}) async {
     final here = q.point?.entryId == f.playback.current.entryId;
     if (here && q.point?.kind == QueuePointKind.loopTo) return f._play(0);
+    if (here && q.point?.kind == QueuePointKind.loopGroup) {
+      final g = q.groups.firstWhere(
+        (g) => g.entryIds.contains(q.point!.entryId),
+      );
+      return f._play(
+        q.entries.indexWhere((e) => e.entryId == g.entryIds.first),
+      );
+    }
     if (here) f._edit([...q.entries], point: () => null);
     return f._play(q.currentIndex + 1);
   }
@@ -2644,7 +2716,10 @@ class _Commands implements Commands {
 
   Reply _insert(List<Entry> rows, String? after, List<TrackView> songs) {
     final radio = rows.indexWhere(
-      (e) => e.origin == Origin.radio && !e.pinned,
+      (e) =>
+          e.origin == Origin.radio &&
+          !e.pinned &&
+          f._groupOf(e.entryId) == null,
       q.currentIndex + 1,
     );
     var at = radio < 0 ? rows.length : radio;
@@ -2695,6 +2770,10 @@ class _Commands implements Commands {
       final i = rows.indexWhere((e) => e.entryId == point?.entryId);
       if (point != null && i < 0) return const Rejected(ErrorCode.not_found);
       if (point != null && i < q.currentIndex) return invalid;
+      if (FakeAppApi._ofGroup(point?.kind) &&
+          f._groupOf(point!.entryId) == null) {
+        return const Rejected(ErrorCode.not_found);
+      }
       f._edit(rows, point: () => point);
       return ack;
     });
@@ -2763,29 +2842,11 @@ class _Commands implements Commands {
     required int expectedRevision,
     required String entryId,
   }) async {
-    return f._check(expectedRevision, (rows) {
-      final i = rows.indexWhere((e) => e.entryId == entryId);
-      if (i < 0) return invalid;
-      final active = i == q.currentIndex;
-      rows.removeAt(i);
-      f._edit(rows);
-      if (!active) return ack;
-      if (i < rows.length) return f._play(i);
-      f._state(Status.ended);
-      final p = f.playback.current;
-      f._playback.emit((
-        entryId: null,
-        track: null,
-        status: Status.ended,
-        positionMs: 0,
-        durationMs: 0,
-        sampledAt: p.sampledAt,
-        volume: p.volume,
-        outputRouteName: p.outputRouteName,
-        errorCode: null,
-      ));
-      return ack;
-    });
+    return removeEntries(
+      commandId: commandId,
+      expectedRevision: expectedRevision,
+      entryIds: [entryId],
+    );
   }
 
   @override
@@ -2795,11 +2856,282 @@ class _Commands implements Commands {
     required String entryId,
     required int toIndex,
   }) async {
-    return f._check(expectedRevision, (rows) {
-      final i = rows.indexWhere((e) => e.entryId == entryId);
-      if (i < 0 || toIndex < 0 || toIndex >= rows.length) return invalid;
-      rows.insert(toIndex, rows.removeAt(i));
-      f._edit(rows);
+    return moveEntries(
+      commandId: commandId,
+      expectedRevision: expectedRevision,
+      entryIds: [entryId],
+      toIndex: toIndex,
+    );
+  }
+
+  /// An edit of several entries that can be undone.
+  Reply _several(
+    int revision,
+    List<String> ids,
+    Reply Function(List<Entry> rows, List<Entry> chosen) edit,
+  ) => f._check(revision, (rows) {
+    if (ids.isEmpty || ids.toSet().length != ids.length) return invalid;
+    final chosen = [
+      for (final id in ids) ...rows.where((e) => e.entryId == id),
+    ];
+    if (chosen.length != ids.length) {
+      return const Rejected(ErrorCode.not_found);
+    }
+    f._undoable = (queue: q, removed: const []);
+    return edit(rows, chosen);
+  });
+
+  @override
+  Future<Reply> moveEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+    required int toIndex,
+  }) async => _several(expectedRevision, entryIds, (rows, chosen) {
+    rows.removeWhere(chosen.contains);
+    final to = toIndex.clamp(0, rows.length);
+    final above = to == 0 ? null : f._groupOf(rows[to - 1].entryId);
+    final below = to == rows.length ? null : f._groupOf(rows[to].entryId);
+    rows.insertAll(to, chosen);
+    final leaving = {...entryIds};
+    if (above == null || above != below) {
+      for (final g in q.groups) {
+        final own = g.entryIds.where(entryIds.contains).toSet();
+        if (own.isEmpty) continue;
+        final run = entryIds.skipWhile((e) => !own.contains(e));
+        final keep = own.length == g.entryIds.length
+            ? run.takeWhile(own.contains)
+            : above == g.groupId
+            ? entryIds.takeWhile(own.contains)
+            : below == g.groupId
+            ? entryIds.reversed.takeWhile(own.contains)
+            : const <String>[];
+        if (own.length < g.entryIds.length || keep.length == own.length) {
+          leaving.removeAll(keep.toList());
+        }
+      }
+    }
+    f._edit(rows, groups: f._groupsWithout(leaving));
+    return ack;
+  });
+
+  @override
+  Future<Reply> removeEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+  }) async => _several(expectedRevision, entryIds, (rows, chosen) {
+    f._undoable = (queue: q, removed: chosen);
+    final active = q.currentIndex >= 0 && chosen.contains(rows[q.currentIndex]);
+    final next = rows
+        .skip(q.currentIndex < 0 ? 0 : q.currentIndex)
+        .where((e) => !chosen.contains(e))
+        .firstOrNull;
+    rows.removeWhere(chosen.contains);
+    f._edit(rows);
+    if (!active) return ack;
+    if (next != null) return f._play(rows.indexOf(next));
+    f._state(Status.ended);
+    final p = f.playback.current;
+    f._playback.emit((
+      entryId: null,
+      track: null,
+      status: Status.ended,
+      positionMs: 0,
+      durationMs: 0,
+      sampledAt: p.sampledAt,
+      volume: p.volume,
+      outputRouteName: p.outputRouteName,
+      errorCode: null,
+    ));
+    return ack;
+  });
+
+  @override
+  Future<Reply> undoQueueEdit({
+    required String commandId,
+    required int expectedRevision,
+  }) async => f._check(expectedRevision, (rows) {
+    final u = f._undoable;
+    if (u == null) return const Rejected(ErrorCode.not_found);
+    f._undoable = null;
+    final old = [
+      for (final e in u.queue.entries)
+        if (rows.contains(e) || u.removed.contains(e)) e,
+    ];
+    // What was added since stays, after the entry it follows now.
+    for (final (i, e) in rows.indexed) {
+      if (old.contains(e)) continue;
+      old.insert(i == 0 ? 0 : old.indexOf(rows[i - 1]) + 1, e);
+    }
+    f._edit(old, point: () => u.queue.point, groups: u.queue.groups);
+    return ack;
+  });
+
+  @override
+  Future<Reply> groupEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+    QueuePointKind? point,
+  }) async => _several(expectedRevision, entryIds, (rows, chosen) {
+    if (chosen.length < 2) return invalid;
+    if (point != null && !FakeAppApi._ofGroup(point)) return invalid;
+    final now = q.currentIndex < 0 ? null : rows[q.currentIndex];
+    if (chosen.remove(now)) chosen.insert(0, now!);
+    final first = chosen
+        .map(rows.indexOf)
+        .firstWhere(
+          (i) => i >= q.currentIndex,
+          orElse: () => rows.indexOf(chosen.first),
+        );
+    final id = 'group-${f._serial++}';
+    f._homes[id] = [
+      for (final (i, e) in rows.indexed)
+        if (chosen.contains(e))
+          (
+            id: e.entryId,
+            after: i == 0 ? null : rows[i - 1].entryId,
+            before: rows
+                .skip(i + 1)
+                .where((x) => !chosen.contains(x))
+                .firstOrNull
+                ?.entryId,
+          ),
+    ];
+    final to = rows.take(first).where((e) => !chosen.contains(e)).length;
+    rows.removeWhere(chosen.contains);
+    final others = f._groupsWithout(entryIds);
+    rows.insertAll(_pastGroup(rows, others, to), chosen);
+    f._edit(
+      rows,
+      point: point == null
+          ? null
+          : () => (entryId: chosen.last.entryId, kind: point),
+      groups: [
+        ...others,
+        (
+          groupId: id,
+          name: null,
+          entryIds: [for (final e in chosen) e.entryId],
+        ),
+      ],
+    );
+    return Ack(createdId: id);
+  });
+
+  @override
+  Future<Reply> renameGroup({
+    required String commandId,
+    required int expectedRevision,
+    required String groupId,
+    required String name,
+  }) async => f._check(expectedRevision, (rows) {
+    if (name.trim().length > 40) return invalid;
+    if (!q.groups.any((g) => g.groupId == groupId)) {
+      return const Rejected(ErrorCode.not_found);
+    }
+    f._edit(
+      rows,
+      groups: [
+        for (final g in q.groups)
+          g.groupId != groupId
+              ? g
+              : (
+                  groupId: groupId,
+                  name: name.trim().isEmpty ? null : name.trim(),
+                  entryIds: g.entryIds,
+                ),
+      ],
+    );
+    return ack;
+  });
+
+  /// Always the reverse order, so that previews and tests know what to expect.
+  @override
+  Future<Reply> shuffleEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+  }) async {
+    final old = [
+      for (final e in q.entries.skip(q.currentIndex + 1))
+        if (entryIds.contains(e.entryId)) e.entryId,
+    ];
+    if (old.length < 2) return invalid;
+    final group = f._groupOf(old.first);
+    var to = q.entries.indexWhere((e) => e.entryId == old.first);
+    if (old.any((e) => f._groupOf(e) != group)) {
+      final rest = [
+        for (final e in q.entries)
+          if (!old.contains(e.entryId)) e,
+      ];
+      to = _pastGroup(rest, q.groups, to);
+    }
+    return moveEntries(
+      commandId: commandId,
+      expectedRevision: expectedRevision,
+      entryIds: old.reversed.toList(),
+      toIndex: to,
+    );
+  }
+
+  /// `at`, or the index after the group that it is inside of.
+  static int _pastGroup(List<Entry> rows, List<QueueGroup> groups, int at) {
+    bool inside(int i) =>
+        i > 0 &&
+        i < rows.length &&
+        groups.any(
+          (g) =>
+              g.entryIds.contains(rows[i - 1].entryId) &&
+              g.entryIds.contains(rows[i].entryId),
+        );
+    while (inside(at)) at++;
+    return at;
+  }
+
+  @override
+  Future<Reply> ungroup({
+    required String commandId,
+    required int expectedRevision,
+    required String groupId,
+    List<String>? entryIds,
+  }) async {
+    final g = q.groups.where((g) => g.groupId == groupId).firstOrNull;
+    if (g == null) return const Rejected(ErrorCode.not_found);
+    if (entryIds?.every(g.entryIds.contains) == false) return invalid;
+    return _several(expectedRevision, entryIds ?? g.entryIds, (rows, chosen) {
+      final out = {for (final e in chosen) e.entryId};
+      final now = q.currentIndex < 0 ? null : q.entries[q.currentIndex].entryId;
+      if (out.contains(now)) {
+        out.addAll(g.entryIds.takeWhile((e) => e != now));
+      }
+      if (g.entryIds.length < out.length + 2) out.addAll(g.entryIds);
+      final groups = f._groupsWithout(out);
+      int find(String? id) => rows.indexWhere((e) => e.entryId == id);
+      final homes = [
+        ...?f._homes[groupId],
+        for (final e in g.entryIds)
+          if (f._homes[groupId]?.any((h) => h.id == e) != true)
+            (id: e, after: null, before: null),
+      ];
+      for (final h in homes.where((h) => out.contains(h.id))) {
+        final i = find(h.id);
+        if (i < 0) continue;
+        final current = find(now);
+        final after = find(h.after), before = find(h.before);
+        final int at;
+        if (i > current && after >= 0 && after >= current) {
+          at = after + 1;
+        } else if (i > current && before > current) {
+          at = before;
+        } else {
+          at = i;
+        }
+        final e = rows.removeAt(i);
+        rows.insert(_pastGroup(rows, groups, at > i ? at - 1 : at), e);
+      }
+      f._edit(rows, groups: groups);
       return ack;
     });
   }
@@ -2846,6 +3178,7 @@ class _Commands implements Commands {
     required Shuffle mode,
   }) async {
     return f._check(expectedRevision, (rows) {
+      f._undoable = null;
       f._edit(rows, shuffle: mode);
       return ack;
     });
@@ -2876,6 +3209,7 @@ class _Commands implements Commands {
         (e) =>
             e.origin == Origin.radio &&
             !e.pinned &&
+            f._groupOf(e.entryId) == null &&
             e.entryId != f.playback.current.entryId,
       );
       f._edit(rows);
@@ -2890,6 +3224,7 @@ class _Commands implements Commands {
   }) async {
     return f._check(expectedRevision, (rows) {
       rows.removeWhere((e) => e.entryId != f.playback.current.entryId);
+      f._undoable = null;
       f._edit(rows, point: () => null, linked: const []);
       return ack;
     });
@@ -3284,9 +3619,12 @@ class _Commands implements Commands {
     required String commandId,
     required String name,
     String? folderId,
+    List<String> trackIds = const [],
   }) async {
     if (name.trim().isEmpty) return invalid;
-    final list = f.makeList(name, []);
+    final songs = [for (final id in trackIds) ?track(id)];
+    if (songs.length != trackIds.length) return invalid;
+    final list = f.makeList(name, songs);
     f.insert(list);
     return Ack(createdId: list.playlistId);
   }
@@ -3407,13 +3745,36 @@ class _Commands implements Commands {
     required int toIndex,
     required int expectedRevision,
   }) async {
+    return movePlaylistEntries(
+      commandId: commandId,
+      id: id,
+      entryIds: [entryId],
+      toIndex: toIndex,
+      expectedRevision: expectedRevision,
+    );
+  }
+
+  @override
+  Future<Reply> movePlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int toIndex,
+    required int expectedRevision,
+  }) async {
     if (id == offlineLibraryId) return invalid;
     return f._editPlaylist(id, expectedRevision, (p) {
-      final rows = [...p.entries];
-      final i = rows.indexWhere((e) => e.entryId == entryId);
-      if (i < 0 || toIndex < 0 || toIndex >= rows.length) return null;
-      final e = rows.removeAt(i);
-      return FakeAppApi._changed(p, entries: rows..insert(toIndex, e));
+      final moved = [
+        for (final id in entryIds.toSet())
+          ...p.entries.where((e) => e.entryId == id),
+      ];
+      if (moved.isEmpty || moved.length != entryIds.length) return null;
+      final rows = [
+        for (final e in p.entries)
+          if (!moved.contains(e)) e,
+      ];
+      rows.insertAll(toIndex.clamp(0, rows.length), moved);
+      return FakeAppApi._changed(p, entries: rows);
     });
   }
 

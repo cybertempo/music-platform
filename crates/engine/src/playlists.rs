@@ -106,6 +106,21 @@ impl Engine {
         })
     }
 
+    /// Makes a playlist, with songs in it if there are any. All of them are looked up
+    /// first, so a song that can't be found doesn't leave half a playlist behind.
+    pub async fn create_playlist(&self, title: &str, tracks: &[TrackId]) -> Result<PlaylistId> {
+        let lib = self.playlist_library()?;
+        let mut songs = Vec::with_capacity(tracks.len());
+        for t in tracks {
+            songs.push(self.track(t).await?);
+        }
+        let id = lib.create_playlist(title)?;
+        if !songs.is_empty() {
+            lib.add_to_playlist(&id, &songs, 0)?;
+        }
+        Ok(id)
+    }
+
     /// Adds songs to one of the listener's playlists and returns their entries.
     pub async fn add_to_playlist(
         &self,

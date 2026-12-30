@@ -110,11 +110,12 @@ impl Queue {
         }
         let mut q = before;
         // A stop or loop at the song itself is still to come.
-        let played = heard && q.point.map(QueuePoint::entry) != q.current;
+        let played = heard && q.point_entry() != q.current;
         let mut at = q
             .current_index()
             .map_or(q.entries.len(), |i| i + usize::from(played));
 
+        let stop = self.point_entry();
         let now = self.current_index();
         let mut coming = self.entries.split_off(now.map_or(0, |i| i + 1));
         let playing = now.and_then(|i| self.entries.get(i).cloned());
@@ -158,14 +159,16 @@ impl Queue {
         q.insert_entries(at, new);
 
         q.links = std::mem::take(&mut self.links);
+        // The later ones give way if two should overlap.
+        q.groups.append(&mut self.groups);
         q.number_after(self);
         q.linked.append(&mut self.linked);
         // What the listener asked for in the moment and hasn't happened yet.
         if self.end != EndBehaviour::Radio {
             q.end = self.end.clone();
         }
-        if let Some(QueuePoint::StopAfter(e)) = self.point
-            && q.index_of(e).is_some()
+        if let Some(QueuePoint::StopAfter(_) | QueuePoint::StopAfterGroup(_)) = self.point
+            && stop.is_some_and(|e| q.index_of(e).is_some())
         {
             q.point = self.point;
         }
