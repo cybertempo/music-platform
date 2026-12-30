@@ -584,7 +584,13 @@ class EngineCommands extends UnsupportedCommands {
       : _decide(_e.resume);
   @override
   Future<Reply> seek({required String commandId, required int ms}) =>
-      _run(() => _e.seek(ms < 0 ? 0 : ms));
+      _seek(ms < 0 ? 0 : ms);
+
+  Future<Reply> _seek(int ms) => _run(() {
+    _e.seek(ms);
+    api.soughtTo(ms);
+  });
+
   @override
   Future<Reply> seekBy({required String commandId, required int ms}) {
     final p = api.playback.current;
@@ -592,7 +598,7 @@ class EngineCommands extends UnsupportedCommands {
       0,
       p.durationMs > 0 ? p.durationMs : 1 << 31,
     );
-    return _run(() => _e.seek(target));
+    return _seek(target);
   }
 
   @override

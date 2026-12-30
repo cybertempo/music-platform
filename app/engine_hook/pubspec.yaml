@@ -1,0 +1,19 @@
+name: engine_hook
+description: "Tells the Android app about every Flutter engine, also one that starts without a window."
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.cybertempo.engine_hook
+        pluginClass: EngineHookPlugin

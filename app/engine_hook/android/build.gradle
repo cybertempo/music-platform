@@ -1,0 +1,18 @@
+group 'dev.cybertempo.engine_hook'
+version '1.0'
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'dev.cybertempo.engine_hook'
+    compileSdkVersion 36
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        minSdkVersion 21
+    }
+}
