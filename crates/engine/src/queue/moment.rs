@@ -3,11 +3,11 @@
 
 use music_core::{QueueEntryId, Track};
 
-use super::{EndBehaviour, EntryOrigin, Queue, QueueEntry, RepeatMode};
+use super::{EndBehaviour, EntryOrigin, LinkedPlaylist, Queue, QueueEntry, QueuePoint, RepeatMode};
 
 impl Queue {
-    /// Whether entries added from now on belong to a moment. A linked track goes by the
-    /// song it follows instead.
+    /// Whether entries added from now on belong to a moment. Songs that come from a
+    /// linked playlist or track go by that instead.
     pub fn set_in_moment(&mut self, on: bool) {
         self.in_moment = on;
     }
@@ -40,6 +40,12 @@ impl Queue {
             .collect()
     }
 
+    pub(crate) fn linked_in_moment(&self) -> Vec<LinkedPlaylist> {
+        let mut l = self.linked.clone();
+        l.retain(|l| l.in_moment);
+        l
+    }
+
     /// A copy without what belongs to a moment: the queue to go back to.
     pub(crate) fn without_moment(&self) -> Queue {
         let mut q = self.clone();
@@ -53,6 +59,7 @@ impl Queue {
             .find(|e| !e.in_moment)
             .map(|e| e.id);
         q.drop_ids(&gone);
+        q.linked.retain(|l| !l.in_moment);
         q.passing.clear();
         q.shared_play = false;
         q
@@ -102,9 +109,11 @@ impl Queue {
             return false;
         }
         let mut q = before;
+        // A stop or loop at the song itself is still to come.
+        let played = heard && q.point.map(QueuePoint::entry) != q.current;
         let mut at = q
             .current_index()
-            .map_or(q.entries.len(), |i| i + usize::from(heard));
+            .map_or(q.entries.len(), |i| i + usize::from(played));
 
         let now = self.current_index();
         let mut coming = self.entries.split_off(now.map_or(0, |i| i + 1));
@@ -113,6 +122,9 @@ impl Queue {
             && coming.iter().all(QueueEntry::is_loose)
             && at >= q.entries.len()
             && (q.repeat != RepeatMode::All || q.entries.is_empty())
+            && !q.loops()
+            && q.linked.is_empty()
+            && self.linked.is_empty()
             && !matches!(q.end, EndBehaviour::Fallback(_));
         if !nothing_follows {
             coming.retain(|e| !e.is_loose());
@@ -147,9 +159,15 @@ impl Queue {
 
         q.links = std::mem::take(&mut self.links);
         q.number_after(self);
+        q.linked.append(&mut self.linked);
         // What the listener asked for in the moment and hasn't happened yet.
         if self.end != EndBehaviour::Radio {
             q.end = self.end.clone();
+        }
+        if let Some(QueuePoint::StopAfter(e)) = self.point
+            && q.index_of(e).is_some()
+        {
+            q.point = self.point;
         }
         q.plays_of_current = self.plays_of_current;
         q.revision = self.revision.max(q.revision);
@@ -172,7 +190,7 @@ impl Queue {
         };
         let count = self.passing.len();
         self.passing.retain(|p| *p != last);
-        if self.passing.len() < count && self.repeat == RepeatMode::All {
+        if self.passing.len() < count && (self.repeat == RepeatMode::All || self.loops()) {
             self.drop_ids(&[last]);
         }
     }

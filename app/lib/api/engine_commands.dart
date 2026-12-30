@@ -32,6 +32,13 @@ class EngineCommands extends UnsupportedCommands {
     }
   }
 
+  /// As [_run], for commands that create something: [f] returns its ID.
+  Future<Reply> _runId(Future<String> Function() f) async {
+    String? id;
+    final r = await _run(() async => id = await f());
+    return r is Ack ? Ack(createdId: id) : r;
+  }
+
   static BigInt _entry(String id) => BigInt.parse(id);
 
   /// Goes up with everything the listener does that decides what plays. Something slow
@@ -43,7 +50,7 @@ class EngineCommands extends UnsupportedCommands {
     return _run(f);
   }
 
-  final _likes = <String, LatestWrite<bool>>{};
+  final _judging = <String, LatestWrite<Future<void> Function()>>{};
 
   // ---- diagnostics -----------------------------------------------------------------
 
@@ -509,7 +516,13 @@ class EngineCommands extends UnsupportedCommands {
     if (kind == 'album') {
       api.applyAlbum(id, await _e.album(id));
     } else {
-      api.applyPlaylist(id, await _e.playlist(id));
+      final p = await _e.playlist(id);
+      if (api.playlists.contains(id)) {
+        // Opening an online playlist that is kept also updates the kept copy.
+        await api.playlists.load();
+      } else {
+        api.applyPlaylist(id, p);
+      }
     }
     return api.collectionTrackIds(kind, id) ?? const [];
   }
@@ -625,6 +638,73 @@ class EngineCommands extends UnsupportedCommands {
     required List<String> trackIds,
   }) => _run(() => _e.queueAdd(trackIds, expectedRevision));
   @override
+  Future<Reply> insertAfter({
+    required String commandId,
+    required int expectedRevision,
+    required String entryId,
+    required List<String> trackIds,
+  }) => _run(
+    () => _e.queueInsertAfter(_entry(entryId), trackIds, expectedRevision),
+  );
+  @override
+  Future<Reply> addCollectionToQueue({
+    required String commandId,
+    required String kind,
+    required String id,
+    String? afterEntryId,
+  }) async {
+    final after = afterEntryId == null ? null : _entry(afterEntryId);
+    if (id == offlineLibraryId) {
+      final ids = api.saved.toList();
+      if (ids.isEmpty) return const Rejected(ErrorCode.not_found);
+      return _run(
+        () => after == null
+            ? _e.queueAdd(ids, api.revision)
+            : _e.queueInsertAfter(after, ids, api.revision),
+      );
+    }
+    if (kind != 'album' && kind != 'playlist') return unsupported;
+    return _run(
+      () => _e.queueAddCollection(id, isAlbum: kind == 'album', after: after),
+    );
+  }
+
+  @override
+  Future<Reply> setQueuePoint({
+    required String commandId,
+    required int expectedRevision,
+    required QueuePoint? point,
+  }) => _run(
+    () => _e.queueSetPoint(switch (point) {
+      null => null,
+      (:final entryId, kind: QueuePointKind.stopAfter) =>
+        QueuePointDto.stopAfter(_entry(entryId)),
+      (:final entryId, kind: QueuePointKind.loopTo) => QueuePointDto.loopTo(
+        _entry(entryId),
+      ),
+    }, expectedRevision),
+  );
+  @override
+  Future<Reply> linkPlaylist({
+    required String commandId,
+    required String playlistId,
+  }) => _runId(() async => '${await _e.linkPlaylist(playlistId)}');
+  @override
+  Future<Reply> unlinkPlaylist({
+    required String commandId,
+    required int expectedRevision,
+    required String linkId,
+  }) => _run(() => _e.unlinkPlaylist(_entry(linkId), expectedRevision));
+  @override
+  Future<Reply> moveLinkedPlaylist({
+    required String commandId,
+    required int expectedRevision,
+    required String linkId,
+    required int toIndex,
+  }) => _run(
+    () => _e.moveLinkedPlaylist(_entry(linkId), toIndex, expectedRevision),
+  );
+  @override
   Future<Reply> remove({
     required String commandId,
     required int expectedRevision,
@@ -689,6 +769,121 @@ class EngineCommands extends UnsupportedCommands {
     required String commandId,
     required int expectedRevision,
   }) => _decide(() => _e.queueClear(expectedRevision));
+
+  // ---- playlists -----------------------------------------------------------------
+
+  Future<Reply> _edit(String id, FutureOr<void> Function(EnginePort e) change) {
+    if (id == offlineLibraryId) {
+      return Future.value(const Rejected(ErrorCode.invalid));
+    }
+    return _run(() => api.playlists.edit((e) async => change(e)));
+  }
+
+  /// Folders come later, so a playlist can't be made in one yet.
+  @override
+  Future<Reply> createPlaylist({
+    required String commandId,
+    required String name,
+    String? folderId,
+  }) async => folderId != null
+      ? unsupported
+      : _runId(() => api.playlists.edit((e) async => e.createPlaylist(name)));
+  @override
+  Future<Reply> renamePlaylist({
+    required String commandId,
+    required String id,
+    required String name,
+    required int expectedRevision,
+  }) => _edit(id, (e) {
+    api.playlists.check(id, expectedRevision);
+    e.renamePlaylist(id, name);
+  });
+  @override
+  Future<Reply> setPlaylistDescription({
+    required String commandId,
+    required String id,
+    required String text,
+    required int expectedRevision,
+  }) => _edit(id, (e) {
+    api.playlists.check(id, expectedRevision);
+    e.setPlaylistDescription(id, text);
+  });
+  @override
+  Future<Reply> deletePlaylist({
+    required String commandId,
+    required String id,
+    required int expectedRevision,
+  }) async => id == offlineLibraryId
+      ? const Rejected(ErrorCode.invalid)
+      : await _run(() => api.playlists.delete(id, expectedRevision));
+  @override
+  Future<Reply> addToPlaylist({
+    required String commandId,
+    required String id,
+    required List<String> trackIds,
+    required int expectedRevision,
+  }) => _edit(id, (e) => e.addToPlaylist(id, trackIds, expectedRevision));
+  @override
+  Future<Reply> removeFromPlaylist({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  }) => _edit(
+    id,
+    (e) => e.removeFromPlaylist(id, [
+      for (final x in entryIds) int.parse(x),
+    ], expectedRevision),
+  );
+  @override
+  Future<Reply> movePlaylistEntry({
+    required String commandId,
+    required String id,
+    required String entryId,
+    required int toIndex,
+    required int expectedRevision,
+  }) => _edit(
+    id,
+    (e) =>
+        e.movePlaylistEntry(id, int.parse(entryId), toIndex, expectedRevision),
+  );
+  @override
+  Future<Reply> duplicatePlaylist({
+    required String commandId,
+    required String id,
+    required int expectedRevision,
+  }) async => id == offlineLibraryId
+      ? const Rejected(ErrorCode.invalid)
+      : await _runId(() => api.playlists.edit((e) => e.duplicatePlaylist(id)));
+  @override
+  Future<Reply> addPlaylistToLibrary({
+    required String commandId,
+    required String playlistId,
+  }) => _edit(playlistId, (e) => e.followPlaylist(playlistId));
+  @override
+  Future<Reply> removePlaylistFromLibrary({
+    required String commandId,
+    required String playlistId,
+  }) => _edit(playlistId, (e) => e.unfollowPlaylist(playlistId));
+
+  /// Only deleting a playlist can be undone so far.
+  @override
+  Future<Reply> undo({
+    required String commandId,
+    required String noticeId,
+  }) async {
+    var found = false;
+    final r = await _run(
+      () async => found = await api.playlists.undo(noticeId),
+    );
+    return r is Ack && !found ? const Rejected(ErrorCode.not_found) : r;
+  }
+
+  @override
+  Future<Reply> dismiss({
+    required String commandId,
+    required String noticeId,
+  }) => _run(() => api.dismissNotice(noticeId));
 
   // ---- search --------------------------------------------------------------------
 
@@ -795,29 +990,55 @@ class EngineCommands extends UnsupportedCommands {
   @override
   Future<Reply> like({required String commandId, required String trackId}) =>
       _run(() async {
-        await _setLiked(trackId, true);
+        await _judge(trackId, () async {
+          await _e.like(trackId);
+          api.liked.add(trackId);
+          api.playlists.markDisliked(trackId, false);
+        });
         if (!api.liked.contains(trackId)) return;
         await _know(trackId);
         api.republishTracks();
       });
   @override
+  Future<Reply> dislike({required String commandId, required String trackId}) =>
+      _run(
+        () => _judge(trackId, () async {
+          await _e.dislike(trackId);
+          // In a moment it counts only there, so the like stays.
+          if (!api.momentMode.isOn) api.liked.remove(trackId);
+          api.playlists.markDisliked(trackId, true);
+        }),
+      );
+  @override
+  Future<Reply> undislike({
+    required String commandId,
+    required String trackId,
+  }) => _run(
+    () => _judge(trackId, () async {
+      _e.undislike(trackId);
+      api.playlists.markDisliked(trackId, false);
+    }),
+  );
+  @override
   Future<Reply> unlike({required String commandId, required String trackId}) =>
-      _run(() => _setLiked(trackId, false));
+      _run(
+        () => _judge(trackId, () async {
+          _e.unlike(trackId);
+          api.liked.remove(trackId);
+        }),
+      );
 
   /// One at a time for each song, so the last tap is what is stored.
-  Future<void> _setLiked(String trackId, bool on) async {
-    final writes = _likes.putIfAbsent(trackId, LatestWrite<bool>.new);
+  Future<void> _judge(String trackId, Future<void> Function() change) async {
+    final writes = _judging.putIfAbsent(trackId, LatestWrite.new);
     try {
       await writes.write(
-        on,
-        (on) async => on ? await _e.like(trackId) : _e.unlike(trackId),
-        done: (on) {
-          on ? api.liked.add(trackId) : api.liked.remove(trackId);
-          api.republishTracks();
-        },
+        change,
+        (change) => change(),
+        done: (_) => api.republishTracks(),
       );
     } finally {
-      if (!writes.busy) _likes.remove(trackId);
+      if (!writes.busy) _judging.remove(trackId);
     }
   }
 

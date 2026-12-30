@@ -9,6 +9,7 @@ use music_engine::{
 use super::commands::{EndBehaviourDto, RepeatDto};
 
 use super::dto::*;
+use super::playlists::LinkedPlaylistDto;
 use crate::frb_generated::StreamSink;
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
@@ -203,6 +204,12 @@ pub fn queue_snapshot() -> Result<QueueDto, BridgeError> {
             EndBehaviour::Fallback(p) => EndBehaviourDto::Fallback(p.to_string()),
         },
         temporary: s.temporary,
+        point: s.point.map(Into::into),
+        linked: s
+            .linked
+            .iter()
+            .map(|l| LinkedPlaylistDto::new(l.id, &l.playlist))
+            .collect(),
         entries: s
             .entries
             .iter()

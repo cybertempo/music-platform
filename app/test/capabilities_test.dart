@@ -10,6 +10,7 @@ void main() {
       'headphone_tuning': UiCapability.headphoneTuning,
       'loudness_warning': UiCapability.loudnessWarning,
       'recommendations': UiCapability.mixRatio,
+      'playlists': UiCapability.createPlaylist,
     };
     // The IDs must be the build's own, or the screens would never show.
     final list = File('../crates/core/src/feature.rs').readAsStringSync();
