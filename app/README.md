@@ -1,17 +1,19 @@
-# music_app
+# app
 
-A new Flutter project.
+The Xendale app: the shell that starts the Rust engine and connects it to the player, the phone and
+the screens.
 
-## Getting Started
+| Folder | Contents |
+|---|---|
+| `lib/main.dart` | Start-up: engine, player, Android services, screens |
+| `lib/api/` | `EngineAppApi`, which implements the UI contract on top of the engine |
+| `lib/player/` | media_kit, and the bridge that carries commands and events |
+| `lib/platform/` | Notification, audio focus, outputs, crash records, NewPipe |
+| `lib/update/` | In-app updates |
+| `rust/` | The bridge crate, and the list of plugins in this build |
+| `android/` | The Kotlin side |
 
-This project is a starting point for a Flutter application.
+The Dart package is still called `music_app`. The name people see comes from
+[`branding/`](../branding/README.md).
 
-A few resources to get you started if this is your first Flutter project:
-
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Set-up, commands and generated files: [Development](../docs/development.md).
