@@ -94,7 +94,7 @@ app, it shows the queue and song you left, paused.
 Open **Queue** to see what plays next. **(next update)** Swipe a song to the right to remove it. The menu beside each song can pin it, move it up or down, or
 remove it. A pinned song is protected when automatic songs are refreshed.
 
-Each queue row has one dot on the left to drag it, and three dots on the right for a menu. The menu can add a song or playlist after it, stop or loop the queue up to it without deleting the rest, add it to a playlist, like it, dislike it, or leave it out of automatic songs. A message after an action can cover the bottom tabs for a few seconds.
+Each queue row has one dot on the left to drag it, and three dots on the right for a menu. The menu can add a song or playlist after it, stop or loop the queue up to it without deleting the rest, add it to a playlist, like it, mark it *less like this*, ban it, or leave it out of automatic songs. **(next update)** *Less like this* makes a song and similar ones come up less often, but they can still appear. *Ban* means the app never picks that song. Banned songs are listed in Settings. A message after an action can cover the bottom tabs for a few seconds.
 
 Tap **Shuffle** to change between off, songs, and whole albums kept in order. Tap **Repeat** to
 change between off, all, and one song.

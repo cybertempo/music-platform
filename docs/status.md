@@ -92,7 +92,8 @@
 Not released yet:
 
 - Saved songs as normal files in `Music/Xendale`. Downloads wait for their turn after this.
-- For 0.1.4: Downloads moves into Library and loses its own tab. "Don't recommend" becomes "Ban", with a list of banned songs. "Dislike" becomes "less like this": the song and similar ones come up less often, but can still appear. A banned song is never picked by the app.
+- For 0.1.4, merged: "Ban" replaces "Don't recommend", with a list of banned songs that the app never picks. "Dislike" becomes "less like this": the song and similar ones come up less often, but can still appear ([PR 92](https://github.com/cybertempo/xendale/pull/92)).
+- For 0.1.4, not built yet: Downloads moves into Library and loses its own tab. Selecting and grouping songs in the queue, keeping the order you tapped them in. Ungrouping returns each song to its old neighbours.
 - For 0.1.4: the earbud mode buttons go away, with one tuning per device. The equalizer gets genre presets and several named tunings.
 - For 0.1.4: Moment mode is an icon in the song view, not a Home tile. Swiping a queue song to the right removes it.
 - [Ten-band equalizer](https://github.com/cybertempo/xendale/pull/68) is merged for 0.1.4, but its screen isn't built yet.
