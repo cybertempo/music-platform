@@ -44,7 +44,7 @@ pub(crate) struct Media {
     pruning: Arc<std::sync::atomic::AtomicBool>,
 }
 
-/// Default stream cache limit: 2 GiB, about 200 hours of Opus 160.
+/// Default stream cache limit: 2 GiB, about 30 hours of Opus 160.
 pub const DEFAULT_CACHE_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

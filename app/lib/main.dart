@@ -148,6 +148,7 @@ Future<void> main() async {
       },
     );
     api.attachUpdater(updater);
+    updater.clearInstalled();
     unawaited(updater.check());
   }
   runApp(MusicApp(api: api));

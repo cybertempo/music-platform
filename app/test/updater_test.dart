@@ -202,6 +202,22 @@ void main() {
     expect(u.view.reason, contains('no route'));
   });
 
+  test('the package this version came from is deleted at start', () {
+    File file(String name, {int daysOld = 0}) =>
+        File('${tmp.path}/updates/$name')
+          ..createSync(recursive: true)
+          ..setLastModifiedSync(
+            DateTime.now().subtract(Duration(days: daysOld)),
+          );
+    final installed = file('update-1.0.0-1.apk');
+    final waiting = file('update-1.1.0-1.apk');
+    final forgotten = file('update-1.1.0-2.apk', daysOld: 3);
+    make(FakeHost(const [])).clearInstalled();
+    expect(installed.existsSync(), isFalse);
+    expect(waiting.existsSync(), isTrue);
+    expect(forgotten.existsSync(), isFalse);
+  });
+
   test('Android downloads, verifies and opens the installer', () async {
     final log = <UpdateView>[];
     final host = FakeHost([release('v1.1.0')]);

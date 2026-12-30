@@ -12,6 +12,7 @@
 
 mod dislikes;
 mod followed;
+mod housekeeping;
 mod likes;
 mod recordings;
 mod schema;
