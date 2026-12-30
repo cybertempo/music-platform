@@ -1,10 +1,16 @@
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:media_kit/media_kit.dart';
+import 'package:media_kit/ffi/ffi.dart';
+import 'package:media_kit/generated/libmpv/bindings.dart' show MPV;
+// ignore: implementation_imports
+import 'package:media_kit/src/player/native/core/initializer.dart';
+// ignore: implementation_imports
+import 'package:media_kit/src/player/native/core/native_library.dart';
 import 'package:music_app/src/rust/api/players.dart';
 import 'package:music_app/src/rust/frb_generated.dart';
 
@@ -58,13 +64,42 @@ void main() {
   });
 }
 
-/// What the app's Dart side does with one song, in an isolate of its own.
+/// A media_kit player with one song, in an isolate of its own.
+///
+/// This is media_kit's libmpv handle with its Dart callback, which is what the crash was
+/// about, and not its `Player`. On Linux a `Player` got stuck now and then for reasons that
+/// have nothing to do with this test:
+/// - It asks libmpv for the audio devices, and libmpv starts and stops a PipeWire thread for
+///   that. PipeWire can lose the stop, and libmpv then waits forever. The app doesn't run on
+///   Linux, and no other system has PipeWire.
+/// - It waits until a small file is safely on the disk. Right after a build, with gigabytes
+///   still to be written, that can take longer than 10 seconds.
 Future<void> _app(List<Object> args) async {
-  MediaKit.ensureInitialized();
-  final player = Player();
-  await (player.platform! as NativePlayer).setProperty('ao', 'null');
-  await player.open(Media(args[1] as String), play: false);
-  (args[0] as SendPort).send(await player.handle);
+  NativeLibrary.ensureInitialized();
+  final mpv = MPV(DynamicLibrary.open(NativeLibrary.path));
+  final handle = await Initializer(mpv).create(
+    (_) async {},
+    options: {
+      'ao': 'null',
+      'vid': 'no',
+      'idle': 'yes',
+      'pause': 'yes',
+      'cache': 'yes',
+    },
+  );
+  using((memory) {
+    mpv.mpv_request_log_messages(
+      handle,
+      'error'.toNativeUtf8(allocator: memory).cast(),
+    );
+    final command = memory<Pointer<Utf8>>(3);
+    command[0] = 'loadfile'.toNativeUtf8(allocator: memory);
+    command[1] = (args[1] as String).toNativeUtf8(allocator: memory);
+    command[2] = nullptr;
+    final result = mpv.mpv_command(handle, command.cast());
+    if (result < 0) throw StateError('loadfile failed: $result');
+  });
+  (args[0] as SendPort).send(handle.address);
 }
 
 /// Says which step got stuck, instead of only that the test did.
