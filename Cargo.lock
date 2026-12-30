@@ -1426,6 +1426,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "music-equalizer"
+version = "0.1.0"
+dependencies = [
+ "music-core",
+ "music-tuning",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "music-library"
 version = "0.1.0"
 dependencies = [
@@ -1971,6 +1982,7 @@ dependencies = [
  "music-core",
  "music-engine",
  "music-enricher",
+ "music-equalizer",
  "music-library",
  "music-recommend",
  "music-tuning",

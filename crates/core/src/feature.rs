@@ -72,6 +72,8 @@ features! {
     SongCredits = "song_credits": on,
     /// Per-device headphone tuning, listening test and hearing check.
     HeadphoneTuning = "headphone_tuning": on,
+    /// The equalizer a listener sets by hand.
+    Equalizer = "equalizer": on,
     /// Warns when music has been loud for too long.
     LoudnessWarning = "loudness_warning": on,
     /// Checks GitHub for a newer version.

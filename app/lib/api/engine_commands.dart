@@ -298,6 +298,52 @@ class EngineCommands extends UnsupportedCommands {
     required bool speaker,
   }) => _run(() => _e.tuningSetSpeaker(speaker));
 
+  // ---- equalizer -------------------------------------------------------------------
+
+  @override
+  Future<Reply> setEq({required String commandId, required bool enabled}) =>
+      _run(() => _e.eqSetEnabled(enabled));
+
+  @override
+  Future<Reply> selectEqPreset({
+    required String commandId,
+    required String name,
+  }) => _run(() => _e.eqSelect(name));
+
+  @override
+  Future<Reply> setEqBand({
+    required String commandId,
+    required int index,
+    required double gainDb,
+  }) => _run(() {
+    if (index < 0) throw const FormatException('no such band');
+    _e.eqSetBand(index, gainDb);
+  });
+
+  @override
+  Future<Reply> saveCustomEq({required String commandId}) => _run(_e.eqSave);
+
+  @override
+  Future<Reply> setPreamp({required String commandId, required double db}) =>
+      _run(() => _e.eqSetPreamp(db));
+
+  @override
+  Future<Reply> setAutoHeadroom({
+    required String commandId,
+    required bool on,
+  }) => _run(() => _e.eqSetAutoHeadroom(on));
+
+  @override
+  Future<Reply> setEqBypass({required String commandId, required bool on}) =>
+      _run(() => _e.eqSetBypass(on));
+
+  @override
+  Future<Reply> assignEqToOutput({
+    required String commandId,
+    required String outputId,
+    required String profile,
+  }) => _run(() => _e.eqAssign(outputId, profile));
+
   // ---- hearing check ---------------------------------------------------------------
 
   /// Plays the current question's beep; when the check just ended, stops the last one.

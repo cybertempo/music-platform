@@ -15,6 +15,8 @@ import '../src/rust/api/info.dart' as rust_info;
 import '../src/rust/api/info.dart' show CreditsDto, LyricsDto;
 import '../src/rust/api/local.dart' as rust_local;
 import '../src/rust/api/local.dart' show LocalFolderDto;
+import '../src/rust/api/equalizer.dart' as rust_eq;
+import '../src/rust/api/equalizer.dart' show EqDto;
 import '../src/rust/api/data_saver.dart' as rust_saver;
 import '../src/rust/api/data_saver.dart' show DataSaverDto, DataSaverModeDto;
 import '../src/rust/api/moment.dart' as rust_moment;
@@ -54,6 +56,7 @@ export '../src/rust/api/commands.dart'
         SearchKindDto,
         SourceResultsDto;
 export '../src/rust/api/dto.dart';
+export '../src/rust/api/equalizer.dart' show EqDto, EqPointDto;
 export '../src/rust/api/info.dart' show CreditsDto, LyricLineDto, LyricsDto;
 export '../src/rust/api/local.dart' show LocalFolderDto;
 export '../src/rust/api/data_saver.dart' show DataSaverDto, DataSaverModeDto;
@@ -259,6 +262,18 @@ abstract interface class EnginePort {
   void loudnessPlayed(double secs, double? volumeDb);
   void loudnessSetWarnings(bool on, double limitDb);
   void loudnessDismiss();
+
+  /// The equalizer now and after every change; empty when this build has none.
+  Stream<EqDto> eqEvents();
+  void eqSetOutput(String id);
+  void eqSetEnabled(bool on);
+  void eqSelect(String name);
+  void eqSetBand(int index, double gainDb);
+  void eqSave();
+  void eqSetPreamp(double db);
+  void eqSetAutoHeadroom(bool on);
+  void eqSetBypass(bool on);
+  void eqAssign(String outputId, String profile);
 }
 
 class FrbEnginePort implements EnginePort {
@@ -642,4 +657,26 @@ class FrbEnginePort implements EnginePort {
       rust_tuning.loudnessSetWarnings(on_: on, limitDb: limitDb);
   @override
   void loudnessDismiss() => rust_tuning.loudnessDismiss();
+  @override
+  Stream<EqDto> eqEvents() => rust_eq.eqEvents();
+  @override
+  void eqSetOutput(String id) => rust_eq.eqSetOutput(id: id);
+  @override
+  void eqSetEnabled(bool on) => rust_eq.eqSetEnabled(on_: on);
+  @override
+  void eqSelect(String name) => rust_eq.eqSelect(name: name);
+  @override
+  void eqSetBand(int index, double gainDb) =>
+      rust_eq.eqSetBand(index: index, gainDb: gainDb);
+  @override
+  void eqSave() => rust_eq.eqSave();
+  @override
+  void eqSetPreamp(double db) => rust_eq.eqSetPreamp(db: db);
+  @override
+  void eqSetAutoHeadroom(bool on) => rust_eq.eqSetAutoHeadroom(on_: on);
+  @override
+  void eqSetBypass(bool on) => rust_eq.eqSetBypass(on_: on);
+  @override
+  void eqAssign(String outputId, String profile) =>
+      rust_eq.eqAssign(outputId: outputId, profile: profile);
 }

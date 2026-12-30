@@ -8,6 +8,10 @@ use async_trait::async_trait;
 use music_core::*;
 use music_engine::{Engine, PlayerCommands, Registry};
 
+/// The song "slow" stays loading until this gets permits. A sleep instead would
+/// race the test on Windows, where short sleeps can take 15 ms longer.
+static SLOW: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(0);
+
 struct Resolver;
 
 #[async_trait]
@@ -19,7 +23,9 @@ impl StreamResolver for Resolver {
         t.source().as_str() == "fake"
     }
     async fn resolve(&self, t: &TrackId, _: &AudioPreference) -> Result<ResolvedStream> {
-        if t.local().starts_with('s') {
+        if t.local() == "slow" {
+            drop(SLOW.acquire().await.unwrap());
+        } else if t.local().starts_with('s') {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         if t.local().starts_with("bad") {
@@ -279,8 +285,10 @@ async fn pause_while_loading_is_kept() {
     let e2 = e.clone();
     let i = ids[1];
     let h = tokio::spawn(async move { e2.play_entry(i, 0).await });
-    tokio::time::sleep(Duration::from_millis(5)).await;
+    // Choosing it pauses the old song, so from here on it is loading.
+    assert!(matches!(next_load(&mut c).await, PlayerCommand::Pause));
     e.pause();
+    SLOW.add_permits(1);
     h.await.unwrap().unwrap();
     let cmds = settle(&mut c, 20).await;
     let load = cmds

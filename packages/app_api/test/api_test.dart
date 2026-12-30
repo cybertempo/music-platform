@@ -63,6 +63,18 @@ void main() {
       expect(f.downloads.current, snapshot);
     },
   );
+  test('EQ shows what is applied, risky and unsaved', () async {
+    await f.commands.setEqBand(commandId: 'u1', index: 0, gainDb: 6);
+    var e = f.eq.current;
+    expect((e.appliedPreampDb, e.mayDistort, e.unsaved), (-6.0, false, true));
+    expect(e.response.first.hz, closeTo(20, .01));
+    expect(e.response.last.hz, closeTo(20000, 1));
+    await f.commands.setAutoHeadroom(commandId: 'u2', on: false);
+    await f.commands.saveCustomEq(commandId: 'u3');
+    e = f.eq.current;
+    expect((e.appliedPreampDb, e.mayDistort, e.unsaved), (0.0, true, false));
+    expect(e.presetNames.last, 'Custom');
+  });
   test('EQ edits survive bypass and reject invalid bands', () async {
     await f.commands.selectEqPreset(commandId: 'e1', name: 'Bass boost');
     final previous = f.eq.current;
