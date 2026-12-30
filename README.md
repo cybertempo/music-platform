@@ -1,55 +1,60 @@
-# music-platform
+# Xendale
 
-Personal, sideloaded, Rust-first music player and streaming app.
-Flutter UI + `flutter_rust_bridge` 2.13 over a Cargo workspace.
+A music app for Android with no ads and no account. It plays YouTube Music and your own files, saves
+songs for offline, and tunes the sound to your headphones. The engine is written in Rust, and the app
+around it in Flutter.
 
-## Layout
+[Download the latest version](https://github.com/cybertempo/music-platform/releases/latest) ·
+[User guide](docs/user-guide.md) · [What works today](docs/status.md) · [Changelog](CHANGELOG.md)
 
-```text
-crates/core          models, plugin traits, typed errors (no I/O, no runtime, no FRB)
-crates/engine        registry, event bus, queue, stream resolution, owns its tokio runtime
-crates/hub-protocol  versioned WebSocket messages shared with server/ (stub)
-crates/tuning        headphone tuning: match measured headphones, or tune by ear
-app/rust             FRB API crate: the only crate that knows about Dart; maps DTOs
-app/lib              Flutter UI, PlayerBackend (media_kit), PlayerBridge
-```
+<p>
+  <img src="packages/ui/test/goldens/song-reference.png" width="240" alt="Song screen with sample music">
+  <img src="packages/ui/test/goldens/headphoneTuning-phone-dark.png" width="240" alt="Headphone tuning">
+  <img src="packages/ui/test/goldens/colour-picker.png" width="240" alt="Choosing a colour">
+</p>
 
-Planned: `source-local`, `downloads`, `eq` (Phase 2); `source-ytmusic` (rustypipe, metadata only),
-`resolver-ytdlp` (desktop), `resolver-newpipe` (Android) (Phase 3); `hub-client`, `server/` (Phase 4).
+*Pictures from `main`, with sample songs. Some of it isn't in the released version yet.*
 
-## Features
+## What it does
 
-Every feature is one line in `crates/core/src/feature.rs` and can be turned off without touching the
-rest. How to add one: [docs/features.md](docs/features.md).
+- **Plays:** YouTube Music and local files, with a queue you can reorder, radio, and background
+  playback.
+- **Works offline:** saved songs and your own folders need no connection.
+- **Fits your headphones:** published measurements for known models, and a blind listening test for
+  the rest.
+- **Keeps to itself:** no account, ads or analytics. See [what it contacts and stores](docs/privacy.md).
 
-## Plugin contracts (`crates/core`)
+## How it is built
 
-| Trait | Job |
+| Part | What it is |
 |---|---|
-| `MusicSource` | Catalogue: search, track, album, artist, playlist, radio, lyrics. Never produces audio. |
-| `StreamResolver` | `TrackId` → playable `ResolvedStream`. Chained by priority, falls back on `ExtractorOutdated`. Can self-update. |
-| `PlaylistProvider` | Playlists not owned by a source (AI mixes, imports); entries may be unresolved text queries. |
-| `AudioFilter` | Pure: state → labelled libmpv `lavfi` segments, composed by `compose_af`. Android has only FFmpeg's `equalizer`. |
+| [`crates/`](crates) | The Rust engine: queue, playback decisions, cache, library, recommendations, tuning |
+| [`app/`](app) | The Flutter app: the Rust bridge, the player, Android services, updates |
+| [`packages/app_api`](packages/app_api) | The contract between engine and screens |
+| [`packages/ui`](packages/ui) | The screens, replaceable as a whole or block by block |
 
-Rust ↔ Dart: the engine sends `PlayerCommand`s; Dart's player reports `PlayerEvent`s. Every
-command/event carries the queue entry id so late events from an old track are ignored. A
-`Forbidden` player error triggers one re-resolve and resumes at the last position (expired URLs).
+Music sources, audio extractors and sound filters are plugins behind Rust traits, and every feature
+can be switched off in one file. [Architecture](docs/architecture.md) has the full picture, and
+[Decisions](docs/decisions.md) explains why.
 
-Why streams are separate from sources: Phase 0 (Dec 2026) showed rustypipe 0.11.4 browses
-fine but its streams return HTTP 403; yt-dlp and NewPipeExtractor stream fine.
-
-## Develop
+## Work on it
 
 ```sh
-cargo test --workspace && cargo clippy --workspace --all-targets
-cd app
-flutter_rust_bridge_codegen generate   # after changing app/rust/src/api
-flutter analyze && flutter test
-flutter test integration_test -d macos # or linux / an Android device id
-flutter run -d macos
+cargo test --workspace      # the engine
+cd app && flutter run       # the app, on a connected device
 ```
 
-Licence: GPL-3.0-only (rustypipe is GPL-3.0).
+[Development](docs/development.md) covers setup, checks and pull requests. All documentation is listed
+in [docs/](docs/README.md).
+
+## Licence and credits
+
+GPL-3.0-only, because [rustypipe](https://crates.io/crates/rustypipe) and
+[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) are.
 
 Headphone measurements come from [AutoEq](https://github.com/jaakkopasanen/AutoEq) and the people who
-measured them. They are downloaded when a listener picks a headphone; none are stored in this repository.
+measured them. They are downloaded when a listener uses headphone tuning; none are stored in this
+repository. Lyrics come from [LRCLIB](https://lrclib.net) and credits from
+[MusicBrainz](https://musicbrainz.org).
+
+This is an independent project, not connected to YouTube or Google.

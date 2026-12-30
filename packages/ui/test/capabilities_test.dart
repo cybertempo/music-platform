@@ -19,7 +19,12 @@ void main() {
     expect(find.byType(Slider), findsNothing);
     expect(find.text('Storage limit'), findsNothing);
     expect(find.text('Artwork'), findsNothing);
-    expect(find.text('App updates'), findsOneWidget);
+    await t.scrollUntilVisible(
+      find.textContaining('Version '),
+      240,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.textContaining('Version '), findsOneWidget);
     await show(Slot.eq);
     expect(find.textContaining('Coming later'), findsOneWidget);
     expect(find.byType(Slider), findsNothing);
@@ -53,9 +58,14 @@ void main() {
     await t.pumpWidget(
       MaterialApp(home: Scaffold(body: l.block(Slot.settings))),
     );
+    await t.scrollUntilVisible(
+      find.text('Wi-Fi only'),
+      240,
+      scrollable: find.byType(Scrollable).first,
+    );
     await t.tap(find.text('Wi-Fi only'));
     await t.pumpAndSettle();
     expect(f.downloadSettings.current.wifiOnly, isFalse);
-    expect(find.text('Data saver'), findsNothing);
+    expect(find.widgetWithText(SwitchListTile, 'Data saver'), findsNothing);
   });
 }

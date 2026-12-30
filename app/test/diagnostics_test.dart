@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:app_api/app_api.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:music_app/diagnostics/diagnostics.dart';
 import 'package:music_app/diagnostics/report.dart';
@@ -353,6 +354,57 @@ void main() {
       );
       await w.check();
       expect(heard.single.online, isNull);
+    });
+
+    test('tells data saver about limited networks, not about none', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      Map<String, Object> now = {
+        'online': true,
+        'kind': 'mobile data',
+        'limited': true,
+      };
+      messenger.setMockMethodCallHandler(
+        ConnectionWatcher.channel,
+        (_) async => now,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(
+          ConnectionWatcher.channel,
+          null,
+        ),
+      );
+      final heard = <DeviceConnection>[];
+      final limited = <bool>[];
+      final w = ConnectionWatcher(heard.add, android: true);
+      addTearDown(w.dispose);
+      w.changes.listen(limited.add);
+      expect(await w.onMobileData(), isTrue);
+      Future<void> change(Map<String, Object> c) async {
+        now = c;
+        await messenger.handlePlatformMessage(
+          ConnectionWatcher.channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('changed', c),
+          ),
+          (_) {},
+        );
+      }
+
+      await w.start();
+      await change({'online': false, 'kind': 'none'});
+      await change({'online': false, 'kind': 'none + VPN', 'limited': false});
+      await change({'online': true, 'kind': 'Wi-Fi', 'limited': false});
+      await change({'online': true, 'kind': 'Wi-Fi + VPN', 'limited': false});
+      expect(limited, [true, false]);
+      expect(heard.map((c) => c.kind), [
+        'mobile data',
+        'none',
+        'none + VPN',
+        'Wi-Fi',
+        'Wi-Fi + VPN',
+      ]);
     });
   });
 }

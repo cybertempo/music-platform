@@ -16,6 +16,7 @@ void playerClosing({required PlatformInt64 handle}) =>
     RustLib.instance.api.crateApiPlayersPlayerClosing(handle: handle);
 
 /// Closes what an earlier Flutter engine in this process left behind. Call it at start,
-/// before making a player.
+/// before making a player. They can't call into Dart any more when this returns. Closing
+/// them waits for their threads and connections, so the app's start doesn't wait for that.
 Future<void> closeLeftoverPlayers() =>
     RustLib.instance.api.crateApiPlayersCloseLeftoverPlayers();

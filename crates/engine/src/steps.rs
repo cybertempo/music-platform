@@ -19,12 +19,14 @@ use music_core::{
 use crate::media::HandleRole;
 use crate::queue::{Advance, Queue, Trigger};
 use crate::trouble::{Outcome, Pace, clock};
-use crate::{Engine, Heard, MAX_AUTO_SKIPS, PlayState, lock};
+use crate::{Engine, Heard, MAX_AUTO_SKIPS, PlayState, lock, worth_retrying};
 
 /// Proof of a decision, checked before acting on it later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Token {
     pub(crate) generation: u64,
+    /// [`Engine::which_queue`] at that time.
+    queue: u64,
 }
 
 /// A song claimed for playing: it is current in the queue, and only has to be loaded.
@@ -38,6 +40,7 @@ pub(crate) struct Turn {
 
 /// What has to be fetched before the queue can move on.
 pub(crate) enum Refill {
+    Linked,
     Radio,
     Fallback(PlaylistId),
 }
@@ -46,8 +49,9 @@ pub(crate) enum Refill {
 pub(crate) enum Plan {
     /// Do what the queue said.
     Follow(Advance),
-    /// The music stops here by itself, and Play starts the current entry again.
-    Rest,
+    /// The music stops here by itself, and Play goes on from the current entry at
+    /// `position_ms`, or, if something `waits` to be loaded behind it, with that.
+    Rest { position_ms: u64, waits: bool },
 }
 
 #[must_use]
@@ -66,21 +70,53 @@ pub(crate) enum Decision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub(crate) struct Request(u64);
 
+impl Plan {
+    /// The current song `ended` finished and the music stops, after the queue took `step`.
+    pub(crate) fn halt(q: &Queue, ended: Option<QueueEntryId>, step: &Advance) -> Self {
+        let (position_ms, waits) = match step {
+            Advance::RestorePrevious { position_ms, .. } => (*position_ms, false),
+            Advance::Play(_) => (0, false),
+            _ => {
+                // Tried on a copy: this only asks whether something would follow.
+                let follows = matches!(
+                    q.clone().advance(Trigger::Skip),
+                    Advance::NeedLinked | Advance::NeedRadio | Advance::NeedFallback(_)
+                );
+                (0, follows && q.current().map(|e| e.id) == ended)
+            }
+        };
+        Self::Rest { position_ms, waits }
+    }
+
+    fn run_out(waits: bool) -> Self {
+        Self::Rest {
+            position_ms: 0,
+            waits,
+        }
+    }
+}
+
+/// A linked playlist that is still there when the queue has run out couldn't be loaded.
+fn linked_waits(q: &Queue) -> bool {
+    !q.linked_playlists().is_empty()
+}
+
 /// Held while a song is looked up. Whoever waits for that may stop waiting, which ends the
 /// work half-way; then nothing is loading any more, and Play starts it again.
 #[must_use]
 pub(crate) struct Unfinished<'a> {
     engine: &'a Engine,
     token: Token,
-    /// The song before had ended, so Play starts it again from the beginning.
-    ended: bool,
+    /// The current song is over: Play goes on with what comes after it.
+    over: bool,
 }
 
 impl Drop for Unfinished<'_> {
     fn drop(&mut self) {
+        let q = lock(&self.engine.inner.queue);
         let mut p = lock(&self.engine.inner.play);
-        // Work that got to its end has cleared `loading`, or was replaced. A song the
-        // player has already is none of its business, whatever happens to that since.
+        // Work that got to its end has cleared `loading`, or was replaced. A song the player
+        // has already is none of its business, whatever happens to that since.
         if p.generation != self.token.generation || !p.loading || p.plays_on() {
             return;
         }
@@ -91,10 +127,8 @@ impl Drop for Unfinished<'_> {
         p.generation += 1;
         p.loading = false;
         p.wants_playing = false;
-        if self.ended {
-            p.position_ms = 0;
-        }
         p.resume_at = Some(p.position_ms);
+        p.finished = q.current().map(|e| e.id).filter(|_| self.over);
         p.state = PlaybackState::Paused;
         self.engine.emit(EngineEvent::PlaybackStateChanged {
             state: PlaybackState::Paused,
@@ -103,6 +137,12 @@ impl Drop for Unfinished<'_> {
 }
 
 impl PlayState {
+    /// The listener chose the song that plays now, with `r`.
+    pub(crate) fn pick(&mut self, r: Request) {
+        self.picked = self.picked.max(r);
+        self.land(r);
+    }
+
     /// Whether the player has a song that plays, or that is being loaded again to do so.
     /// Not a broken one the listener left while the next is fetched.
     fn plays_on(&self) -> bool {
@@ -129,6 +169,14 @@ impl Engine {
         lock(&self.inner.play).request()
     }
 
+    /// The listener chose a song or a collection that is looked up now.
+    pub(crate) fn request_pick(&self) -> Request {
+        let mut p = lock(&self.inner.play);
+        let r = p.request();
+        p.picked = r;
+        r
+    }
+
     /// Whether nothing the listener chose after `r` has taken its place. Checked with the
     /// queue held, before changing it.
     pub(crate) fn is_latest(&self, r: Request) -> bool {
@@ -139,7 +187,7 @@ impl Engine {
     pub(crate) fn claim(&self, q: &mut Queue, entry: QueueEntryId, r: Request) -> Result<Turn> {
         let mut p = lock(&self.inner.play);
         let turn = self.claim_with(q, &mut p, entry, 0)?;
-        p.land(r);
+        p.pick(r);
         Ok(turn)
     }
 
@@ -169,6 +217,7 @@ impl Engine {
         p.state = PlaybackState::Loading;
         p.position_ms = start_ms;
         p.resume_at = None;
+        p.finished = None;
         p.duration_ms = None;
         p.heard = Heard::default();
         p.loading = true;
@@ -196,6 +245,7 @@ impl Engine {
     pub(crate) fn token(&self, p: &PlayState) -> Token {
         Token {
             generation: p.generation,
+            queue: self.which_queue(),
         }
     }
 
@@ -209,8 +259,8 @@ impl Engine {
         let mut p = lock(&self.inner.play);
         let step = match plan(&mut q, &mut p)? {
             Plan::Follow(step) => step,
-            Plan::Rest => {
-                self.rest(&q, &mut p);
+            Plan::Rest { position_ms, waits } => {
+                self.rest(&q, &mut p, position_ms, waits);
                 return Some(Decision::Rest);
             }
         };
@@ -220,12 +270,13 @@ impl Engine {
                 entry: Some(e),
                 position_ms,
             } => (e, position_ms, false),
-            Advance::NeedRadio => return Some(self.fetch_first(&mut p, Refill::Radio)),
+            Advance::NeedLinked => return Some(self.fetch_first(&q, &mut p, Refill::Linked)),
+            Advance::NeedRadio => return Some(self.fetch_first(&q, &mut p, Refill::Radio)),
             Advance::NeedFallback(id) => {
-                return Some(self.fetch_first(&mut p, Refill::Fallback(id)));
+                return Some(self.fetch_first(&q, &mut p, Refill::Fallback(id)));
             }
             Advance::RestorePrevious { entry: None, .. } | Advance::Stop => {
-                self.rest(&q, &mut p);
+                self.rest(&q, &mut p, 0, linked_waits(&q));
                 return Some(Decision::Rest);
             }
         };
@@ -234,18 +285,22 @@ impl Engine {
             Ok(turn) => Some(Decision::Load(turn)),
             Err(e) => {
                 tracing::error!(error = %e, "the queue chose an entry it doesn't have");
-                self.rest(&q, &mut p);
+                self.rest(&q, &mut p, 0, false);
                 Some(Decision::Rest)
             }
         }
     }
 
     /// Claims the next move for when `what` is there. A song still playing plays on.
-    fn fetch_first(&self, p: &mut PlayState, what: Refill) -> Decision {
+    fn fetch_first(&self, q: &Queue, p: &mut PlayState, what: Refill) -> Decision {
         p.generation += 1;
         // Also while a broken stream is being loaded again: that is over now.
         self.settle(p, Outcome::Superseded);
         p.loading |= !p.loaded;
+        if !p.loaded {
+            // In case the app closes meanwhile: the saved session then goes on from here.
+            p.finished = q.current().map(|e| e.id);
+        }
         if p.loading {
             p.state = PlaybackState::Loading;
             self.emit(EngineEvent::PlaybackStateChanged {
@@ -255,11 +310,13 @@ impl Engine {
         Decision::Fetch(what, self.token(p))
     }
 
-    /// The music stops by itself: the queue ran out. Everything stays queued.
-    fn rest(&self, q: &Queue, p: &mut PlayState) {
+    /// The music stops by itself: the queue ran out or a stop point was reached.
+    /// Everything stays queued. See [`Plan::Rest`].
+    fn rest(&self, q: &Queue, p: &mut PlayState, position_ms: u64, waits: bool) {
         self.stop_player(p);
-        p.position_ms = 0;
-        p.resume_at = Some(0);
+        p.position_ms = position_ms;
+        p.resume_at = Some(position_ms);
+        p.finished = q.current().map(|e| e.id).filter(|_| waits);
         let revision = q.revision();
         self.emit(EngineEvent::QueueUpdated { revision });
         self.emit(EngineEvent::PlaybackStateChanged {
@@ -295,11 +352,11 @@ impl Engine {
     }
 
     /// Notices when the work for `token` is dropped before it is done.
-    pub(crate) fn unfinished(&self, token: Token, ended: bool) -> Unfinished<'_> {
+    pub(crate) fn unfinished(&self, token: Token, over: bool) -> Unfinished<'_> {
         Unfinished {
             engine: self,
             token,
-            ended,
+            over,
         }
     }
 
@@ -323,11 +380,14 @@ impl Engine {
                 Decision::Fetch(what, token) => (what, token),
             };
             let _unfinished = self.unfinished(token, true);
-            let name = match &what {
-                Refill::Radio => "Radio",
-                Refill::Fallback(_) => "The fallback playlist",
+            let (name, failed) = match &what {
+                Refill::Linked => ("The next playlist", "couldn't be loaded"),
+                Refill::Radio => ("Radio", "couldn't continue"),
+                Refill::Fallback(_) => ("The fallback playlist", "couldn't continue"),
             };
+            let linked = matches!(what, Refill::Linked);
             let fetched = match what {
+                Refill::Linked => self.load_linked(1).await,
                 Refill::Radio => self.fetch_radio(1).await.map(|_| ()),
                 Refill::Fallback(id) => self.fetch_fallback(&id).await.map(|_| ()),
             };
@@ -335,23 +395,33 @@ impl Engine {
                 if p.generation != token.generation {
                     return None;
                 }
+                if self.which_queue() != token.queue {
+                    // A moment started or ended, so what was fetched isn't for this queue.
+                    // A song that plays on in it isn't skipped; after one that is over,
+                    // the new queue goes on.
+                    return (!p.plays_on()).then(|| Plan::Follow(q.advance(Trigger::Skip)));
+                }
                 Some(match &fetched {
+                    Ok(()) if linked => Plan::Follow(q.advance(Trigger::Skip)),
+                    Err(_) if linked => Plan::Follow(q.advance_past_linked(Trigger::Skip)),
                     // Only a Play can come back now: the queue has entries after the
                     // current one again. Anything else means it ran out.
                     Ok(()) => match q.advance(Trigger::Skip) {
                         Advance::Play(e) => Plan::Follow(Advance::Play(e)),
-                        _ => Plan::Rest,
+                        _ => Plan::run_out(linked_waits(q)),
                     },
-                    Err(_) => Plan::Rest,
+                    Err(e) => {
+                        Plan::run_out(linked_waits(q) || worth_retrying(e) || e.is_retryable())
+                    }
                 })
             });
             let Some(next) = next else {
                 return Ok(()); // The listener chose something else meanwhile.
             };
             if let Err(e) = fetched {
-                tracing::warn!(error = %e, "{name} couldn't continue");
+                tracing::warn!(error = %e, "{name} {failed}");
                 self.emit(EngineEvent::Warning {
-                    message: format!("{name} couldn't continue: {e}"),
+                    message: format!("{name} {failed}: {e}"),
                 });
             }
             decision = next;
@@ -372,8 +442,11 @@ impl Engine {
                 if p.generation != token.generation || q.current().map(|e| e.id) != Some(entry) {
                     return None;
                 }
-                match q.advance(Trigger::Skip) {
+                let stops = q.stops_here();
+                match q.advance(Trigger::Unplayable) {
                     Advance::Play(e) => Some(Plan::Follow(Advance::Play(e))),
+                    // The listener wanted the music to stop after this song.
+                    Advance::Stop if stops => Some(Plan::run_out(false)),
                     _ => None,
                 }
             });

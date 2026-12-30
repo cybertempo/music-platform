@@ -446,14 +446,36 @@ async fn a_new_player_gets_the_song_again_from_its_place() {
     assert_eq!(rig.play(), [(rig.ids[0], MINUTE)]);
 }
 
+struct Quieter(&'static str);
+
+impl AudioFilter for Quieter {
+    fn id(&self) -> &str {
+        self.0
+    }
+    fn order(&self) -> i32 {
+        0
+    }
+    fn enabled(&self) -> bool {
+        true
+    }
+    fn segments(&self, _: &FilterContext) -> Vec<FilterSegment> {
+        vec![FilterSegment::gain(self.0, -3.0)]
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_new_player_gets_the_filters_and_does_not_start_by_itself() {
     let mut rig = Rig::new().await;
-    rig.engine.set_filters(&[]).unwrap();
+    for id in ["tuning", "equalizer"] {
+        rig.engine.set_filter(Arc::new(Quieter(id))).unwrap();
+    }
     rig.sent();
     rig.engine.player_replaced();
     rig.long_after().await;
-    assert!(matches!(rig.sent()[..], [PlayerCommand::SetFilters { .. }]));
+    match &rig.sent()[..] {
+        [PlayerCommand::SetFilters { af }] => assert_eq!(af.matches("g=-3.00").count(), 2),
+        other => panic!("expected every filter in one chain, got {other:?}"),
+    }
     assert_eq!(rig.engine.playback_state(), PlaybackState::Paused);
 }
 

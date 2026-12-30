@@ -181,7 +181,7 @@ fn judge(wanted: &Curve, left: &Curve) -> Match {
 
 /// Loudness change of a response on music-like (pink) sound, weighted for the ear
 /// like ITU-R BS.1770: bass counts less, treble a little more.
-fn loudness(r: &Curve) -> f64 {
+pub fn loudness(r: &Curve) -> f64 {
     let (mut with, mut without) = (0.0, 0.0);
     for (hz, g) in grid().iter().zip(r.values()) {
         let low = (hz / 60.0).powi(4) / (1.0 + (hz / 60.0).powi(4));

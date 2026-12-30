@@ -151,9 +151,11 @@ impl MusicSource for YtMusicSource {
                 SearchKind::Artists => page(self.cont::<ArtistItem>(&c).await?, |a| {
                     SearchItem::Artist(artist(a))
                 }),
-                SearchKind::Playlists => page(self.cont::<MusicPlaylistItem>(&c).await?, |p| {
-                    SearchItem::Playlist(playlist(p))
-                }),
+                SearchKind::Playlists | SearchKind::ListenerPlaylists => {
+                    page(self.cont::<MusicPlaylistItem>(&c).await?, |p| {
+                        SearchItem::Playlist(playlist(p))
+                    })
+                }
             });
         }
         let (q, text) = (self.q(), query.text.clone());
@@ -176,10 +178,13 @@ impl MusicSource for YtMusicSource {
                     .items,
                 |a| SearchItem::Artist(artist(a)),
             ),
-            SearchKind::Playlists => page(
-                guard(async move { q.music_search_playlists(text, false).await })
-                    .await?
-                    .items,
+            kind @ (SearchKind::Playlists | SearchKind::ListenerPlaylists) => page(
+                guard(async move {
+                    let by_listeners = kind == SearchKind::ListenerPlaylists;
+                    q.music_search_playlists(text, by_listeners).await
+                })
+                .await?
+                .items,
                 |p| SearchItem::Playlist(playlist(p)),
             ),
         })

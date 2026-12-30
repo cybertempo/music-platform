@@ -27,10 +27,10 @@ class _SearchState extends State<_Search> {
       l.cmd.search(commandId: l.id, query: q, kind: l.api.search.current.kind),
     );
     return Padding(
-      padding: EdgeInsets.all(c.tokens.spaceL),
+      padding: _pagePadding(c),
       child: Column(
         children: [
-          top(c, 'Search'),
+          top(c, 'Search', settings: l),
           c.gap,
           TextFormField(
             controller: input,
@@ -87,23 +87,28 @@ class _SearchState extends State<_Search> {
               return _lazyRows(
                 padding: EdgeInsets.zero,
                 header: [
-                  Wrap(
-                    children: [
-                      for (final k in SearchKind.values)
-                        ChoiceChip(
-                          label: Text(k.name),
-                          selected: k == s.kind,
-                          onSelected: (_) => send(
-                            c,
-                            l.cmd.search(
-                              commandId: l.id,
-                              query: s.query,
-                              kind: k,
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      spacing: c.tokens.spaceS,
+                      children: [
+                        for (final k in SearchKind.values)
+                          ChoiceChip(
+                            label: Text(_displayLabel(k.name)),
+                            selected: k == s.kind,
+                            onSelected: (_) => send(
+                              c,
+                              l.cmd.search(
+                                commandId: l.id,
+                                query: s.query,
+                                kind: k,
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
+                  const SizedBox(height: LumaTokens.headingGap),
                   for (final src in s.sources)
                     if (!src.browsingUp || !src.audioUp)
                       Text(
@@ -117,7 +122,8 @@ class _SearchState extends State<_Search> {
                       s.items.length == 1
                           ? '1 ${s.kind.name.substring(0, s.kind.name.length - 1)}'
                           : '${s.items.length} ${s.kind.name}',
-                    _ => '${s.groups.length} recordings',
+                    _ =>
+                      '${s.groups.length} ${s.groups.length == 1 ? 'song' : 'songs'}',
                   }, style: c.detail),
                   if (s.items.isEmpty && s.groups.isEmpty)
                     Padding(
@@ -135,13 +141,44 @@ class _SearchState extends State<_Search> {
                     );
                   }
                   final item = s.items[index - s.groups.length];
+                  if (item.kind == MediaKind.track && item.track != null)
+                    return songRow(
+                      c,
+                      l,
+                      item.track!,
+                      onTap: () => _openResult(c, l, item),
+                    );
                   return ListTile(
                     key: ValueKey((item.kind, item.id)),
+                    leading: ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        item.kind == MediaKind.artist
+                            ? c.tokens.thumbnail
+                            : c.tokens.thumbRadius,
+                      ),
+                      child: SizedBox.square(
+                        dimension: c.tokens.thumbnail,
+                        child: item.artwork == null
+                            ? ColoredBox(
+                                color: c.colors.surfaceContainer,
+                                child: Icon(
+                                  item.kind == MediaKind.artist
+                                      ? Icons.person
+                                      : Icons.album,
+                                ),
+                              )
+                            : l.art(item.artwork!),
+                      ),
+                    ),
                     title: Text(item.title),
                     subtitle: Text(
                       [?item.romanizedTitle, item.subtitle].join('\n'),
                     ),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing:
+                        item.kind == MediaKind.playlist &&
+                            _playlistActionsEnabled(l)
+                        ? _playlistMenu(l, item.id, item.title)
+                        : const Icon(Icons.chevron_right),
                     onTap: () => _openResult(c, l, item),
                   );
                 },

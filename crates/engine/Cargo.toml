@@ -27,5 +27,6 @@ serde_json.workspace = true
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 reqwest = { version = "0.12", default-features = false }
 tempfile = "3"
+rusqlite = "0.44"
 music-library.workspace = true
 source-ytmusic.workspace = true

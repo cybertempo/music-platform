@@ -63,6 +63,18 @@ void main() {
       expect(f.downloads.current, snapshot);
     },
   );
+  test('EQ shows what is applied, risky and unsaved', () async {
+    await f.commands.setEqBand(commandId: 'u1', index: 0, gainDb: 6);
+    var e = f.eq.current;
+    expect((e.appliedPreampDb, e.mayDistort, e.unsaved), (-6.0, false, true));
+    expect(e.response.first.hz, closeTo(20, .01));
+    expect(e.response.last.hz, closeTo(20000, 1));
+    await f.commands.setAutoHeadroom(commandId: 'u2', on: false);
+    await f.commands.saveCustomEq(commandId: 'u3');
+    e = f.eq.current;
+    expect((e.appliedPreampDb, e.mayDistort, e.unsaved), (0.0, true, false));
+    expect(e.presetNames.last, 'Custom');
+  });
   test('EQ edits survive bypass and reject invalid bands', () async {
     await f.commands.selectEqPreset(commandId: 'e1', name: 'Bass boost');
     final previous = f.eq.current;
@@ -403,4 +415,243 @@ void main() {
     final now = f.reports.current as Supported<DiagnosticReports>;
     expect(now.value.reports, isEmpty);
   });
+  test('data saver follows the connection when asked to', () async {
+    final f = FakeAppApi();
+    f.setOnMobileData(true);
+    expect(f.dataSaver.current.active, isFalse);
+    await f.commands.setDataSaver(
+      commandId: '1',
+      mode: DataSaverMode.mobileData,
+    );
+    expect(f.dataSaver.current.active, isTrue);
+    f.setOnMobileData(false);
+    expect(f.dataSaver.current.active, isFalse);
+  });
+
+  test('a moment plays, follows picks, and gives the queue back', () async {
+    List<String> queue() => [
+      for (final e in f.queue.current.entries) e.track.trackId,
+    ];
+    final before = queue();
+    final c = f.commands;
+    await c.previewMoment(commandId: '1', text: 'chill rap');
+    expect(f.moment.current.preview, ['Chill']);
+    expect(f.moment.current.status, MomentStatus.off);
+    expect(await c.startMoment(commandId: '2', text: ''), isA<Rejected>());
+
+    await c.startMoment(commandId: '3', text: 'Indian celebration');
+    expect(f.moment.current.status, MomentStatus.on);
+    expect(f.moment.current.understood, ['Indian', 'Celebration']);
+    f.momentError = ErrorCode.offline;
+    expect(await c.startMoment(commandId: '4', text: 'sleep'), isA<Rejected>());
+    expect(f.moment.current.text, 'Indian celebration');
+    expect(f.moment.current.error, ErrorCode.offline);
+    f.momentError = null;
+
+    final pick = f.home.current.first.items.first.id;
+    await c.startMomentFromSongs(commandId: '5', trackIds: [pick]);
+    expect(f.moment.current.picks.single.trackId, pick);
+    expect(queue().first, pick);
+    await c.stopMoment(commandId: '6');
+    expect(f.moment.current.status, MomentStatus.off);
+    expect(queue().skip(1), before);
+  });
+  test('a queue song can stop, loop and take songs after it', () async {
+    final c = f.commands;
+    QueueView q() => f.queue.current;
+    final second = q().entries[1].entryId;
+    await c.insertAfter(
+      commandId: '1',
+      expectedRevision: q().revision,
+      entryId: second,
+      trackIds: ['t8', 't9'],
+    );
+    expect(q().entries[2].track.trackId, 't8');
+    expect(q().entries[3].track.trackId, 't9');
+    await c.addCollectionToQueue(
+      commandId: '2',
+      kind: 'playlist',
+      id: 'slow',
+      afterEntryId: second,
+    );
+    expect(q().entries[2].track.trackId, 't0');
+    final rows = q().entries.length;
+
+    const kind = QueuePointKind.loopTo;
+    await c.setQueuePoint(
+      commandId: '3',
+      expectedRevision: q().revision,
+      point: (entryId: second, kind: kind),
+    );
+    await c.next(commandId: '4');
+    await c.next(commandId: '5');
+    expect(q().currentIndex, 0);
+    expect(q().entries.length, rows);
+    await c.remove(
+      commandId: '6',
+      expectedRevision: q().revision,
+      entryId: second,
+    );
+    expect(q().point, isNull);
+  });
+  test('playlists are edited, linked, deleted and brought back', () async {
+    final c = f.commands;
+    final id = (await c.createPlaylist(
+      commandId: '1',
+      name: 'Mine',
+    ) as Ack).createdId!;
+    Playlist list() =>
+        f.library.current.playlists.firstWhere((p) => p.playlistId == id);
+    await c.addToPlaylist(
+      commandId: '2',
+      id: id,
+      trackIds: ['t1', 't2'],
+      expectedRevision: 0,
+    );
+    await c.movePlaylistEntry(
+      commandId: '3',
+      id: id,
+      entryId: list().entries.last.entryId,
+      toIndex: 0,
+      expectedRevision: 1,
+    );
+    expect([for (final e in list().entries) e.track.trackId], ['t2', 't1']);
+    expect(f.playlist(id).current, list());
+    final stale = await c.renamePlaylist(
+      commandId: '4',
+      id: id,
+      name: 'x',
+      expectedRevision: 0,
+    );
+    expect((stale as Rejected).reason, ErrorCode.stale_revision);
+
+    await c.linkPlaylist(commandId: '5', playlistId: id);
+    await c.linkPlaylist(commandId: '6', playlistId: 'slow');
+    var links = f.queue.current.linkedPlaylists;
+    await c.moveLinkedPlaylist(
+      commandId: '7',
+      expectedRevision: f.queue.current.revision,
+      linkId: links.last.linkId,
+      toIndex: 0,
+    );
+    await c.unlinkPlaylist(
+      commandId: '8',
+      expectedRevision: f.queue.current.revision,
+      linkId: links.first.linkId,
+    );
+    links = f.queue.current.linkedPlaylists;
+    expect(links.single.title, 'Slow mornings');
+
+    await c.deletePlaylist(commandId: '9', id: id, expectedRevision: 2);
+    expect(f.library.current.playlists.length, 2);
+    final notice = f.notices.current.single;
+    expect(notice.kind, 'undo');
+    await c.undo(commandId: '10', noticeId: notice.noticeId);
+    expect(list().title, 'Mine');
+    expect(f.notices.current, isEmpty);
+  });
+  test('a dislike in a moment is gone after it, and the like stays', () async {
+    final f = FakeAppApi();
+    final id = f.queue.current.entries.first.track.trackId;
+    await f.commands.like(commandId: '1', trackId: id);
+    await f.commands.startMoment(commandId: '2', text: 'party');
+    await f.commands.dislike(commandId: '3', trackId: id);
+    expect(f.dislikedTracks.current, {id});
+    await f.commands.stopMoment(commandId: '4');
+    expect(f.dislikedTracks.current, isEmpty);
+  });
+
+  test(
+    'every page shows a like and the blocks list a song not queued',
+    () async {
+      final f = FakeAppApi();
+      final t = f.album(samples.first.album.albumId!).current!.tracks.first;
+      final album = f.album(t.album.albumId!);
+      final artist = f.artist(t.artists.first.artistId);
+      await f.commands.like(commandId: '1', trackId: t.trackId);
+      bool liked(Iterable<TrackView> l) =>
+          l.firstWhere((x) => x.trackId == t.trackId).liked;
+      expect(liked(album.current!.tracks), isTrue);
+      expect(liked(artist.current!.topTracks), isTrue);
+      expect(
+        liked(
+          f.home.current.expand((s) => s.items).map((i) => i.track).nonNulls,
+        ),
+        isTrue,
+      );
+      List<String> blocked() => [
+        for (final b in (f.blocks.current as Supported).value as List)
+          b.target as String,
+      ];
+      expect(blocked(), isEmpty);
+      await f.commands.blockTrack(commandId: '2', trackId: t.trackId);
+      expect(blocked(), [t.trackId]);
+      await f.commands.unblock(commandId: '3', blockId: 'block-${t.trackId}');
+      expect(blocked(), isEmpty);
+    },
+  );
+
+  test('a disliked song loses its like and leaves the suggestions', () async {
+    final radio = f.queue.current.entries.last;
+    expect(radio.origin, Origin.radio);
+    final id = radio.track.trackId;
+    await f.commands.like(commandId: '1', trackId: id);
+    await f.commands.dislike(commandId: '2', trackId: id);
+    expect(f.dislikedTracks.current, {id});
+    expect(f.library.current.likedSongs.any((t) => t.trackId == id), isFalse);
+    expect(f.queue.current.entries.any((e) => e.track.trackId == id), isFalse);
+    await f.commands.like(commandId: '3', trackId: id);
+    expect(f.dislikedTracks.current, isEmpty);
+  });
+
+  test(
+    'moments follow chosen songs from albums and shelves and preserve likes',
+    () async {
+      final c = f.commands;
+      final shelf = f.home.current.firstWhere(
+        (s) => s.items.any((i) => i.track != null),
+      );
+      await c.startMomentFromSongs(commandId: 'a', trackIds: []);
+      for (final (kind, id) in [
+        ('album', samples.first.album.albumId!),
+        ('homeShelf', shelf.shelfId),
+      ]) {
+        final r = await c.playCollection(
+          commandId: kind,
+          kind: kind,
+          id: id,
+          startIndex: 0,
+          shuffle: false,
+        );
+        expect(r, isA<Ack>());
+        expect(f.queue.current.entries.skip(1), isNotEmpty);
+        expect(
+          f.queue.current.entries
+              .skip(1)
+              .every((e) => e.origin == Origin.radio),
+          isTrue,
+        );
+        expect(
+          f.moment.current.picks.last.trackId,
+          f.playback.current.track!.trackId,
+        );
+      }
+      await c.addToQueue(
+        commandId: 'add',
+        expectedRevision: f.queue.current.revision,
+        trackIds: samples.take(6).map((t) => t.trackId).toList(),
+      );
+      expect(
+        f.moment.current.picks.map((t) => t.trackId),
+        samples.skip(1).take(5).map((t) => t.trackId),
+      );
+      final song = samples.firstWhere((t) => !t.liked);
+      await c.like(commandId: 'like', trackId: song.trackId);
+      await c.stopMoment(commandId: 'stop');
+      expect(
+        f.library.current.likedSongs.any((t) => t.trackId == song.trackId),
+        isTrue,
+      );
+    },
+  );
 }

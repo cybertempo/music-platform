@@ -46,12 +46,22 @@ features! {
     YtDlp = "ytdlp": on,
     /// Keeps playing similar songs when the queue runs low.
     Radio = "radio": on,
+    /// The listener's own playlists, and online ones kept in the library.
+    Playlists = "playlists": on,
+    /// Playlists that play one after another behind the queue.
+    LinkedPlaylists = "linked_playlists": on,
+    /// Stopping the queue after a song, or looping it up to one.
+    QueuePoints = "queue_points": on,
+    /// Disliking a song: less like it, and never suggested again.
+    Dislikes = "dislikes": on,
     /// Rows from online sources on the home page. Recent and liked songs stay.
     HomeSuggestions = "home_suggestions": on,
     /// First-launch questions about languages and artists, editable later.
     TasteSetup = "taste_setup": on,
     /// Home rows picked for the listener from their taste and listening.
     Recommendations = "recommendations": on,
+    /// Moment mode: music for the current mood, kept apart from the general taste.
+    MomentMode = "moment_mode": on,
     /// Saving songs for offline use. Songs already saved still play.
     Downloads = "downloads": on,
     /// Reopening the app restores the queue and position.
@@ -62,6 +72,8 @@ features! {
     SongCredits = "song_credits": on,
     /// Per-device headphone tuning, listening test and hearing check.
     HeadphoneTuning = "headphone_tuning": on,
+    /// The equalizer a listener sets by hand.
+    Equalizer = "equalizer": on,
     /// Warns when music has been loud for too long.
     LoudnessWarning = "loudness_warning": on,
     /// Gets a song that broke going again by itself. Without it the song stops with an
@@ -71,6 +83,8 @@ features! {
     Diagnostics = "diagnostics": on,
     /// Checks GitHub for a newer version.
     AppUpdates = "app_updates": on,
+    /// Smaller streams and covers on mobile data. The listener turns it on.
+    DataSaver = "data_saver": on,
 }
 
 /// Which features are on. [`Features::default`] is what this build ships; tests turn

@@ -1,4 +1,7 @@
-import 'dart:typed_data';
+import 'dart:typed_data' show Uint8List;
+
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart'
+    show Int64List;
 
 import '../src/rust/api/browse.dart' as rust_browse;
 import '../src/rust/api/browse.dart'
@@ -12,6 +15,14 @@ import '../src/rust/api/info.dart' as rust_info;
 import '../src/rust/api/info.dart' show CreditsDto, LyricsDto;
 import '../src/rust/api/local.dart' as rust_local;
 import '../src/rust/api/local.dart' show LocalFolderDto;
+import '../src/rust/api/equalizer.dart' as rust_eq;
+import '../src/rust/api/equalizer.dart' show EqDto;
+import '../src/rust/api/data_saver.dart' as rust_saver;
+import '../src/rust/api/data_saver.dart' show DataSaverDto, DataSaverModeDto;
+import '../src/rust/api/moment.dart' as rust_moment;
+import '../src/rust/api/moment.dart' show MomentDto;
+import '../src/rust/api/playlists.dart' as rust_playlists;
+import '../src/rust/api/playlists.dart' show LibraryPlaylistDto, QueuePointDto;
 import '../src/rust/api/taste.dart' as rust_taste;
 import '../src/rust/api/taste.dart';
 import '../src/rust/api/tuning.dart' as rust_tuning;
@@ -45,8 +56,19 @@ export '../src/rust/api/commands.dart'
         SearchKindDto,
         SourceResultsDto;
 export '../src/rust/api/dto.dart';
+export '../src/rust/api/equalizer.dart' show EqDto, EqPointDto;
 export '../src/rust/api/info.dart' show CreditsDto, LyricLineDto, LyricsDto;
 export '../src/rust/api/local.dart' show LocalFolderDto;
+export '../src/rust/api/data_saver.dart' show DataSaverDto, DataSaverModeDto;
+export '../src/rust/api/moment.dart' show MomentDto;
+export '../src/rust/api/playlists.dart'
+    show
+        LibraryEntryDto,
+        LibraryPlaylistDto,
+        LinkedPlaylistDto,
+        QueuePointDto,
+        QueuePointDto_LoopTo,
+        QueuePointDto_StopAfter;
 export '../src/rust/api/taste.dart'
     show TasteArtistDto, TasteDto, TasteLanguageDto, TasteStatusDto;
 export '../src/rust/api/tuning.dart'
@@ -79,6 +101,12 @@ abstract interface class EnginePort {
   Stream<EngineEventDto> events();
   QueueDto queueSnapshot();
 
+  /// Where the current song is, or where Play will start it, in milliseconds.
+  int playbackPosition();
+
+  /// Keeps the queue and the place in the song, in case the app is closed now.
+  void saveSession();
+
   Future<List<SourceResultsDto>> search(
     String text,
     SearchKindDto kind, {
@@ -101,6 +129,18 @@ abstract interface class EnginePort {
   Future<List<TasteArtistDto>> similarArtists(String id);
   Future<TasteArtistDto> artistPhoto(String id);
 
+  MomentDto? moment();
+  List<String> understandMoment(String text);
+  List<String> momentExamples();
+  Future<void> startMomentFromWords(String text);
+  Future<void> startMomentFromSongs(List<String> ids);
+  void stopMoment();
+
+  DataSaverDto dataSaver();
+  Future<void> setDataSaver(DataSaverModeDto mode);
+  Future<void> setWifiOnlySaves(bool on);
+  Future<void> setOnMobileData(bool on);
+
   Future<void> playTracks(List<String> ids, int start);
   Future<void> playEntry(BigInt entryId);
   void pause();
@@ -122,6 +162,45 @@ abstract interface class EnginePort {
   void queueSetRepeat(RepeatDto mode, int expectedRevision);
   void queueSetShuffle(bool on, int expectedRevision);
   void queueSetEndBehaviour(EndBehaviourDto end, int expectedRevision);
+
+  Future<void> queueInsertAfter(
+    BigInt entryId,
+    List<String> trackIds,
+    int expectedRevision,
+  );
+
+  /// Adds a whole album or playlist after an entry, or after what the listener queued.
+  Future<void> queueAddCollection(
+    String id, {
+    required bool isAlbum,
+    BigInt? after,
+  });
+  void queueSetPoint(QueuePointDto? point, int expectedRevision);
+  Future<BigInt> linkPlaylist(String id);
+  void unlinkPlaylist(BigInt linkId, int expectedRevision);
+  void moveLinkedPlaylist(BigInt linkId, int to, int expectedRevision);
+
+  /// The listener's own playlists, then the online ones they keep.
+  Future<List<LibraryPlaylistDto>> libraryPlaylists();
+  String createPlaylist(String name);
+  void renamePlaylist(String id, String name);
+  void setPlaylistDescription(String id, String text);
+  void deletePlaylist(String id);
+  void undoDeletePlaylist(String id);
+  Future<void> addToPlaylist(
+    String id,
+    List<String> trackIds,
+    int expectedRevision,
+  );
+  void removeFromPlaylist(String id, List<int> entryIds, int expectedRevision);
+  void movePlaylistEntry(String id, int entryId, int to, int expectedRevision);
+  Future<String> duplicatePlaylist(String id);
+  Future<void> followPlaylist(String id);
+  void unfollowPlaylist(String id);
+
+  Future<void> dislike(String trackId);
+  void undislike(String trackId);
+  List<String> dislikedTrackIds();
 
   Future<void> like(String trackId);
   void unlike(String trackId);
@@ -183,6 +262,18 @@ abstract interface class EnginePort {
   void loudnessPlayed(double secs, double? volumeDb);
   void loudnessSetWarnings(bool on, double limitDb);
   void loudnessDismiss();
+
+  /// The equalizer now and after every change; empty when this build has none.
+  Stream<EqDto> eqEvents();
+  void eqSetOutput(String id);
+  void eqSetEnabled(bool on);
+  void eqSelect(String name);
+  void eqSetBand(int index, double gainDb);
+  void eqSave();
+  void eqSetPreamp(double db);
+  void eqSetAutoHeadroom(bool on);
+  void eqSetBypass(bool on);
+  void eqAssign(String outputId, String profile);
 }
 
 class FrbEnginePort implements EnginePort {
@@ -201,6 +292,10 @@ class FrbEnginePort implements EnginePort {
   Stream<EngineEventDto> events() => rust_engine.engineEvents();
   @override
   QueueDto queueSnapshot() => rust_engine.queueSnapshot();
+  @override
+  int playbackPosition() => rust_engine.playbackPosition().toInt();
+  @override
+  void saveSession() => rust_engine.saveSession();
 
   @override
   Future<List<SourceResultsDto>> search(
@@ -250,6 +345,33 @@ class FrbEnginePort implements EnginePort {
   @override
   Future<TasteArtistDto> artistPhoto(String id) =>
       rust_taste.artistPhoto(id: id);
+
+  @override
+  MomentDto? moment() => rust_moment.moment();
+  @override
+  List<String> understandMoment(String text) =>
+      rust_moment.understandMoment(text: text);
+  @override
+  List<String> momentExamples() => rust_moment.momentExamples();
+  @override
+  Future<void> startMomentFromWords(String text) =>
+      rust_moment.startMomentFromWords(text: text);
+  @override
+  Future<void> startMomentFromSongs(List<String> ids) =>
+      rust_moment.startMomentFromSongs(trackIds: ids);
+  @override
+  void stopMoment() => rust_moment.stopMoment();
+
+  @override
+  DataSaverDto dataSaver() => rust_saver.dataSaver();
+  @override
+  Future<void> setDataSaver(DataSaverModeDto mode) =>
+      rust_saver.setDataSaver(mode: mode);
+  @override
+  Future<void> setWifiOnlySaves(bool on) =>
+      rust_saver.setWifiOnlySaves(on_: on);
+  @override
+  Future<void> setOnMobileData(bool on) => rust_saver.setOnMobileData(on_: on);
 
   @override
   Future<void> playTracks(List<String> ids, int start) =>
@@ -322,6 +444,108 @@ class FrbEnginePort implements EnginePort {
   @override
   void queueSetEndBehaviour(EndBehaviourDto end, int expectedRevision) => rust
       .queueSetEndBehaviour(end: end, expectedRevision: _b(expectedRevision));
+
+  @override
+  Future<void> queueInsertAfter(
+    BigInt entryId,
+    List<String> trackIds,
+    int expectedRevision,
+  ) => rust_playlists.queueInsertAfter(
+    entryId: entryId,
+    trackIds: trackIds,
+    expectedRevision: _b(expectedRevision),
+  );
+  @override
+  Future<void> queueAddCollection(
+    String id, {
+    required bool isAlbum,
+    BigInt? after,
+  }) =>
+      rust_playlists.queueAddCollection(id: id, isAlbum: isAlbum, after: after);
+  @override
+  void queueSetPoint(QueuePointDto? point, int expectedRevision) =>
+      rust_playlists.queueSetPoint(
+        point: point,
+        expectedRevision: _b(expectedRevision),
+      );
+  @override
+  Future<BigInt> linkPlaylist(String id) => rust_playlists.linkPlaylist(id: id);
+  @override
+  void unlinkPlaylist(BigInt linkId, int expectedRevision) => rust_playlists
+      .unlinkPlaylist(linkId: linkId, expectedRevision: _b(expectedRevision));
+  @override
+  void moveLinkedPlaylist(BigInt linkId, int to, int expectedRevision) =>
+      rust_playlists.moveLinkedPlaylist(
+        linkId: linkId,
+        to: to,
+        expectedRevision: _b(expectedRevision),
+      );
+
+  @override
+  Future<List<LibraryPlaylistDto>> libraryPlaylists() =>
+      rust_playlists.libraryPlaylists();
+  @override
+  String createPlaylist(String name) =>
+      rust_playlists.createPlaylist(name: name);
+  @override
+  void renamePlaylist(String id, String name) =>
+      rust_playlists.renamePlaylist(id: id, name: name);
+  @override
+  void setPlaylistDescription(String id, String text) =>
+      rust_playlists.setPlaylistDescription(id: id, text: text);
+  @override
+  void deletePlaylist(String id) => rust_playlists.deletePlaylist(id: id);
+  @override
+  void undoDeletePlaylist(String id) =>
+      rust_playlists.undoDeletePlaylist(id: id);
+  @override
+  Future<void> addToPlaylist(
+    String id,
+    List<String> trackIds,
+    int expectedRevision,
+  ) => rust_playlists.addToPlaylist(
+    id: id,
+    trackIds: trackIds,
+    expectedRevision: _b(expectedRevision),
+  );
+  @override
+  void removeFromPlaylist(
+    String id,
+    List<int> entryIds,
+    int expectedRevision,
+  ) => rust_playlists.removeFromPlaylist(
+    id: id,
+    entryIds: Int64List.fromList(entryIds),
+    expectedRevision: _b(expectedRevision),
+  );
+  @override
+  void movePlaylistEntry(
+    String id,
+    int entryId,
+    int to,
+    int expectedRevision,
+  ) => rust_playlists.movePlaylistEntry(
+    id: id,
+    entryId: entryId,
+    to: to,
+    expectedRevision: _b(expectedRevision),
+  );
+  @override
+  Future<String> duplicatePlaylist(String id) =>
+      rust_playlists.duplicatePlaylist(id: id);
+  @override
+  Future<void> followPlaylist(String id) =>
+      rust_playlists.followPlaylist(id: id);
+  @override
+  void unfollowPlaylist(String id) => rust_playlists.unfollowPlaylist(id: id);
+
+  @override
+  Future<void> dislike(String trackId) =>
+      rust_playlists.dislike(trackId: trackId);
+  @override
+  void undislike(String trackId) => rust_playlists.undislike(trackId: trackId);
+  @override
+  List<String> dislikedTrackIds() => rust_playlists.dislikedTrackIds();
 
   @override
   Future<void> like(String trackId) => rust.like(trackId: trackId);
@@ -433,4 +657,26 @@ class FrbEnginePort implements EnginePort {
       rust_tuning.loudnessSetWarnings(on_: on, limitDb: limitDb);
   @override
   void loudnessDismiss() => rust_tuning.loudnessDismiss();
+  @override
+  Stream<EqDto> eqEvents() => rust_eq.eqEvents();
+  @override
+  void eqSetOutput(String id) => rust_eq.eqSetOutput(id: id);
+  @override
+  void eqSetEnabled(bool on) => rust_eq.eqSetEnabled(on_: on);
+  @override
+  void eqSelect(String name) => rust_eq.eqSelect(name: name);
+  @override
+  void eqSetBand(int index, double gainDb) =>
+      rust_eq.eqSetBand(index: index, gainDb: gainDb);
+  @override
+  void eqSave() => rust_eq.eqSave();
+  @override
+  void eqSetPreamp(double db) => rust_eq.eqSetPreamp(db: db);
+  @override
+  void eqSetAutoHeadroom(bool on) => rust_eq.eqSetAutoHeadroom(on_: on);
+  @override
+  void eqSetBypass(bool on) => rust_eq.eqSetBypass(on_: on);
+  @override
+  void eqAssign(String outputId, String profile) =>
+      rust_eq.eqAssign(outputId: outputId, profile: profile);
 }

@@ -107,7 +107,10 @@ impl Registry {
                 Ok(s) => return Ok(s),
                 Err(e) if e.should_fall_back() => {
                     tracing::warn!(report = "step", resolver = r.id(), error = %e, "falling back");
-                    last = Some(e);
+                    // What went wrong says more than a resolver that can't do it at all.
+                    if last.is_none() || !matches!(e, Error::Unsupported { .. }) {
+                        last = Some(e);
+                    }
                 }
                 Err(e) => return Err(e),
             }
@@ -196,6 +199,25 @@ mod tests {
         assert!(matches!(
             rt().block_on(reg.resolve(&none, &AudioPreference::default())),
             Err(Error::Unsupported { .. })
+        ));
+    }
+
+    #[test]
+    fn the_reported_failure_is_the_one_that_says_why() {
+        let reg = Registry::new()
+            .with_resolver(Arc::new(R(
+                "a",
+                0,
+                Err(Error::RateLimited {
+                    retry_after_ms: None,
+                }),
+            )))
+            .unwrap()
+            .with_resolver(Arc::new(R("b", 1, Err(Error::unsupported("x")))))
+            .unwrap();
+        assert!(matches!(
+            rt().block_on(reg.resolve(&"yt:x".parse().unwrap(), &AudioPreference::default())),
+            Err(Error::RateLimited { .. })
         ));
     }
 

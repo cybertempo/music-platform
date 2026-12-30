@@ -30,6 +30,11 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Singers'), findsOneWidget);
       expect(find.text('Composers'), findsOneWidget);
+      await t.scrollUntilVisible(
+        find.text('Lyricists'),
+        130,
+        scrollable: find.byType(Scrollable).last,
+      );
       expect(find.text('Lyricists'), findsOneWidget);
       for (final credit in d.credits) {
         await t.scrollUntilVisible(

@@ -9,6 +9,7 @@ use music_engine::{
 use super::commands::{EndBehaviourDto, RepeatDto};
 
 use super::dto::*;
+use super::playlists::LinkedPlaylistDto;
 use crate::frb_generated::StreamSink;
 
 static ENGINE: OnceLock<Engine> = OnceLock::new();
@@ -171,6 +172,19 @@ pub async fn report_player_event(
         .map_err(Into::into)
 }
 
+/// Where the current song is, or where Play will start it, in milliseconds.
+#[flutter_rust_bridge::frb(sync)]
+pub fn playback_position() -> Result<u64, BridgeError> {
+    Ok(engine()?.playback_position_ms())
+}
+
+/// Keeps the queue and the place in the song, in case the app is closed now.
+#[flutter_rust_bridge::frb(sync)]
+pub fn save_session() -> Result<(), BridgeError> {
+    engine()?.save_session();
+    Ok(())
+}
+
 #[flutter_rust_bridge::frb(sync)]
 pub fn queue_snapshot() -> Result<QueueDto, BridgeError> {
     let s = engine()?.queue_snapshot();
@@ -190,6 +204,12 @@ pub fn queue_snapshot() -> Result<QueueDto, BridgeError> {
             EndBehaviour::Fallback(p) => EndBehaviourDto::Fallback(p.to_string()),
         },
         temporary: s.temporary,
+        point: s.point.map(Into::into),
+        linked: s
+            .linked
+            .iter()
+            .map(|l| LinkedPlaylistDto::new(l.id, &l.playlist))
+            .collect(),
         entries: s
             .entries
             .iter()

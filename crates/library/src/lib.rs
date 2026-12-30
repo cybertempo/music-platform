@@ -10,6 +10,8 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+mod dislikes;
+mod followed;
 mod schema;
 
 use std::path::Path;
@@ -19,6 +21,7 @@ use music_core::{ArtistId, Error, PlaylistId, Result, Track, TrackId};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub use followed::FollowedPlaylist;
 pub use schema::LATEST as SCHEMA_VERSION;
 
 /// Source ID of playlists made in this app.
@@ -310,6 +313,11 @@ impl Library {
                 params![track.id.to_string(), now_ms()],
             )
             .map_err(db)?;
+            tx.execute(
+                "DELETE FROM dislikes WHERE track_id = ?1",
+                [track.id.to_string()],
+            )
+            .map_err(db)?;
             Ok(())
         })
     }
@@ -410,7 +418,7 @@ impl Library {
             .collect()
     }
 
-    /// A snapshot for filtering many suggestions at once (radio pages).
+    /// The blocks, as a snapshot for filtering many suggestions at once (radio pages).
     pub fn block_filter(&self) -> Result<BlockFilter> {
         let mut f = BlockFilter::default();
         for b in self.blocks()? {
@@ -419,6 +427,13 @@ impl Library {
                 BlockTarget::Track(t) => f.tracks.insert(t),
             };
         }
+        Ok(f)
+    }
+
+    /// As [`Library::block_filter`], with the disliked songs.
+    pub fn block_and_dislike_filter(&self) -> Result<BlockFilter> {
+        let mut f = self.block_filter()?;
+        f.tracks.extend(self.disliked()?);
         Ok(f)
     }
 
@@ -1117,6 +1132,11 @@ impl BlockFilter {
                 .iter()
                 .filter_map(|a| a.id.as_ref())
                 .any(|a| self.artists.contains(a))
+    }
+
+    /// For songs that are unwanted only for now, which the library doesn't store.
+    pub fn add_tracks(&mut self, ids: impl IntoIterator<Item = TrackId>) {
+        self.tracks.extend(ids);
     }
 
     pub fn blocks_artist(&self, id: &ArtistId) -> bool {

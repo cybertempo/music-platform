@@ -48,6 +48,7 @@ impl From<core::Error> for BridgeError {
             core::Error::StaleRevision { .. } => "stale_revision",
             core::Error::CycleRejected => "cycle_rejected",
             core::Error::BlockedByProvider { .. } => "blocked_by_provider",
+            core::Error::NeedsWifi => "needs_wifi",
         };
         Self {
             kind: kind.into(),
@@ -109,7 +110,7 @@ impl From<&core::Track> for TrackDto {
                 .and_then(|a| a.id.as_ref())
                 .map(|i| i.to_string()),
             duration_ms: t.duration_ms,
-            artwork_url: t.best_artwork(Some(544)).map(|a| a.url.clone()),
+            artwork_url: music_core::artwork::cover_url(&t.artwork),
             source: t.id.source().to_string(),
         }
     }
@@ -141,6 +142,10 @@ pub struct QueueDto {
     pub end: super::commands::EndBehaviourDto,
     /// Playing a temporary queue; the previous one comes back afterwards.
     pub temporary: bool,
+    /// Where the queue stops or loops, if anywhere.
+    pub point: Option<super::playlists::QueuePointDto>,
+    /// Playlists that play after the queue, in order.
+    pub linked: Vec<super::playlists::LinkedPlaylistDto>,
 }
 
 /// Where the player should read from. `headers` only apply to `url`.

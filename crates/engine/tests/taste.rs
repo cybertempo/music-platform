@@ -350,3 +350,15 @@ async fn each_part_can_be_left_out() {
     s.e.library().like(&song("fav", "a")).unwrap();
     assert_eq!(rows(&s.e).await[0], "me:mix", "still learns from likes");
 }
+
+#[tokio::test]
+async fn dislikes_from_before_are_ignored_once_the_feature_is_off() {
+    for (off, plays_a) in [(None, false), (Some(Feature::Dislikes), true)] {
+        let s = setup(off);
+        s.e.library().like(&song("liked", "fav")).unwrap();
+        s.e.library().like(&song("liked too", "a")).unwrap();
+        s.e.library().dislike(&song("no", "a")).unwrap();
+        let more_by_a = |t: &Track| t.title.starts_with("a-");
+        assert_eq!(mix(&s.e).await.iter().any(more_by_a), plays_a, "{off:?}");
+    }
+}

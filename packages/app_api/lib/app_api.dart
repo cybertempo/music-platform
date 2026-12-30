@@ -25,6 +25,7 @@ enum ErrorCode {
   server_unreachable,
   permission_needed,
   cycle_rejected,
+  needs_wifi,
 }
 
 sealed class Reply {
@@ -117,6 +118,27 @@ typedef Entry = ({
   Reason? recommendationReason,
 });
 typedef Repeat = ({RepeatMode mode, int? count});
+
+/// What happens once a queue entry has played. Nothing is taken out of the queue.
+enum QueuePointKind {
+  /// The music stops. Play goes on with the next entry.
+  stopAfter,
+
+  /// The queue starts again from its first entry, until the point is cleared.
+  loopTo,
+}
+
+typedef QueuePoint = ({String entryId, QueuePointKind kind});
+
+/// A playlist that plays after the queue's own songs. Its songs join `entries` when
+/// their turn comes, and the link then goes away.
+typedef LinkedPlaylist = ({
+  String linkId,
+  String playlistId,
+  String title,
+  ArtworkHandle? artwork,
+  int? trackCount,
+});
 typedef QueueView = ({
   int revision,
   List<Entry> entries,
@@ -126,6 +148,8 @@ typedef QueueView = ({
   EndBehaviour endBehaviour,
   String? playlistId,
   bool temporary,
+  QueuePoint? point,
+  List<LinkedPlaylist> linkedPlaylists,
 });
 
 enum SourceDownReason {
@@ -170,6 +194,10 @@ typedef Playlist = ({
   OfflineState? offlineState,
   bool smart,
   String? folderId,
+
+  /// The listener made it here, so its songs and name can be changed. An online
+  /// playlist kept in the library can't be; `duplicatePlaylist` makes one that can.
+  bool editable,
 });
 typedef Library = ({
   List<Playlist> playlists,
@@ -244,7 +272,23 @@ typedef Eq = ({
   double preampDb,
   bool autoHeadroom,
   bool bypass,
+
+  /// The selected output's own profile; empty when it uses the shared curve.
   String perOutputProfile,
+
+  /// How far everything is turned down while the equalizer plays: the preamp, or
+  /// more when auto headroom needs it.
+  double appliedPreampDb,
+
+  /// Auto headroom is off and the preamp isn't low enough: loud songs can distort.
+  bool mayDistort,
+
+  /// The Custom curve has changes that `saveCustomEq` would keep.
+  bool unsaved,
+
+  /// What the ten bands do together, from 20 Hz to 20 kHz, evenly spaced on a
+  /// logarithmic axis. Without the preamp.
+  List<({double hz, double db})> response,
 });
 typedef Session = ({
   bool privateMode,
@@ -484,6 +528,40 @@ typedef Taste = ({
   bool loading,
   ErrorCode? error,
 });
+
+/// `unavailable`: this build doesn't have moment mode, so show nothing. `starting`: looking
+/// for songs; the music so far goes on.
+enum MomentStatus { off, starting, on, unavailable }
+
+/// Moment mode: music for what the listener wants right now, kept apart from their
+/// general taste. `text`: the description it goes by; null while it goes by `picks`, the
+/// songs the listener chose (empty: the next song they play is the first). `understood`:
+/// labels for what the app read in `text`. `loose`: the songs are only close to it.
+/// `examples`: descriptions to offer. `preview`: labels for the text being typed.
+/// `error`: why the last start failed.
+typedef Moment = ({
+  MomentStatus status,
+  String? text,
+  List<String> understood,
+  bool loose,
+  List<TrackView> picks,
+  List<String> examples,
+  List<String> preview,
+  ErrorCode? error,
+});
+
+enum DataSaverMode { off, mobileData, always }
+
+/// Data saver: smaller audio and covers, off unless the listener turns it on. Saved songs
+/// are always the best quality. `available`: false means this build doesn't have it, so
+/// show nothing. `active`: data is being saved right now. `knowsConnection`: the device
+/// can tell mobile data from Wi-Fi; when false, don't offer `mobileData`.
+typedef DataSaver = ({
+  bool available,
+  DataSaverMode mode,
+  bool active,
+  bool knowsConnection,
+});
 typedef LinkRule = ({String ruleId, TrackView trackA, TrackView trackB});
 typedef Notice = ({
   String noticeId,
@@ -699,6 +777,7 @@ abstract interface class AppApi {
   Read<List<Notice>> get notices;
   Read<List<Shelf>> get home;
   Read<Taste> get taste;
+  Read<Moment> get moment;
   Read<List<Shelf>> get explore;
   Read<List<String>> get recentSearches;
   Read<Artist?> artist(String artistId);
@@ -708,6 +787,7 @@ abstract interface class AppApi {
   Read<({List<HistoryEvent> items, bool hasMore})> get history;
   Read<List<LocalFolder>> get localFolders;
   Read<DownloadSettings> get downloadSettings;
+  Read<DataSaver> get dataSaver;
   Read<({Map<String, int> totals, Map<String, List<String>> reasons})>
   get storage;
   Read<Settings> get settings;
@@ -940,6 +1020,9 @@ abstract interface class AppApi {
   Read<QueueView> get queue;
   Read<SearchView> get search;
   Read<Library> get library;
+
+  /// Track IDs the listener disliked, for the menus' Dislike state.
+  Read<Set<String>> get dislikedTracks;
   Read<Downloads> get downloads;
   Read<List<Extra>> offlineExtras(String trackId);
   Read<ImportPreview?> get importPreview;
@@ -1040,6 +1123,48 @@ abstract interface class Commands {
     required String commandId,
     required int expectedRevision,
     required List<String> trackIds,
+  });
+
+  /// Adds songs right after an entry.
+  Future<Reply> insertAfter({
+    required String commandId,
+    required int expectedRevision,
+    required String entryId,
+    required List<String> trackIds,
+  });
+
+  /// Adds a whole `album` or `playlist` right after an entry, or without one after the
+  /// songs the listener queued. No revision: loading the songs can take a moment, and
+  /// the entry says where they go.
+  Future<Reply> addCollectionToQueue({
+    required String commandId,
+    required String kind,
+    required String id,
+    String? afterEntryId,
+  });
+
+  /// Stops or loops the queue at an entry; null plays on as usual.
+  Future<Reply> setQueuePoint({
+    required String commandId,
+    required int expectedRevision,
+    required QueuePoint? point,
+  });
+
+  /// Plays a playlist after the queue and the playlists linked before it.
+  Future<Reply> linkPlaylist({
+    required String commandId,
+    required String playlistId,
+  });
+  Future<Reply> unlinkPlaylist({
+    required String commandId,
+    required int expectedRevision,
+    required String linkId,
+  });
+  Future<Reply> moveLinkedPlaylist({
+    required String commandId,
+    required int expectedRevision,
+    required String linkId,
+    required int toIndex,
   });
   Future<Reply> remove({
     required String commandId,
@@ -1145,6 +1270,26 @@ abstract interface class Commands {
   /// Saves the setup and reloads home; answers when the new rows are there.
   Future<Reply> finishTasteSetup({required String commandId});
   Future<Reply> skipTasteSetup({required String commandId});
+
+  /// Turns moment mode on for a short description, or switches to it, and plays. When it
+  /// is rejected, the music and the mode stay as they were.
+  Future<Reply> startMoment({required String commandId, required String text});
+
+  /// Turns moment mode on for picked songs and plays them, then the most similar ones.
+  /// With none, the music goes on and the next song played is the first pick.
+  Future<Reply> startMomentFromSongs({
+    required String commandId,
+    required List<String> trackIds,
+  });
+
+  /// Turns it off: the song finishes, then the queue from before comes back.
+  Future<Reply> stopMoment({required String commandId});
+
+  /// Updates `moment.preview` for the text being typed.
+  Future<Reply> previewMoment({
+    required String commandId,
+    required String text,
+  });
   Future<Reply> loadExplore({
     required String commandId,
     required String section,
@@ -1225,6 +1370,16 @@ abstract interface class Commands {
     required String commandId,
     required String id,
     required int expectedRevision,
+  });
+
+  /// Keeps an online playlist in the library. `savePlaylist` downloads instead.
+  Future<Reply> addPlaylistToLibrary({
+    required String commandId,
+    required String playlistId,
+  });
+  Future<Reply> removePlaylistFromLibrary({
+    required String commandId,
+    required String playlistId,
   });
   Future<Reply> createFolder({
     required String commandId,
@@ -1322,6 +1477,10 @@ abstract interface class Commands {
     required Quality quality,
   });
   Future<Reply> setWifiOnly({required String commandId, required bool on});
+  Future<Reply> setDataSaver({
+    required String commandId,
+    required DataSaverMode mode,
+  });
   Future<Reply> setStorageLimit({
     required String commandId,
     required int bytes,
@@ -1572,6 +1731,10 @@ abstract interface class Commands {
   Future<Reply> dismissLoudnessWarning({required String commandId});
   Future<Reply> like({required String commandId, required String trackId});
   Future<Reply> unlike({required String commandId, required String trackId});
+
+  /// The song stops being suggested and its artists are suggested less. Takes back a like.
+  Future<Reply> dislike({required String commandId, required String trackId});
+  Future<Reply> undislike({required String commandId, required String trackId});
   Future<Reply> likeAspect({
     required String commandId,
     String? trackId,

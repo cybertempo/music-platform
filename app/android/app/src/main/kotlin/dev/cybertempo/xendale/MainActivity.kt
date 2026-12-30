@@ -9,18 +9,14 @@ import io.flutter.embedding.engine.FlutterEngine
  * so leaving the app (Back, or swiping to another app) doesn't stop playback,
  * and coming back reattaches to the same running app instead of starting a
  * second copy beside the first.
+ *
+ * Only what needs the window is set up here; the rest is in [XendaleApp].
  */
 class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        LeftoverPlayers.watch(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        NewPipeChannel.register(messenger)
-        PlaybackLocks.register(applicationContext, messenger)
         UpdateInstaller.register(this, messenger)
-        CrashChannel.register(applicationContext, messenger)
-        OutputChannel.register(applicationContext, messenger)
-        ConnectionChannel.register(applicationContext, messenger)
         SaveFileChannel.register(this, messenger)
     }
 

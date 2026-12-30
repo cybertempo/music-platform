@@ -13,8 +13,19 @@ class NewPipeResolver {
   /// Registers with the engine. Safe to call again after a hot restart.
   static Future<void> attach() async {
     if (!Platform.isAndroid) return;
-    final version = await channel.invokeMethod<String>('version') ?? 'newpipe';
-    await setHostResolver(version: version, callback: resolve);
+    await setHostResolver(version: await version(), callback: resolve);
+  }
+
+  /// The version is only for reports. Not knowing it mustn't keep the resolver from the
+  /// engine: each lookup asks the Android side again.
+  static Future<String> version() async {
+    try {
+      return await channel.invokeMethod<String>('version') ?? 'newpipe';
+    } on PlatformException {
+      return 'newpipe';
+    } on MissingPluginException {
+      return 'newpipe';
+    }
   }
 
   static Future<HostResolveReplyDto> resolve(HostResolveRequestDto req) async {

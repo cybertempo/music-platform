@@ -14,14 +14,21 @@
 //!   and never replace the committed next entry unless it is blocked.
 //! - Each queue has an explicit end behaviour; a fallback playlist that would loop stops.
 //! - A stop timer (autoplay blocked) overrides radio and fallback.
+//! - A listener can make the queue stop after an entry or loop up to it, and link
+//!   playlists that play after it (see `points`).
 //! - "Play temporarily" swaps in a temporary queue and restores the previous one after it.
 //!
 //! The planner is plain data with no I/O, so it can be persisted (serde) and tested alone.
+
+mod moment;
+mod points;
 
 use std::collections::HashMap;
 
 use music_core::{Error, PlaylistId, QueueEntryId, Result, Track, TrackId};
 use serde::{Deserialize, Serialize};
+
+pub use points::{LinkedPlaylist, MAX_LINKED_PLAYLISTS, QueuePoint};
 
 /// Why an entry is in the queue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -60,6 +67,18 @@ pub struct QueueEntry {
     /// Protected from radio refreshes and "clear autoplay".
     pub pinned: bool,
     pub reason: Option<Reason>,
+    /// Belongs to a moment, not to the listener's own queue: queued while one was on, by
+    /// them or by the app. Such an entry never counts as general taste, also when it plays
+    /// after the moment ended. See [`Queue::plays_for_moment`] for the listener's own.
+    #[serde(default)]
+    pub in_moment: bool,
+}
+
+impl QueueEntry {
+    /// Added by the app and not pinned, so the listener's own additions go ahead of it.
+    fn is_loose(&self) -> bool {
+        self.origin.is_automatic() && !self.pinned
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -110,6 +129,9 @@ pub enum Advance {
     NeedRadio,
     /// The queue ran out: load this playlist with [`Queue::append_fallback`], then advance again.
     NeedFallback(PlaylistId),
+    /// The listener's own entries ran out and a playlist is linked: load the next one with
+    /// [`Queue::load_linked`], then advance again.
+    NeedLinked,
     /// The temporary queue ended: the previous queue was restored; resume this entry here.
     RestorePrevious {
         entry: Option<QueueEntryId>,
@@ -125,6 +147,8 @@ pub enum Trigger {
     Ended,
     /// The user pressed Next: repeat-one and repeat-N don't hold the user back.
     Skip,
+    /// The entry can't be played. Like [`Trigger::Skip`], but a stop after it still holds.
+    Unplayable,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -138,6 +162,8 @@ pub struct QueueSnapshot {
     pub end: EndBehaviour,
     pub temporary: bool,
     pub links: Vec<LinkRule>,
+    pub point: Option<QueuePoint>,
+    pub linked: Vec<LinkedPlaylist>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -164,10 +190,23 @@ pub struct Queue {
     revision: u64,
     /// The queue that "Play temporarily" replaced.
     saved: Option<Saved>,
+    #[serde(default)]
+    point: Option<QueuePoint>,
+    /// Playlists that play after the queue, in order.
+    #[serde(default)]
+    linked: Vec<LinkedPlaylist>,
+    /// Songs left from a moment that ended. They play once, whatever repeats.
+    #[serde(default)]
+    passing: Vec<QueueEntryId>,
+    /// See [`Queue::plays_for_moment`].
+    #[serde(default)]
+    shared_play: bool,
     #[serde(skip)]
     dragging: bool,
     #[serde(skip)]
     autoplay_blocked: bool,
+    #[serde(skip)]
+    in_moment: bool,
 }
 
 impl Queue {
@@ -200,6 +239,8 @@ impl Queue {
             end: self.end.clone(),
             temporary: self.saved.is_some(),
             links: self.links.clone(),
+            point: self.point,
+            linked: self.linked.clone(),
         }
     }
 
@@ -207,34 +248,42 @@ impl Queue {
         self.current_index().map(|i| &self.entries[i])
     }
 
-    /// The entry after the current one, honouring repeat-all.
+    /// The entry after the current one, honouring repeat-all and a loop. `None` when a
+    /// linked playlist must be loaded first.
     pub fn peek_next(&self) -> Option<QueueEntryId> {
         let i = self.current_index()?;
+        if self.loops_here() {
+            return self.entries.first().map(|e| e.id);
+        }
+        // Linked playlists go ahead of suggestions, and are part of what repeats.
+        let linked = !self.linked.is_empty();
         match self.entries.get(i + 1) {
-            Some(e) => Some(e.id),
-            None if self.repeat == RepeatMode::All => self.entries.first().map(|e| e.id),
-            None => None,
+            Some(e) if !(linked && e.is_loose()) => Some(e.id),
+            None if self.repeat == RepeatMode::All && !linked => self.entries.first().map(|e| e.id),
+            _ => None,
         }
     }
 
     /// What should be preloaded for a gapless handoff when the current entry ends
-    /// on its own. `None` when it repeats, the queue runs out or a temporary queue
-    /// is about to restore the previous one.
+    /// on its own. `None` when it repeats, playback stops, the queue runs out or a
+    /// temporary queue is about to restore the previous one.
     pub fn planned_next(&self) -> Option<QueueEntryId> {
-        let i = self.current_index()?;
-        let repeats = match self.repeat {
-            RepeatMode::One => true,
-            RepeatMode::Count(n) => self.plays_of_current + 1 < n,
-            _ => false,
-        };
-        if repeats {
+        if self.repeats_after(self.plays_of_current + 1) || self.stops_here() {
             return None;
         }
-        match self.entries.get(i + 1) {
-            Some(e) => Some(e.id),
-            None if self.repeat == RepeatMode::All => self.entries.first().map(|e| e.id),
-            None => None,
-        }
+        self.peek_next()
+    }
+
+    /// Whether the current entry plays again once it has played `plays` times. Not while
+    /// the queue has a stop or loop point, or it might never get there.
+    fn repeats_after(&self, plays: u32) -> bool {
+        self.point.is_none()
+            && !self.is_passing()
+            && match self.repeat {
+                RepeatMode::One => true,
+                RepeatMode::Count(n) => plays < n,
+                _ => false,
+            }
     }
 
     /// Number of entries after the current one.
@@ -250,18 +299,24 @@ impl Queue {
             && !self.autoplay_blocked
             && self.saved.is_none()
             && self.repeat != RepeatMode::All
+            && !self.loops()
+            && self.linked.is_empty()
             && self.current.is_some()
             && self.remaining() < low_water
     }
 
     /// The track radio continues from: the last entry that the listener chose
-    /// (manual, linked or fallback), or the last entry when all are radio.
+    /// (manual, linked or fallback), or the last entry when all are radio. What is left
+    /// of a moment is used only when there is nothing else.
     pub fn radio_seed(&self) -> Option<&Track> {
-        self.entries
-            .iter()
-            .rev()
+        let general = self.entries.iter().any(|e| !e.in_moment);
+        let from_last = || {
+            let entries = self.entries.iter().rev();
+            entries.filter(move |e| !general || !e.in_moment)
+        };
+        from_last()
             .find(|e| e.origin != EntryOrigin::Radio)
-            .or_else(|| self.entries.last())
+            .or_else(|| from_last().next())
             .map(|e| &e.track)
     }
 
@@ -282,6 +337,7 @@ impl Queue {
     // ---- internal helpers ----------------------------------------------------
 
     fn bump(&mut self) {
+        self.settle_point();
         self.revision += 1;
     }
 
@@ -315,6 +371,7 @@ impl Queue {
             origin,
             pinned: false,
             reason,
+            in_moment: self.in_moment,
         }
     }
 
@@ -357,7 +414,7 @@ impl Queue {
         let start = self.current_index().map_or(0, |i| i + 1);
         self.entries[start..]
             .iter()
-            .position(|e| e.origin.is_automatic() && !e.pinned)
+            .position(QueueEntry::is_loose)
             .map_or(self.entries.len(), |p| start + p)
     }
 
@@ -365,6 +422,7 @@ impl Queue {
     fn make_current(&mut self, id: QueueEntryId) {
         if self.current != Some(id) {
             self.plays_of_current = 0;
+            self.shared_play = false;
         }
         self.current = Some(id);
         self.apply_links();
@@ -377,6 +435,7 @@ impl Queue {
             return;
         };
         let track_id = &self.entries[i].track.id;
+        let in_moment = self.entries[i].in_moment;
         let Some(rule) = self.links.iter().find(|r| &r.a == track_id).cloned() else {
             return;
         };
@@ -387,7 +446,8 @@ impl Queue {
         {
             return;
         }
-        let entry = self.new_entry(rule.b, EntryOrigin::Linked, None);
+        let mut entry = self.new_entry(rule.b, EntryOrigin::Linked, None);
+        entry.in_moment = in_moment;
         self.insert_entries(i + 1, vec![entry]);
     }
 
@@ -448,6 +508,8 @@ impl Queue {
         let i = self
             .index_of(id)
             .ok_or_else(|| Error::not_found("queue entry"))?;
+        let ends_loop = self.loops_here() && self.current == Some(id);
+        self.save_point_from(&[id]);
         self.entries.remove(i);
         if let Some(o) = &mut self.original {
             o.retain(|x| *x != id);
@@ -457,6 +519,7 @@ impl Queue {
             // to the previous one: the queue has run out (repeat-all wraps to the start).
             self.current = None;
             let next = match self.entries.get(i) {
+                _ if ends_loop && i > 0 => self.entries.first().map(|e| e.id),
                 Some(e) => Some(e.id),
                 None if self.repeat == RepeatMode::All => self.entries.first().map(|e| e.id),
                 None => None,
@@ -498,12 +561,14 @@ impl Queue {
         }
         self.repeat = mode;
         self.plays_of_current = 0;
+        self.passing.clear();
         self.bump();
         Ok(())
     }
 
     /// Shuffles everything after the current entry. Deterministic for a seed, so a
     /// synced device reproduces the same order. `Off` restores the exact original order.
+    /// The songs before a stop or loop point stay before it, and those after it after.
     pub fn set_shuffle(
         &mut self,
         expected: Option<u64>,
@@ -515,20 +580,18 @@ impl Queue {
         if mode != ShuffleMode::Off {
             self.original = Some(self.entries.iter().map(|e| e.id).collect());
             let start = self.current_index().map_or(0, |i| i + 1);
-            let tail: Vec<QueueEntry> = self.entries.drain(start..).collect();
-            let shuffled = match mode {
-                ShuffleMode::Tracks => {
-                    let mut t = tail;
-                    shuffle_in_place(&mut t, seed);
-                    t
-                }
-                _ => {
-                    let mut runs = album_runs(tail);
-                    shuffle_in_place(&mut runs, seed);
-                    runs.into_iter().flatten().collect()
-                }
-            };
-            self.entries.extend(shuffled);
+            let mut tail: Vec<QueueEntry> = self.entries.drain(start..).collect();
+            let point = self
+                .point
+                .and_then(|p| tail.iter().position(|e| e.id == p.entry()));
+            if let Some(at) = point {
+                let after = tail.split_off(at + 1);
+                let last = tail.pop();
+                self.entries.extend(shuffled(tail, mode, seed));
+                self.entries.extend(last);
+                tail = after;
+            }
+            self.entries.extend(shuffled(tail, mode, seed));
         }
         self.shuffle = mode;
         self.bump();
@@ -548,7 +611,7 @@ impl Queue {
         let start = self.current_index().map_or(0, |i| i + 1);
         let drop: Vec<QueueEntryId> = self.entries[start..]
             .iter()
-            .filter(|e| e.origin.is_automatic() && !e.pinned)
+            .filter(|e| e.is_loose())
             .map(|e| e.id)
             .collect();
         self.drop_ids(&drop);
@@ -556,13 +619,14 @@ impl Queue {
         Ok(())
     }
 
-    /// Empties the queue (links and settings stay).
+    /// Empties the queue, linked playlists included (linked tracks and settings stay).
     pub fn clear(&mut self, expected: Option<u64>) -> Result<()> {
         self.check(expected)?;
         self.entries.clear();
         self.original = self.original.as_ref().map(|_| Vec::new());
         self.current = None;
         self.plays_of_current = 0;
+        self.linked.clear();
         self.bump();
         Ok(())
     }
@@ -643,6 +707,17 @@ impl Queue {
         Ok(())
     }
 
+    /// Adds automatic picks at the end.
+    pub fn append_picks(&mut self, picks: Vec<(Track, Reason)>) {
+        let new = picks
+            .into_iter()
+            .map(|(t, r)| self.new_entry(t, EntryOrigin::Radio, Some(r)))
+            .collect();
+        let at = self.entries.len();
+        self.insert_entries(at, new);
+        self.bump();
+    }
+
     /// Adds the fallback playlist's tracks at the end.
     pub fn append_fallback(&mut self, tracks: Vec<Track>) -> Vec<QueueEntryId> {
         let new: Vec<_> = tracks
@@ -656,6 +731,7 @@ impl Queue {
     }
 
     fn drop_ids(&mut self, ids: &[QueueEntryId]) {
+        self.save_point_from(ids);
         self.entries.retain(|e| !ids.contains(&e.id));
         if let Some(o) = &mut self.original {
             o.retain(|x| !ids.contains(x));
@@ -669,7 +745,9 @@ impl Queue {
         self.index_of(id)
             .ok_or_else(|| Error::not_found("queue entry"))?;
         if self.current != Some(id) {
+            let last = self.current;
             self.make_current(id);
+            self.let_pass(last);
             self.bump();
         }
         Ok(())
@@ -677,31 +755,43 @@ impl Queue {
 
     /// Decides what plays after the current entry ends or is skipped.
     pub fn advance(&mut self, trigger: Trigger) -> Advance {
+        let last = self.current;
+        if trigger == Trigger::Ended {
+            self.shared_play = false;
+        }
+        let step = self.step(trigger);
+        self.let_pass(last);
+        step
+    }
+
+    fn step(&mut self, trigger: Trigger) -> Advance {
         let Some(i) = self.current_index() else {
             return Advance::Stop;
         };
+        let stops = self.stops_here() && trigger != Trigger::Skip;
         if trigger == Trigger::Ended {
             self.plays_of_current += 1;
-            let again = match self.repeat {
-                RepeatMode::One => true,
-                RepeatMode::Count(n) => self.plays_of_current < n,
-                _ => false,
-            };
-            if again {
+            if self.repeats_after(self.plays_of_current) {
                 return Advance::Play(self.entries[i].id);
             }
         }
-        if let Some(next) = self.entries.get(i + 1).map(|e| e.id) {
+        let next = self.peek_next();
+        if stops {
+            // Play goes on with the next entry, or the last one again if there is none.
+            self.point = None;
+            if let Some(next) = next {
+                self.make_current(next);
+            }
+            self.bump();
+            return Advance::Stop;
+        }
+        if let Some(next) = next {
             self.make_current(next);
             self.bump();
             return Advance::Play(next);
         }
-        if self.repeat == RepeatMode::All
-            && let Some(first) = self.entries.first().map(|e| e.id)
-        {
-            self.make_current(first);
-            self.bump();
-            return Advance::Play(first);
+        if !self.linked.is_empty() {
+            return Advance::NeedLinked;
         }
         if self.saved.is_some() {
             return self.restore_previous();
@@ -718,6 +808,15 @@ impl Queue {
             }
             EndBehaviour::Fallback(p) => Advance::NeedFallback(p.clone()),
         }
+    }
+
+    /// Like [`Queue::advance`] when the next linked playlist can't be loaded now: moves on
+    /// to what comes after it. The playlist stays linked, to be tried again.
+    pub fn advance_past_linked(&mut self, trigger: Trigger) -> Advance {
+        let linked = self.take_linked();
+        let step = self.advance(trigger);
+        self.relink(linked);
+        step
     }
 
     // ---- play temporarily ------------------------------------------------------
@@ -751,6 +850,7 @@ impl Queue {
             next_link_id,
             revision,
             saved: Some(saved),
+            in_moment: self.in_moment,
             ..Queue::default()
         };
         let ids = self.append(tracks);
@@ -789,6 +889,15 @@ impl Queue {
         self.entries.extend(rest);
         self.shuffle = ShuffleMode::Off;
     }
+}
+
+fn shuffled(entries: Vec<QueueEntry>, mode: ShuffleMode, seed: u64) -> Vec<QueueEntry> {
+    let mut runs = match mode {
+        ShuffleMode::Albums => album_runs(entries),
+        _ => entries.into_iter().map(|e| vec![e]).collect(),
+    };
+    shuffle_in_place(&mut runs, seed);
+    runs.into_iter().flatten().collect()
 }
 
 /// Groups consecutive entries of the same album; entries without an album stand alone.

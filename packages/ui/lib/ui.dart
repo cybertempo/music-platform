@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:app_api/app_api.dart';
 import 'package:app_api/brand.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
@@ -12,6 +13,8 @@ part 'components/artwork.dart';
 part 'components/meta.dart';
 part 'components/song_row.dart';
 part 'blocks/play_button.dart';
+part 'blocks/data_saver.dart';
+part 'blocks/moment.dart';
 part 'blocks/mini.dart';
 part 'blocks/player.dart';
 part 'blocks/phone_player.dart';
@@ -22,10 +25,16 @@ part 'blocks/transport.dart';
 part 'blocks/volume.dart';
 part 'blocks/seek_bar.dart';
 part 'blocks/home.dart';
+part 'blocks/taste_setup.dart';
 part 'blocks/search_page.dart';
 part 'blocks/search_group.dart';
 part 'blocks/version_picker.dart';
 part 'blocks/queue_row.dart';
+part 'blocks/song_menu.dart';
+part 'blocks/playlist_picker.dart';
+part 'blocks/linked_playlists.dart';
+part 'blocks/queue_picker.dart';
+part 'blocks/notices.dart';
 part 'blocks/queue_page.dart';
 part 'blocks/end_control.dart';
 part 'layouts/layouts_helpers.dart';
@@ -71,6 +80,9 @@ part 'components/draft_slider.dart';
 typedef ArtBuilder = Widget Function(ArtworkHandle? handle);
 
 enum Slot {
+  dataSaver,
+  moment,
+  tasteSetup,
   home,
   lyrics,
   sources,
@@ -100,11 +112,13 @@ String _commandId() => '${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
 /// Optional UI controls whose commands have no support read in the contract.
 /// Enable only when the hosting adapter implements the corresponding commands.
 enum UiCapability {
+  queuePoints,
+  linkedPlaylists,
+  dislikes,
   headphoneTuning,
   loudnessWarning,
   offlineExtras,
   wifiOnly,
-  downloadQuality,
   storageLimit,
   privateMode,
   mixRatio,
@@ -146,9 +160,12 @@ final class Luma {
          Slot.library: libraryPage,
          Slot.localFiles: localFilesPage,
          Slot.importLink: importPage,
+         Slot.dataSaver: dataSaverSettings,
+         Slot.moment: momentPage,
          Slot.mini: mini,
          Slot.player: player,
          Slot.home: homePage,
+         Slot.tasteSetup: tasteSetup,
          Slot.search: searchPage,
          Slot.queue: queuePage,
          ...overrides,
@@ -173,6 +190,9 @@ class Parts {
     this.transport = _transport,
     this.volume = _volume,
     this.seekBar = _seekBar,
+    this.songMenu = _showSongMenu,
+    this.playlistPicker = _playlistPicker,
+    this.linkedPlaylists = _linkedPlaylists,
     this.queueRow = _queueRow,
     this.searchGroup = _searchGroup,
     this.versionPicker = _versionPicker,
@@ -180,10 +200,15 @@ class Parts {
   });
   final Widget Function(BuildContext, Luma, TrackView, double) artwork;
   final Widget Function(BuildContext, Luma, TrackView, bool) meta;
-  final Widget Function(BuildContext, Luma, Playback) playButton;
+  final Widget Function(BuildContext, Luma, Playback, {bool compact})
+  playButton;
   final Widget Function(BuildContext, Luma, Playback) transport;
   final Widget Function(BuildContext, Luma, Playback) volume;
   final Widget Function(BuildContext, Luma, Playback) seekBar;
+  final Future<void> Function(BuildContext, Luma, TrackView, {Entry? entry})
+  songMenu;
+  final Widget Function(Luma, TrackView) playlistPicker;
+  final Widget Function(BuildContext, Luma, QueueView) linkedPlaylists;
   final Widget Function(BuildContext, Luma, QueueView, int) queueRow;
   final Widget Function(BuildContext, Luma, SearchGroup) searchGroup;
   final Widget Function(BuildContext, Luma, TrackView, VersionKind)

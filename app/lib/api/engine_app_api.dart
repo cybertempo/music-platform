@@ -12,6 +12,9 @@ import '../player/player_backend.dart';
 import '../update/updater.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
+import 'data_saver.dart';
+import 'moment_mode.dart';
+import 'playlists.dart';
 import 'taste_setup.dart';
 import 'value.dart';
 
@@ -172,14 +175,23 @@ class EngineAppApi implements AppApi {
             noticeWarning('Headphone tuning unavailable: $e'),
       ),
     );
+    _subs.add(
+      port.eqEvents().listen(
+        onEq,
+        onError: (Object e) => noticeWarning('Equalizer unavailable: $e'),
+      ),
+    );
     try {
       enabled = port.enabledFeatures();
       publishFeatures();
       reporter?.start(reporting: has('diagnostics'));
+      playbackModesValue.set(_modes(equalizer: has('equalizer')));
     } on Object catch (e) {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
     tasteSetup.start(on: has('taste_setup'));
+    momentMode.start(on: has('moment_mode'));
+    dataSaverControl.start(on: has('data_saver'));
     try {
       libraryProblem = port.libraryProblem();
       if (libraryProblem case final p?) {
@@ -220,8 +232,14 @@ class EngineAppApi implements AppApi {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
     _restoreVolume(settingsRead: settingsRead);
+    _readPosition(); // Play goes on from where the last session was.
     refreshQueue();
     unawaited(loadTrackDetails([...liked, ...saved]));
+    unawaited(
+      playlists.start().catchError(
+        (Object e) => noticeWarning('Couldn\'t load your playlists: $e'),
+      ),
+    );
   }
 
   /// The UI preference that remembers the volume.
@@ -299,6 +317,7 @@ class EngineAppApi implements AppApi {
   }
 
   Future<void> dispose() async {
+    dataSaverControl.dispose();
     for (final s in _subs) {
       // FRB stream cancels complete only when Rust drops the sink; don't await.
       unawaited(s.cancel());
@@ -312,6 +331,7 @@ class EngineAppApi implements AppApi {
       case EngineEventDto_QueueUpdated():
       case EngineEventDto_TrackChanged():
         refreshQueue();
+        momentMode.refresh();
       case EngineEventDto_PlaybackStateChanged(:final state):
         // Positions are published only on drift, so carry the clock's estimate
         // across the change: a pause must show where the song stopped, and
@@ -321,9 +341,8 @@ class EngineAppApi implements AppApi {
         sampledAt = now;
         status = statusOf(state);
         if (status != Status.error) errorCode = null;
-        if (status == Status.loading) {
-          positionMs = 0;
-          sampledAt = _now();
+        if (status == Status.loading || status == Status.idle) {
+          _readPosition(); // Not always the beginning.
           playerDurationMs = null;
         }
         publishPlayback();
@@ -342,11 +361,48 @@ class EngineAppApi implements AppApi {
     }
   }
 
+  void _readPosition() {
+    try {
+      positionMs = port.playbackPosition();
+    } on Object {
+      positionMs = 0; // Engine not started.
+    }
+    sampledAt = _now();
+  }
+
+  /// The listener moved to [ms]. A player that has no song loaded says nothing about it.
+  void soughtTo(int ms) {
+    if (currentEntry == null || !_still) return;
+    positionMs = ms;
+    sampledAt = _now();
+    publishPlayback();
+  }
+
+  bool get _still => switch (status) {
+    Status.idle || Status.paused || Status.error => true,
+    _ => false,
+  };
+
+  /// Before Android may close the app without a word: its window goes out of sight.
+  void onHidden() {
+    try {
+      port.saveSession();
+    } on Object catch (e) {
+      noticeWarning('Couldn\'t keep your place in the song: $e');
+    }
+  }
+
   void onPlayerEvent(BackendEvent e) {
     // While the next song loads, the player still reports the previous one's
     // position and length; showing them would put the old timeline under the
     // new title.
     if (status == Status.loading) return;
+    // An empty player is at 0, which isn't where Play will start.
+    if (status == Status.idle &&
+        e is BackendPosition &&
+        e.position == Duration.zero) {
+      return;
+    }
     switch (e) {
       case BackendPosition(:final position):
         // The screens move the position on by the clock between samples, so a
@@ -374,6 +430,15 @@ class EngineAppApi implements AppApi {
   void refreshQueue() {
     try {
       final q = port.queueSnapshot();
+      // While stopped, removing the current song can leave another one current: the
+      // old song's place and length aren't its.
+      if (status != Status.playing &&
+          queueDto != null &&
+          queueDto!.current != q.current) {
+        positionMs = 0;
+        sampledAt = _now();
+        playerDurationMs = null;
+      }
       queueDto = q;
       remember([for (final e in q.entries) e.track]);
       _forgetTracks();
@@ -390,20 +455,140 @@ class EngineAppApi implements AppApi {
     publishPlayback();
     publishLibrary();
     publishSearch(searchValue.current);
+    momentMode.refresh();
+    _republishPages();
   }
 
-  void noticeWarning(String message, {List<String> about = const []}) {
+  /// Brings the like and saved marks up to date on Home and on every album, artist and
+  /// playlist that was opened: their songs can be liked without playing them. Pages
+  /// without a changed song are left alone.
+  void _republishPages() {
+    for (final v in _albums.values) {
+      final a = v.current;
+      if (a == null || !a.tracks.any(_outdated)) continue;
+      v.set((
+        title: a.title,
+        artists: a.artists,
+        year: a.year,
+        filmYear: a.filmYear,
+        artwork: a.artwork,
+        tracks: a.tracks.map(_marked).toList(),
+        totalDuration: a.totalDuration,
+        offlineState: a.offlineState,
+      ));
+    }
+    for (final v in _artists.values) {
+      final a = v.current;
+      if (a == null || !a.topTracks.any(_outdated)) continue;
+      v.set((
+        name: a.name,
+        romanizedName: a.romanizedName,
+        artwork: a.artwork,
+        topTracks: a.topTracks.map(_marked).toList(),
+        albums: a.albums,
+        singles: a.singles,
+        appearsOn: a.appearsOn,
+        relatedArtists: a.relatedArtists,
+        blocked: a.blocked,
+      ));
+    }
+    for (final v in _playlists.values) {
+      final p = v.current;
+      if (p == null || !p.entries.any((e) => _outdated(e.track))) continue;
+      v.set((
+        playlistId: p.playlistId,
+        revision: p.revision,
+        title: p.title,
+        description: p.description,
+        artwork: p.artwork,
+        owner: p.owner,
+        entries: [
+          for (final e in p.entries)
+            (entryId: e.entryId, track: _marked(e.track)),
+        ],
+        totalDuration: p.totalDuration,
+        offlineState: p.offlineState,
+        smart: p.smart,
+        folderId: p.folderId,
+        editable: p.editable,
+      ));
+    }
+    bool old(MediaItem i) => i.track != null && _outdated(i.track!);
+    if (!homeValue.current.any((s) => s.items.any(old))) return;
+    homeValue.set([
+      for (final s in homeValue.current)
+        (
+          shelfId: s.shelfId,
+          kind: s.kind,
+          title: s.title,
+          items: [
+            for (final i in s.items)
+              if (!old(i))
+                i
+              else
+                (
+                  kind: i.kind,
+                  id: i.id,
+                  title: i.title,
+                  romanizedTitle: i.romanizedTitle,
+                  subtitle: i.subtitle,
+                  artwork: i.artwork,
+                  track: _marked(i.track!),
+                ),
+          ],
+          loading: s.loading,
+          error: s.error,
+        ),
+    ]);
+  }
+
+  bool _outdated(TrackView t) =>
+      t.liked != liked.contains(t.trackId) ||
+      t.offlineState != _offline(t.trackId);
+
+  OfflineState? _offline(String id) =>
+      saved.contains(id) ? OfflineState.ready : null;
+
+  TrackView _marked(TrackView t) => (
+    trackId: t.trackId,
+    title: t.title,
+    romanizedTitle: t.romanizedTitle,
+    artists: t.artists,
+    album: t.album,
+    artwork: t.artwork,
+    durationMs: t.durationMs,
+    sourceLabel: t.sourceLabel,
+    versionLabel: t.versionLabel,
+    availability: t.availability,
+    reason: t.reason,
+    offlineState: _offline(t.trackId),
+    liked: liked.contains(t.trackId),
+    inListenLater: t.inListenLater,
+  );
+
+  void noticeWarning(String message, {List<String> about = const []}) =>
+      addNotice('warning', message, about);
+
+  void dismissNotice(String noticeId) => noticesValue.set([
+    for (final n in noticesValue.current)
+      if (n.noticeId != noticeId) n,
+  ]);
+
+  /// Shows a notice for ten seconds and returns its ID.
+  String addNotice(String kind, String message, List<String> relatedIds) {
     final n = noticesValue.current;
+    final id = '$kind-${_now()}-${_notices++}';
     noticesValue.set([
       ...n.where((x) => x.expiresAt > _now()),
       (
-        noticeId: 'warning-${_now()}-${n.length}',
-        kind: 'warning',
+        noticeId: id,
+        kind: kind,
         textCode: message,
-        relatedIds: about,
+        relatedIds: relatedIds,
         expiresAt: _now() + 10000,
       ),
     ]);
+    return id;
   }
 
   /// Says which song was passed over and why: otherwise it just seems to be missing.
@@ -426,6 +611,8 @@ class EngineAppApi implements AppApi {
       about: [trackId],
     );
   }
+
+  int _notices = 0;
 
   // ---- mapping -------------------------------------------------------------------
 
@@ -471,7 +658,7 @@ class EngineAppApi implements AppApi {
     versionLabel: '',
     availability: Availability.available,
     reason: null,
-    offlineState: saved.contains(t.id) ? OfflineState.ready : null,
+    offlineState: _offline(t.id),
     liked: liked.contains(t.id),
     inListenLater: false,
   );
@@ -560,6 +747,18 @@ class EngineAppApi implements AppApi {
     ));
   }
 
+  void showLibraryPlaylist(Playlist p) {
+    _collectionTrackIds['playlist:${p.playlistId}'] = [
+      for (final e in p.entries) e.track.trackId,
+    ];
+    (playlist(p.playlistId) as Value<Playlist?>).set(p);
+  }
+
+  void showPlaylistGone(String id) {
+    _collectionTrackIds.remove('playlist:$id');
+    (playlist(id) as Value<Playlist?>).set(null);
+  }
+
   void applyPlaylist(String requestedId, PlaylistDto p) {
     _collectionTrackIds['playlist:$requestedId'] = [
       for (final t in p.tracks) t.id,
@@ -580,10 +779,14 @@ class EngineAppApi implements AppApi {
       offlineState: null,
       smart: false,
       folderId: null,
+      editable: false,
     ));
   }
 
   // ---- playback and queue ------------------------------------------------------
+
+  /// Shown only until the shell says where the sound comes out.
+  static const _unknownOutput = 'This device';
 
   late final playbackValue = Value<Playback>(_idlePlayback);
   static const Playback _idlePlayback = (
@@ -594,7 +797,7 @@ class EngineAppApi implements AppApi {
     sampledAt: 0,
     durationMs: 0,
     volume: 100,
-    outputRouteName: 'This device',
+    outputRouteName: _unknownOutput,
     errorCode: null,
   );
   @override
@@ -619,7 +822,7 @@ class EngineAppApi implements AppApi {
       sampledAt: sampledAt,
       durationMs: playerDurationMs ?? e?.track.durationMs?.toInt() ?? 0,
       volume: masterVolume.chosen,
-      outputRouteName: 'This device',
+      outputRouteName: outputs.current.available.single.name,
       errorCode: errorCode,
     ));
   }
@@ -634,6 +837,8 @@ class EngineAppApi implements AppApi {
     endBehaviour: EndBehaviour.stop,
     playlistId: null,
     temporary: false,
+    point: null,
+    linkedPlaylists: [],
   );
   @override
   Read<QueueView> get queue => queueValue;
@@ -681,6 +886,27 @@ class EngineAppApi implements AppApi {
         _ => null,
       },
       temporary: q.temporary,
+      point: switch (q.point) {
+        null => null,
+        QueuePointDto_StopAfter(:final field0) => (
+          entryId: '$field0',
+          kind: QueuePointKind.stopAfter,
+        ),
+        QueuePointDto_LoopTo(:final field0) => (
+          entryId: '$field0',
+          kind: QueuePointKind.loopTo,
+        ),
+      },
+      linkedPlaylists: [
+        for (final l in q.linked)
+          (
+            linkId: '${l.linkId}',
+            playlistId: l.playlistId,
+            title: l.title,
+            artwork: l.artworkUrl == null ? null : UrlArt(l.artworkUrl!),
+            trackCount: l.trackCount,
+          ),
+      ],
     ));
   }
 
@@ -937,7 +1163,7 @@ class EngineAppApi implements AppApi {
   void publishLibrary() {
     final l = libraryValue.current;
     libraryValue.set((
-      playlists: l.playlists,
+      playlists: playlists.views,
       folders: l.folders,
       listenLater: l.listenLater,
       tags: l.tags,
@@ -1047,7 +1273,7 @@ class EngineAppApi implements AppApi {
   /// output switcher.
   late final outputsValue = Value<({List<Output> available, String selected})>((
     available: const [
-      (id: 'device', name: 'This device', kind: 'speaker', eqProfile: 'Flat'),
+      (id: 'device', name: _unknownOutput, kind: 'speaker', eqProfile: 'Flat'),
     ],
     selected: 'device',
   ));
@@ -1088,13 +1314,76 @@ class EngineAppApi implements AppApi {
     } on BridgeError catch (e) {
       noticeWarning('Headphone tuning unavailable: ${e.message}');
     }
+    if (has('equalizer')) {
+      try {
+        port.eqSetOutput(o.id);
+      } on BridgeError catch (e) {
+        noticeWarning('Equalizer unavailable: ${e.message}');
+      }
+    }
     if (o.id != outputs.current.selected) {
       tuningChoicesValue.set(noTuningChoices);
     }
     outputsValue.set((
-      available: [(id: o.id, name: o.name, kind: o.kind, eqProfile: 'Flat')],
+      available: [
+        (
+          id: o.id,
+          name: o.name,
+          kind: o.kind,
+          eqProfile: eq.current.activeProfile,
+        ),
+      ],
       selected: o.id,
     ));
+    publishPlayback(); // The player names the output too.
+  }
+
+  // ---- equalizer -------------------------------------------------------------------
+
+  late final eqValue = Value<Eq>((
+    enabled: false,
+    activeProfile: 'Flat',
+    presetNames: const ['Flat'],
+    bandGains: List.unmodifiable(List.filled(10, 0.0)),
+    preampDb: 0,
+    autoHeadroom: true,
+    bypass: false,
+    perOutputProfile: '',
+    appliedPreampDb: 0,
+    mayDistort: false,
+    unsaved: false,
+    response: const [],
+  ));
+  @override
+  Read<Eq> get eq => eqValue;
+
+  void onEq(EqDto e) {
+    eqValue.set((
+      enabled: e.enabled,
+      activeProfile: e.profile,
+      presetNames: List.unmodifiable(e.presets),
+      bandGains: List.unmodifiable(e.gains),
+      preampDb: e.preampDb,
+      autoHeadroom: e.autoHeadroom,
+      bypass: e.bypass,
+      perOutputProfile: e.outputProfile ?? '',
+      appliedPreampDb: e.appliedPreampDb,
+      mayDistort: e.mayDistort,
+      unsaved: e.unsaved,
+      response: List.unmodifiable([
+        for (final p in e.response) (hz: p.hz, db: p.db),
+      ]),
+    ));
+    final o = outputs.current;
+    if (o.available.any((x) => x.eqProfile != e.profile)) {
+      outputsValue.set((
+        available: [
+          for (final x in o.available)
+            (id: x.id, name: x.name, kind: x.kind, eqProfile: e.profile),
+        ],
+        selected: o.selected,
+      ));
+    }
   }
 
   late final hearingValue = Value<HearingCheck>((
@@ -1213,8 +1502,31 @@ class EngineAppApi implements AppApi {
     },
     source: h.source,
   );
+
+  /// EQ is there when the build has it; the other effects aren't built yet.
+  static ({
+    double? crossfadeSeconds,
+    bool gapless,
+    bool normalisation,
+    bool holdToPreview,
+    Map<String, String?> effects,
+  })
+  _modes({required bool equalizer}) => (
+    crossfadeSeconds: null,
+    gapless: false,
+    normalisation: false,
+    holdToPreview: false,
+    effects: Map.unmodifiable({
+      'crossfade': 'unsupported',
+      'Lift': 'unsupported',
+      'Pulse': 'unsupported',
+      'EQ': equalizer ? null : 'unsupported',
+      'normalisation': 'unsupported',
+    }),
+  );
+  late final playbackModesValue = Value(_modes(equalizer: false));
   @override
-  late final Read<
+  Read<
     ({
       double? crossfadeSeconds,
       bool gapless,
@@ -1223,19 +1535,7 @@ class EngineAppApi implements AppApi {
       Map<String, String?> effects,
     })
   >
-  playbackModes = fixed((
-    crossfadeSeconds: null,
-    gapless: false,
-    normalisation: false,
-    holdToPreview: false,
-    effects: const {
-      'crossfade': 'unsupported',
-      'Lift': 'unsupported',
-      'Pulse': 'unsupported',
-      'EQ': 'unsupported',
-      'normalisation': 'unsupported',
-    },
-  ));
+  get playbackModes => playbackModesValue;
   @override
   late final Read<List<LinkRule>> linkedTracks = fixed(const []);
   late final homeValue = Value<List<Shelf>>(const []);
@@ -1258,6 +1558,17 @@ class EngineAppApi implements AppApi {
   late final tasteSetup = TasteSetup(this);
   @override
   Read<Taste> get taste => tasteSetup.value;
+
+  late final playlists = Playlists(this);
+  @override
+  Read<Set<String>> get dislikedTracks => playlists.dislikedValue;
+
+  late final momentMode = MomentMode(this);
+  @override
+  Read<Moment> get moment => momentMode.value;
+  late final dataSaverControl = DataSaverControl(this);
+  @override
+  Read<DataSaver> get dataSaver => dataSaverControl.value;
   @override
   late final Read<List<Shelf>> explore = fixed(const []);
   @override
@@ -1326,7 +1637,8 @@ class EngineAppApi implements AppApi {
     errors: List.unmodifiable(f.errors),
   );
   @override
-  late final Read<DownloadSettings> downloadSettings = fixed((
+  Read<DownloadSettings> get downloadSettings => downloadSettingsValue;
+  late final downloadSettingsValue = Value<DownloadSettings>((
     quality: Quality.best,
     wifiOnly: false,
     storageLimit: 0,
@@ -1693,17 +2005,6 @@ class EngineAppApi implements AppApi {
   Read<List<Extra>> offlineExtras(String trackId) => fixed(const []);
   @override
   late final Read<ImportPreview?> importPreview = fixed(null);
-  @override
-  late final Read<Eq> eq = fixed((
-    enabled: false,
-    activeProfile: 'Flat',
-    presetNames: const ['Flat'],
-    bandGains: List.filled(10, 0.0),
-    preampDb: 0,
-    autoHeadroom: true,
-    bypass: true,
-    perOutputProfile: 'Flat',
-  ));
   @override
   Read<Session> get session => sessionValue;
   late final sessionValue = Value<Session>(sessionView(69));

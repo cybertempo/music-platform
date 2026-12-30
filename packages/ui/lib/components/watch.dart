@@ -26,6 +26,7 @@ String explain(ErrorCode reason) => switch (reason) {
   ErrorCode.server_unreachable => 'Server unreachable.',
   ErrorCode.permission_needed => 'Permission needed.',
   ErrorCode.cycle_rejected => 'These tracks would form a loop.',
+  ErrorCode.needs_wifi => 'Songs are set to download only on Wi-Fi.',
   ErrorCode.unsupported => 'Coming later',
 };
 void notice(BuildContext c, String text) {

@@ -17,9 +17,20 @@ Widget downloadItems(
   ];
   return Builder(
     builder: (ctx) => _lazyRows(
-      padding: EdgeInsets.all(c.tokens.spaceL),
+      padding: _pagePadding(c),
       header: [
         top(ctx, tile.title),
+        if (tile.playlistId != offlineLibraryId && _playlistActionsEnabled(l))
+          Wrap(
+            children: [
+              for (final a in _playlistActions(ctx, l, tile.playlistId))
+                TextButton.icon(
+                  onPressed: a.run,
+                  icon: Icon(a.icon),
+                  label: Text(a.name),
+                ),
+            ],
+          ),
         if (l.supports(UiCapability.retryMissing) &&
             tile.playlistId != offlineLibraryId &&
             tile.total != tile.ready)
@@ -44,7 +55,7 @@ Widget downloadItems(
             l,
             x.track,
             extra: [
-              x.state.name,
+              _displayLabel(x.state.name),
               ?x.reason,
               if (x.pinReasons.manual) 'Saved manually',
               if (x.pinReasons.automatic) 'Automatic',
@@ -63,16 +74,19 @@ Widget downloadItems(
                     watch(
                       l.api.offlineExtras(x.track.trackId),
                       (extras) => ListView(
-                        padding: EdgeInsets.all(c.tokens.spaceL),
+                        padding: _pagePadding(c),
                         children: [
                           top(ctx, x.track.title),
-                          Text('Audio · ${x.state.name}', style: ctx.detail),
+                          Text(
+                            'Audio · ${_displayLabel(x.state.name)}',
+                            style: ctx.detail,
+                          ),
                           c.gap,
                           for (final e in extras)
                             ListTile(
                               title: Text(extrasNames[e.kind.index]),
                               subtitle: Text(
-                                '${e.state.name} · ${e.reason ?? "${e.storageUsed ~/ 1000} KB"}',
+                                '${_displayLabel(e.state.name)} · ${e.reason ?? "${e.storageUsed ~/ 1000} KB"}',
                               ),
                             ),
                         ],

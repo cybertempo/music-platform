@@ -5,19 +5,20 @@ Widget sourcesPage(BuildContext c, Luma l) => watch(
   (connection) => watch(
     l.api.sources,
     (sources) => ListView(
-      padding: EdgeInsets.all(c.tokens.pageInset),
+      padding: _pagePadding(c),
       children: [
-        top(c, 'Sources'),
+        top(c, 'Source status', back: true),
         c.gap,
-        Text(connection.state.name.toUpperCase(), style: c.detail),
-        for (final source in sources)
+        Text(_displayLabel(connection.state.name), style: c.detail),
+        for (final source in sources) ...[
+          const SizedBox(height: LumaTokens.headingGap),
           Card(
             child: Padding(
               padding: EdgeInsets.all(c.tokens.spaceL),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(source.source, style: c.headline),
+                  _sectionHeading(c, source.source),
                   Text(_sourceSummary(c, source), style: c.detail),
                   c.gap,
                   for (final item in [
@@ -39,7 +40,7 @@ Widget sourcesPage(BuildContext c, Luma l) => watch(
               ),
             ),
           ),
-        Text('Server profiles · Coming later', style: c.detail),
+        ],
       ],
     ),
   ),

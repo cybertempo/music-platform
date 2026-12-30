@@ -12,7 +12,9 @@ import io.flutter.plugin.common.MethodChannel
 /**
  * Tells the app whether the phone has a network, and which kind, now ("current") and
  * after every change ("changed"). A song that stopped then goes on as soon as there is a
- * network again, instead of trying in vain. Needs only ACCESS_NETWORK_STATE, which Android
+ * network again, instead of trying in vain. Data saver needs to know whether it is a
+ * "limited" one: mobile data, or Wi-Fi the system counts as limited, such as another
+ * phone's hotspot. Needs only ACCESS_NETWORK_STATE, which Android
  * grants without asking. No names or addresses are read.
  */
 object ConnectionChannel {
@@ -76,8 +78,12 @@ object ConnectionChannel {
             kinds.isEmpty() -> "other"
             else -> kinds.joinToString(" + ")
         }
-        return mapOf("online" to online, "kind" to name)
+        return mapOf("online" to online, "kind" to name, "limited" to isLimited(c))
     }
+
+    private fun isLimited(c: NetworkCapabilities): Boolean =
+        c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            !c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 
     private const val VPN = "VPN"
     private val KINDS = listOf(

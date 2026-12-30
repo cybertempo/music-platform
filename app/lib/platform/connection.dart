@@ -7,11 +7,19 @@ import 'package:flutter/services.dart';
 /// when nobody can tell.
 typedef DeviceConnection = ({bool? online, String kind});
 
-/// Tells [report] about the device's network, now and after every change.
+/// Tells whether the device is on mobile data, or another connection the system counts
+/// as limited (a phone's hotspot, say).
+abstract interface class ConnectionEvents {
+  Future<bool> onMobileData();
+  Stream<bool> get changes;
+}
+
+/// Tells [report] about the device's network, now and after every change, and data saver
+/// whether it is a limited one.
 ///
 /// Android says so itself (ConnectionChannel.kt). On a computer the network cards are
 /// read when something failed ([check]), and then again until there is a network.
-class ConnectionWatcher {
+class ConnectionWatcher implements ConnectionEvents {
   ConnectionWatcher(
     this.report, {
     bool? android,
@@ -27,6 +35,19 @@ class ConnectionWatcher {
   final Future<List<String>> Function() _cards;
   final Duration every;
   Timer? _again;
+  final _limited = StreamController<bool>.broadcast();
+  bool? _last;
+
+  @override
+  Stream<bool> get changes => _limited.stream;
+
+  /// Computers don't say.
+  @override
+  Future<bool> onMobileData() async =>
+      switch (await channel.invokeMethod<Object?>('current')) {
+        {'online': true, 'limited': final bool limited} => limited,
+        _ => false,
+      };
 
   Future<void> start() async {
     if (!_android) return check();
@@ -43,6 +64,14 @@ class ConnectionWatcher {
   void _tell(Object? v) {
     if (v case {'online': final bool online, 'kind': final String kind}) {
       report((online: online, kind: kind));
+    }
+    // Losing the network doesn't say: nothing downloads then anyway.
+    if (v case {
+      'online': true,
+      'limited': final bool limited,
+    } when limited != _last) {
+      _last = limited;
+      _limited.add(limited);
     }
   }
 
@@ -65,5 +94,8 @@ class ConnectionWatcher {
     for (final i in await NetworkInterface.list()) i.name,
   ];
 
-  void dispose() => _again?.cancel();
+  void dispose() {
+    _again?.cancel();
+    unawaited(_limited.close());
+  }
 }

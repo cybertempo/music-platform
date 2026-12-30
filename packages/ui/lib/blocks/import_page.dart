@@ -4,7 +4,7 @@ Widget importPage(BuildContext c, Luma l) =>
     !l.supports(UiCapability.importLink)
     ? const Center(child: Text('Import from link · Coming later'))
     : ListView(
-        padding: EdgeInsets.all(c.tokens.spaceL),
+        padding: _pagePadding(c),
         children: [
           top(c, 'Import from link'),
           c.gap,
