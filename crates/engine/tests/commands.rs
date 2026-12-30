@@ -451,6 +451,37 @@ async fn home_puts_personal_shelves_first_and_isolates_failures() {
 }
 
 #[tokio::test]
+async fn home_never_shows_banned_songs() {
+    let (e, _c) = engine();
+    for t in ["heard", "banned"] {
+        e.library().like(&track("good", t)).unwrap();
+        e.library()
+            .record_listen(&music_library::ListenEvent {
+                track: id(&format!("good:{t}")),
+                played_at: 1,
+                played_ms: 60_000,
+                manual: true,
+                device: "x".into(),
+            })
+            .unwrap();
+    }
+    e.block_track(&id("good:banned")).unwrap();
+    e.block_track(&id("good:hit")).unwrap();
+    let row = |h: &music_engine::HomeView, id: &str| -> Option<Vec<String>> {
+        let s = h.shelves.iter().find(|s| s.id == id)?;
+        let songs = s.items.iter().map(|i| match i {
+            SearchItem::Track(t) => t.title.clone(),
+            _ => panic!(),
+        });
+        Some(songs.collect())
+    };
+    let h = e.home().await;
+    assert_eq!(row(&h, "me:recent").unwrap(), ["heard"]);
+    assert_eq!(row(&h, "good:top"), None, "nothing left in the row");
+    assert_eq!(row(&h, "me:liked").unwrap().len(), 2, "their own list");
+}
+
+#[tokio::test]
 async fn thirty_seconds_of_play_counts_as_a_listen_once() {
     let (e, mut c) = engine();
     e.play_tracks(&[id("good:a")], 0).await.unwrap();
