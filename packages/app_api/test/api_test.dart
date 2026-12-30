@@ -522,6 +522,36 @@ void main() {
     expect(f.dislikedTracks.current, isEmpty);
   });
 
+  test(
+    'every page shows a like and the blocks list a song not queued',
+    () async {
+      final f = FakeAppApi();
+      final t = f.album(samples.first.album.albumId!).current!.tracks.first;
+      final album = f.album(t.album.albumId!);
+      final artist = f.artist(t.artists.first.artistId);
+      await f.commands.like(commandId: '1', trackId: t.trackId);
+      bool liked(Iterable<TrackView> l) =>
+          l.firstWhere((x) => x.trackId == t.trackId).liked;
+      expect(liked(album.current!.tracks), isTrue);
+      expect(liked(artist.current!.topTracks), isTrue);
+      expect(
+        liked(
+          f.home.current.expand((s) => s.items).map((i) => i.track).nonNulls,
+        ),
+        isTrue,
+      );
+      List<String> blocked() => [
+        for (final b in (f.blocks.current as Supported).value as List)
+          b.target as String,
+      ];
+      expect(blocked(), isEmpty);
+      await f.commands.blockTrack(commandId: '2', trackId: t.trackId);
+      expect(blocked(), [t.trackId]);
+      await f.commands.unblock(commandId: '3', blockId: 'block-${t.trackId}');
+      expect(blocked(), isEmpty);
+    },
+  );
+
   test('a disliked song loses its like and leaves the suggestions', () async {
     final radio = f.queue.current.entries.last;
     expect(radio.origin, Origin.radio);

@@ -107,6 +107,12 @@ void main() {
     'saverMobile': dataSaverSettings,
     'saverAlways': dataSaverSettings,
     'saverPlayer': player,
+    'playlistPicker': (c, l) => l.parts.playlistPicker(l, samples[6]),
+    'linkedPlaylists': (c, l) => SingleChildScrollView(
+      child: l.parts.linkedPlaylists(c, l, l.api.queue.current),
+    ),
+    'queueLoop': queuePage,
+    'queueStop': queuePage,
     'momentStarting': momentPage,
     'momentLoose': momentPage,
     'momentSongs': momentPage,
@@ -115,6 +121,8 @@ void main() {
     'momentPlayer': player,
     'tasteArtists': tasteSetup,
     'searchResults': searchPage,
+    'searchMenu': searchPage,
+    'queueMenu': queuePage,
     'tuningSaved': headphoneTuning,
     'listeningTest': headphoneTuning,
     'hearingCheck': headphoneTuning,
@@ -167,6 +175,26 @@ void main() {
                   : DataSaverMode.mobileData,
             );
             api.setOnMobileData(true);
+          }
+          if (name == 'linkedPlaylists' || name == 'queueLoop') {
+            for (final p in api.library.current.playlists)
+              await api.commands.linkPlaylist(
+                commandId: p.playlistId,
+                playlistId: p.playlistId,
+              );
+          }
+          if (name == 'queueLoop' || name == 'queueStop') {
+            final q = api.queue.current;
+            await api.commands.setQueuePoint(
+              commandId: 'point',
+              expectedRevision: q.revision,
+              point: (
+                entryId: q.entries[2].entryId,
+                kind: name == 'queueLoop'
+                    ? QueuePointKind.loopTo
+                    : QueuePointKind.stopAfter,
+              ),
+            );
           }
           if (name == 'momentSongs') {
             await api.commands.startMomentFromSongs(
@@ -252,7 +280,7 @@ void main() {
                 errors: ['permission_needed'],
               ),
             ]);
-          if (name == 'searchResults')
+          if (name == 'searchResults' || name == 'searchMenu')
             await api.commands.search(
               commandId: 'results',
               query: 'Mazha',
@@ -276,6 +304,10 @@ void main() {
               fit: BoxFit.cover,
             ),
             capabilities: {
+              UiCapability.queuePoints,
+              UiCapability.linkedPlaylists,
+              UiCapability.dislikes,
+              UiCapability.createPlaylist,
               UiCapability.headphoneTuning,
               UiCapability.loudnessWarning,
               if (name == 'importLink') UiCapability.importLink,
@@ -355,8 +387,18 @@ void main() {
             ]);
           });
           await tester.pumpAndSettle();
+          final menu = name == 'searchMenu' || name == 'queueMenu';
+          if (menu) {
+            await tester.tap(find.byTooltip(RegExp('More options for')).first);
+            await tester.pumpAndSettle();
+            expect(
+              find.text('Like').evaluate().isNotEmpty ||
+                  find.text('Unlike').evaluate().isNotEmpty,
+              isTrue,
+            );
+          }
           await expectLater(
-            find.byType(Scaffold),
+            menu ? find.byType(MaterialApp) : find.byType(Scaffold),
             matchesGoldenFile(
               'goldens/$name-${wide ? 'desktop' : 'phone'}-${brightness.name}.png',
             ),
@@ -370,6 +412,10 @@ void main() {
                 'goldens/queue-compact-large-${brightness.name}.png',
               ),
             );
+          }
+          if (menu) {
+            Navigator.of(tester.element(find.byType(Scaffold))).pop();
+            await tester.pumpAndSettle();
           }
           if (name == 'mini') tester.view.physicalSize = const Size(360, 260);
           await paint(2);
@@ -395,7 +441,9 @@ void main() {
     await t.pumpAndSettle();
     expect(api.search.current.groups.single.versions.length, 2);
     api.rejectNextEdit();
-    await t.tap(find.byTooltip('Play next · മഴ').first);
+    await t.tap(find.byTooltip('More options for മഴ').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Play next'));
     await t.pumpAndSettle();
     expect(find.textContaining('Queue changed'), findsOneWidget);
   });

@@ -14,17 +14,5 @@ Widget _versionPicker(BuildContext c, Luma l, TrackView t, VersionKind kind) =>
         onTap: t.availability == Availability.unavailable
             ? null
             : () => send(c, l.cmd.play(commandId: l.id, trackId: t.trackId)),
-        trailing: action(
-          'Play next · ${t.title}',
-          Icons.playlist_play,
-          () => send(
-            c,
-            l.cmd.playNext(
-              commandId: l.id,
-              trackId: t.trackId,
-              expectedRevision: l.api.queue.current.revision,
-            ),
-          ),
-        ),
       ),
     );
