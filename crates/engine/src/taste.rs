@@ -22,7 +22,7 @@ const TASTE_KEY: &str = "taste";
 const ARTIST_PAGE: &str = "artist_page";
 const LANGUAGE_SONGS: &str = "language_songs";
 
-const DAY_MS: u64 = 86_400_000;
+pub(crate) const DAY_MS: u64 = 86_400_000;
 /// Stored artist pages and language lists are looked up again after this long. Older
 /// ones still serve when the lookup fails.
 const FRESH_MS: u64 = DAY_MS;
@@ -361,8 +361,18 @@ impl Engine {
         Err(last_err)
     }
 
-    fn blocked(&self) -> BlockFilter {
-        self.library().block_filter().unwrap_or_else(|e| {
+    /// What must not be suggested. Only automatic suggestions are filtered, never what the
+    /// listener queues. If it can't be read they go on unfiltered rather than stopping.
+    pub(crate) fn blocked(&self) -> BlockFilter {
+        let filter = if self.has(Feature::Dislikes) {
+            self.library().block_and_dislike_filter().map(|mut f| {
+                f.add_tracks(self.moment_dislikes());
+                f
+            })
+        } else {
+            self.library().block_filter()
+        };
+        filter.unwrap_or_else(|e| {
             tracing::warn!(error = %e, "couldn't read the blocks");
             BlockFilter::default()
         })
@@ -405,7 +415,8 @@ impl Engine {
         );
         let similar: Vec<Artist> = similar_to(&pages)
             .into_iter()
-            .filter(|a| !signals.knows_artist(&a.id) && !blocked.blocks_artist(&a.id))
+            .filter(|a| !signals.knows_artist(&a.id) && !signals.turned_down(&a.id))
+            .filter(|a| !blocked.blocks_artist(&a.id))
             .collect();
         let new_pages = self
             .artist_pages(
@@ -485,8 +496,20 @@ impl Engine {
             .is_some_and(|s| s.capabilities().artists)
     }
 
+    /// "Made for you", empty when nothing is known or the feature is off.
+    pub(crate) async fn made_for_you(&self) -> Vec<Track> {
+        let row = self.recommended().await.mix;
+        row.into_iter()
+            .flat_map(|s| s.items)
+            .filter_map(|i| match i {
+                SearchItem::Track(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The listener's picks, likes and plays, and the songs behind them.
-    fn signals(&self, taste: &Taste) -> (Signals, Vec<Track>) {
+    pub(crate) fn signals(&self, taste: &Taste) -> (Signals, Vec<Track>) {
         let mut s = Signals::default();
         for a in &taste.artists {
             s.picked(&a.id);
@@ -496,6 +519,16 @@ impl Engine {
             if let Ok(Some(t)) = self.library().track(&id) {
                 s.liked(&t);
                 own.push(t);
+            }
+        }
+        let disliked = if self.has(Feature::Dislikes) {
+            self.library().disliked().unwrap_or_default()
+        } else {
+            vec![]
+        };
+        for id in disliked {
+            if let Ok(Some(t)) = self.library().track(&id) {
+                s.disliked(&t);
             }
         }
         let now = now_unix_ms();
@@ -595,7 +628,7 @@ fn take_turns<T, K: Eq + std::hash::Hash>(
 
 /// Runs `f` on every item at once and returns the results in the items' order. Dropping
 /// the returned future stops them all.
-async fn in_parallel<A, T, F>(items: Vec<A>, f: impl Fn(A) -> F) -> Vec<Result<T>>
+pub(crate) async fn in_parallel<A, T, F>(items: Vec<A>, f: impl Fn(A) -> F) -> Vec<Result<T>>
 where
     T: Send + 'static,
     F: Future<Output = Result<T>> + Send + 'static,

@@ -168,3 +168,43 @@ fn fresh_data_dir() -> std::path::PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     d
 }
+
+/// A stage that changes the level by a fixed amount.
+struct Level(&'static str, i32, Option<f64>);
+
+impl AudioFilter for Level {
+    fn id(&self) -> &str {
+        self.0
+    }
+    fn order(&self) -> i32 {
+        self.1
+    }
+    fn enabled(&self) -> bool {
+        self.2.is_some()
+    }
+    fn segments(&self, _: &FilterContext) -> Vec<FilterSegment> {
+        self.2
+            .map(|db| FilterSegment::gain(self.0, db))
+            .into_iter()
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn features_that_change_the_sound_keep_out_of_each_others_way() {
+    let (engine, mut cmds) = Engine::new(env(), Registry::new());
+    let mut set = |id, order, db| {
+        engine.set_filter(Arc::new(Level(id, order, db))).unwrap();
+        match cmds.0.try_recv().unwrap() {
+            PlayerCommand::SetFilters { af } => af,
+            other => panic!("expected SetFilters, got {other:?}"),
+        }
+    };
+    set("tuning", 100, Some(-2.0));
+    let both = set("equalizer", 50, Some(-1.0));
+    assert_eq!(both.matches("lavfi").count(), 1);
+    assert!(both.find("g=-1.00").unwrap() < both.find("g=-2.00").unwrap());
+    let one = set("tuning", 100, None);
+    assert!(one.contains("g=-1.00") && !one.contains("g=-2.00"));
+    assert_eq!(set("equalizer", 50, None), "");
+}

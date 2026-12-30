@@ -26,6 +26,7 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+pub mod artwork;
 pub mod error;
 pub mod event;
 pub mod feature;

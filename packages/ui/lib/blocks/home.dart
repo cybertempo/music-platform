@@ -65,28 +65,39 @@ class _HomeState extends State<_Home> {
         onRefresh: () => _load(),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.symmetric(vertical: t.spaceL),
+          padding: EdgeInsets.only(bottom: t.pageInset),
           children: [
             Padding(
-              padding: EdgeInsets.symmetric(horizontal: t.spaceL),
+              padding: EdgeInsets.symmetric(horizontal: t.pageInset),
               child: top(
                 c,
                 'Welcome to $appName',
-                action(
-                  'Refresh Home',
-                  Icons.refresh,
-                  busy ? null : () => _load(),
-                ),
+                settings: l,
+                trailing: MediaQuery.sizeOf(c).width < t.desktop
+                    ? null
+                    : action(
+                        'Refresh Home',
+                        Icons.refresh,
+                        busy ? null : () => _load(),
+                      ),
               ),
             ),
-            if (busy)
+            _momentControl(c, l, home: true),
+            if (busy && empty)
+              _homeLoading(c)
+            else if (busy)
               const LinearProgressIndicator(semanticsLabel: 'Loading Home'),
-            for (final shelf in rows)
+            for (final (i, shelf) in rows.indexed)
               if (shelf.items.isNotEmpty)
-                _homeShelf(c, l, shelf)
+                _homeShelf(c, l, shelf, first: i == 0)
               else if (shelf.error != null)
                 Padding(
-                  padding: EdgeInsets.fromLTRB(t.spaceL, t.spaceM, t.spaceL, 0),
+                  padding: EdgeInsets.fromLTRB(
+                    t.pageInset,
+                    t.spaceM,
+                    t.pageInset,
+                    0,
+                  ),
                   child: Text(
                     '${shelf.title} · ${_homeReason(shelf.error!)}',
                     style: c.detail,
@@ -94,7 +105,7 @@ class _HomeState extends State<_Home> {
                 ),
             if (empty && !busy)
               Padding(
-                padding: EdgeInsets.all(t.spaceL),
+                padding: EdgeInsets.all(t.pageInset),
                 child: const Text('Play something and it will show up here.'),
               ),
           ],
@@ -110,7 +121,7 @@ String _homeReason(ErrorCode code) => switch (code) {
   _ => explain(code),
 };
 
-Widget _homeShelf(BuildContext c, Luma l, Shelf shelf) {
+Widget _homeShelf(BuildContext c, Luma l, Shelf shelf, {required bool first}) {
   final t = c.tokens;
   final size = c.large ? t.tile : t.tile * .8;
   final gap = t.spaceS;
@@ -119,22 +130,27 @@ Widget _homeShelf(BuildContext c, Luma l, Shelf shelf) {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Padding(
-        padding: EdgeInsets.fromLTRB(t.spaceL, t.spaceL, t.spaceL, t.spaceM),
-        child: Semantics(
-          header: true,
-          child: Text(
-            shelf.title,
-            style: Theme.of(c).textTheme.titleLarge
-                ?.copyWith(fontWeight: FontWeight.w800),
-          ),
+        padding: EdgeInsets.fromLTRB(
+          t.pageInset,
+          first ? LumaTokens.headingGap : LumaTokens.sectionGap,
+          t.pageInset,
+          LumaTokens.headingGap,
         ),
+        child: _sectionHeading(c, shelf.title),
       ),
       SizedBox(
-        height: size + gap + MediaQuery.textScalerOf(c).scale(72),
+        height:
+            size +
+            gap +
+            MediaQuery.textScalerOf(c).scale(
+              shelf.items.any((i) => i.romanizedTitle != null)
+                  ? LumaTokens.shelfRomanized
+                  : LumaTokens.shelfText,
+            ),
         child: ListView.separated(
           key: PageStorageKey(shelf.shelfId),
           scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.symmetric(horizontal: t.spaceL),
+          padding: EdgeInsets.symmetric(horizontal: t.pageInset),
           itemCount: shelf.items.length,
           separatorBuilder: (_, _) => SizedBox(width: t.tileGap),
           itemBuilder: (ctx, i) {
@@ -142,52 +158,114 @@ Widget _homeShelf(BuildContext c, Luma l, Shelf shelf) {
             final art = item.artwork ?? item.track?.artwork;
             final artist = item.kind == MediaKind.artist;
             final radius = BorderRadius.circular(artist ? size : t.radiusM);
+            final song = item.track;
+            void menu() => l.parts.songMenu(ctx, l, song!);
+            final playlist =
+                item.kind == MediaKind.playlist && _playlistActionsEnabled(l);
+            final more = song != null || playlist;
             return SizedBox(
               key: ValueKey((item.kind, item.id)),
               width: size,
               child: InkWell(
-                onTap: () => _openResult(ctx, l, item),
+                onLongPress: song == null ? null : menu,
+                onSecondaryTap: song == null ? null : menu,
+                onTap: () {
+                  if (item.kind != MediaKind.track || item.track == null) {
+                    _openResult(ctx, l, item);
+                    return;
+                  }
+                  final start = shelf.items
+                      .take(i)
+                      .where(
+                        (m) => m.kind == MediaKind.track && m.track != null,
+                      )
+                      .length;
+                  send(
+                    ctx,
+                    l.cmd.playCollection(
+                      commandId: l.id,
+                      kind: 'homeShelf',
+                      id: shelf.shelfId,
+                      startIndex: start,
+                      shuffle: false,
+                    ),
+                  );
+                },
                 borderRadius: BorderRadius.circular(t.radiusM),
-                child: Column(
-                  crossAxisAlignment: artist
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.start,
+                child: Stack(
                   children: [
-                    ClipRRect(
-                      borderRadius: radius,
-                      child: SizedBox.square(
-                        dimension: size,
-                        child: art == null
-                            ? ColoredBox(
-                                color: c.colors.surfaceContainer,
-                                child: Icon(
-                                  artist ? Icons.person : Icons.music_note,
-                                  size: t.brandIcon,
+                    Column(
+                      crossAxisAlignment: artist
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.start,
+                      children: [
+                        ClipRRect(
+                          borderRadius: radius,
+                          child: SizedBox.square(
+                            dimension: size,
+                            child: art == null
+                                ? ColoredBox(
+                                    color: c.colors.surfaceContainer,
+                                    child: Icon(
+                                      artist ? Icons.person : Icons.music_note,
+                                      size: t.brandIcon,
+                                    ),
+                                  )
+                                : l.art(art),
+                          ),
+                        ),
+                        SizedBox(height: gap),
+                        Padding(
+                          padding: EdgeInsets.only(right: more ? 40 : 0),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (song?.liked == true) ...[
+                                _heart(ctx),
+                                const SizedBox(width: 4),
+                              ],
+                              Flexible(
+                                child: Text(
+                                  item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    height: 1.28,
+                                    fontWeight: FontWeight.w800,
+                                  ),
                                 ),
-                              )
-                            : l.art(art),
-                      ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (item.romanizedTitle != null)
+                          Text(
+                            item.romanizedTitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: c.colors.primary,
+                              height: 1.28,
+                              fontSize: 14,
+                            ),
+                          ),
+                        if (item.subtitle.isNotEmpty)
+                          Text(
+                            item.subtitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: c.detail.copyWith(height: 1.28),
+                          ),
+                      ],
                     ),
-                    SizedBox(height: gap),
-                    Text(
-                      item.title,
-                      maxLines: item.romanizedTitle == null ? 2 : 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    if (item.romanizedTitle != null)
-                      Text(
-                        item.romanizedTitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: c.colors.primary),
-                      ),
-                    if (item.subtitle.isNotEmpty)
-                      Text(
-                        item.subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: c.detail,
+                    if (more)
+                      Positioned(
+                        right: 0,
+                        top: size + gap - 10,
+                        child: song != null
+                            ? _moreSong(l, song)
+                            : _playlistMenu(l, item.id, item.title),
                       ),
                   ],
                 ),
@@ -197,5 +275,53 @@ Widget _homeShelf(BuildContext c, Luma l, Shelf shelf) {
         ),
       ),
     ],
+  );
+}
+
+Widget _homeLoading(BuildContext c) {
+  final t = c.tokens;
+  Widget bar(double width, double height) => Container(
+    width: width,
+    height: height,
+    decoration: BoxDecoration(
+      color: c.colors.surfaceContainer,
+      borderRadius: BorderRadius.circular(t.radiusM),
+    ),
+  );
+  return Semantics(
+    label: 'Loading Home',
+    liveRegion: true,
+    child: Padding(
+      padding: EdgeInsets.symmetric(horizontal: t.pageInset),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var row = 0; row < 3; row++) ...[
+            const SizedBox(height: LumaTokens.sectionGap),
+            bar(t.tile, t.space),
+            const SizedBox(height: LumaTokens.headingGap),
+            Row(
+              spacing: t.tileGap,
+              children: [
+                for (var i = 0; i < 3; i++)
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        AspectRatio(
+                          aspectRatio: 1,
+                          child: bar(double.infinity, t.tile),
+                        ),
+                        SizedBox(height: t.spaceS),
+                        bar(t.thumbnail, t.spaceM),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    ),
   );
 }

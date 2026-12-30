@@ -41,6 +41,11 @@ impl Signals {
         self.credit(t, PLAYED_SONG * 0.5_f64.powf(days / PLAY_HALF_LIFE_DAYS));
     }
 
+    /// Counts against the song's artists. The song itself is filtered out like a blocked one.
+    pub fn disliked(&mut self, t: &Track) {
+        self.credit(t, -DISLIKED_SONG);
+    }
+
     /// Shared between the song's artists, so a crowded credit list isn't worth more.
     fn credit(&mut self, t: &Track, weight: f64) {
         let ids: Vec<_> = t.artists.iter().filter_map(|a| a.id.as_ref()).collect();
@@ -51,13 +56,18 @@ impl Signals {
 
     /// Best-loved artists first; ties by ID, so the order never depends on hashing.
     pub fn top_artists(&self) -> Vec<ArtistId> {
-        let mut v: Vec<_> = self.artists.iter().collect();
+        let mut v: Vec<_> = self.artists.iter().filter(|(_, w)| **w > 0.0).collect();
         v.sort_by(|a, b| b.1.total_cmp(a.1).then_with(|| a.0.cmp(b.0)));
         v.into_iter().map(|(id, _)| id.clone()).collect()
     }
 
     pub fn knows_artist(&self, id: &ArtistId) -> bool {
-        self.artists.contains_key(id)
+        self.artists.get(id).is_some_and(|w| *w > 0.0)
+    }
+
+    /// An artist whose songs they disliked more than they liked them.
+    pub fn turned_down(&self, id: &ArtistId) -> bool {
+        self.artists.get(id).is_some_and(|w| *w < 0.0)
     }
 
     /// A song they know, or by an artist they like.
@@ -70,19 +80,22 @@ impl Signals {
     }
 
     fn score(&self, c: &Candidate, seed: u64) -> f64 {
-        let love = c
+        let (dislike, love) = c
             .track
             .artists
             .iter()
             .filter_map(|a| a.id.as_ref())
             .filter_map(|a| self.artists.get(a))
-            .fold(0.0_f64, |m, w| m.max(*w));
+            .fold((0.0_f64, 0.0_f64), |(low, high), w| {
+                (low.min(*w), high.max(*w))
+            });
         let resting = self
             .last_played_days
             .get(&c.track.id)
             .is_some_and(|d| *d < REST_DAYS);
         // ln: the twentieth play of an artist says less than the second.
-        love.ln_1p() - c.rank as f64 * RANK_STEP + jitter(&c.track.id, seed) * JITTER
+        love.ln_1p() - (-dislike).ln_1p() - c.rank as f64 * RANK_STEP
+            + jitter(&c.track.id, seed) * JITTER
             - if resting { REST_PENALTY } else { 0.0 }
     }
 }
@@ -238,6 +251,27 @@ pub(crate) mod tests {
 
     fn familiar(m: &[Track], s: &Signals) -> usize {
         m.iter().filter(|t| s.is_familiar(t)).count()
+    }
+
+    #[test]
+    fn a_dislike_counts_against_the_artist_but_not_over_many_likes() {
+        let mut s = fans_of("fav", 1);
+        s.disliked(&track("x", &["no"]));
+        assert!(s.turned_down(&aid("no")) && !s.knows_artist(&aid("no")));
+        assert_eq!(s.top_artists(), [aid("fav0")]);
+        let songs = ["no", "other"].map(|a| Candidate {
+            track: track(a, &[a]),
+            rank: 0,
+        });
+        // One dislike makes the artist rarer; it doesn't rule them out.
+        let last = (0..200)
+            .filter(|seed| mix(songs.to_vec(), &s, 0, *seed, 2)[1].title == "Song no")
+            .count();
+        assert!((150..200).contains(&last), "{last}");
+        for i in 0..5 {
+            s.liked(&track(&format!("l{i}"), &["no"]));
+        }
+        assert!(s.knows_artist(&aid("no")));
     }
 
     #[test]

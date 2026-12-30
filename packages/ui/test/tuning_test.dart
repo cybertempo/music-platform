@@ -53,15 +53,25 @@ void main() {
       await t.enterText(find.byType(TextField), 'pocket');
       await t.pumpAndSettle();
       await tap(t, 'Pocket Buds (ANC on)');
+      await t.scrollUntilVisible(
+        find.text('Very close match'),
+        140,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Very close match'), findsOneWidget);
+      await t.scrollUntilVisible(
+        find.textContaining('Less deep bass'),
+        140,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.textContaining('Less deep bass'), findsOneWidget);
       await t.enterText(find.byType(TextField), 'Studio');
       await t.pumpAndSettle();
       await tap(t, 'Studio One');
       expect(f.tuning.current.current!.target, 'Studio One');
-      await tap(t, 'On');
+      await tap(t, 'Noise cancelling on');
       expect(f.tuning.current.current, isNull);
-      await tap(t, 'Off');
+      await tap(t, 'Noise cancelling off');
       expect(f.tuning.current.current!.device, 'Pocket Buds (ANC on)');
       await tap(t, 'Remove tuning');
       expect(f.tuning.current.current, isNull);
@@ -132,6 +142,11 @@ void main() {
     expect(find.text('Saved your tuning'), findsOneWidget);
     expect(find.text('Estimate'), findsOneWidget);
     await tap(t, 'Choose a sound');
+    await t.scrollUntilVisible(
+      find.text('Reference Open'),
+      140,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Reference Open'), findsOneWidget);
     expect(find.textContaining('match'), findsNothing);
     await tap(t, 'Reference Open');
@@ -235,6 +250,8 @@ void main() {
       await t.tap(find.byTooltip('Dismiss volume warning'));
       await t.pumpAndSettle();
       expect(f.loudness.current.warning, isNull);
+      await t.tap(find.byTooltip('Back'));
+      await t.pumpAndSettle();
     }
     await show(t, slot: Slot.loudness);
     expect(find.textContaining('92 dB (estimate)'), findsOneWidget);
@@ -277,6 +294,11 @@ void main() {
       expect(find.text('Studio headphones'), findsOneWidget);
       await t.tap(find.byTooltip('Back'));
       await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.text('Equalizer'),
+        -160,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tap(t, 'Equalizer');
       expect(find.byType(Slider), findsNothing);
       await tap(t, 'Headphone tuning');
@@ -332,7 +354,11 @@ void main() {
         await t.pump();
         await t.pump();
       }
-      await t.ensureVisible(find.text(action));
+      await t.scrollUntilVisible(
+        find.text(action),
+        140,
+        scrollable: find.byType(Scrollable).first,
+      );
       await t.pump();
       await t.tap(find.text(action));
       await t.pump();
@@ -361,6 +387,11 @@ void main() {
     expect(find.text('Reference Open'), findsNothing);
     f.suggestionGate = null;
     await tap(t, 'Retry suggestions');
+    await t.scrollUntilVisible(
+      find.text('Reference Open'),
+      140,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text('Reference Open'), findsOneWidget);
     expect(f.suggestionRequests.length, 2);
   });

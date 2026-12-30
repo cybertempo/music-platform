@@ -46,14 +46,21 @@ ThemeData skin(
         downloadInk: preset?.downloadInk ?? hue.withLightness(.08).toColor(),
       ),
     ],
-    // Preserve the original Material defaults for the existing Lime skin.
-    cardTheme: !tintCards
-        ? null
-        : CardThemeData(
-            color: palette.surfaceContainer,
-            surfaceTintColor: primary,
-            elevation: 1,
-          ),
+    listTileTheme: const ListTileThemeData(
+      contentPadding: EdgeInsets.zero,
+      minTileHeight: LumaTokens.singleRowHeight,
+      minLeadingWidth: 32,
+      horizontalTitleGap: 16,
+    ),
+    cardTheme: CardThemeData(
+      color: palette.surfaceContainer,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(tokens.radiusM),
+      ),
+      margin: EdgeInsets.zero,
+      elevation: 0,
+    ),
     focusColor:
         (dark ? preset?.darkFocus : preset?.lightFocus) ??
         primary.withValues(alpha: .24),
@@ -64,6 +71,7 @@ ThemeData skin(
       ),
     ),
     sliderTheme: SliderThemeData(
+      padding: EdgeInsets.zero,
       activeTrackColor: primary,
       thumbColor: primary,
     ),

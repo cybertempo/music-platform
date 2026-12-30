@@ -8,15 +8,22 @@ Widget downloadsPage(BuildContext c, Luma l) => watch(
           .floor()
           .clamp(1, 4);
       final width =
-          (d.maxWidth - 2 * c.tokens.spaceL - c.tokens.tileGap * (cols - 1)) /
+          (d.maxWidth -
+              2 * c.tokens.pageInset -
+              c.tokens.tileGap * (cols - 1)) /
           cols;
       final tiles = [
         ...s.tiles.where((t) => t.playlistId == offlineLibraryId),
         ...s.tiles.where((t) => t.playlistId != offlineLibraryId),
       ];
       return _lazyRows(
-        padding: EdgeInsets.all(c.tokens.spaceL),
-        header: [top(c, 'Downloads'), c.gap],
+        padding: _pagePadding(c),
+        header: [
+          top(c, 'Downloads', settings: l),
+          const SizedBox(height: LumaTokens.headingGap),
+          if (tiles.isEmpty)
+            const Text('Tap Save offline on a song to save it here.'),
+        ],
         count: (tiles.length / cols).ceil(),
         row: (ctx, index) => Padding(
           key: ValueKey(tiles[index * cols].playlistId),
@@ -94,11 +101,29 @@ Widget downloadsPage(BuildContext c, Luma l) => watch(
                           ),
                         ),
                         SizedBox(height: c.tokens.spaceM),
-                        Text(
-                          t.title,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                t.title,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            if (t.playlistId != offlineLibraryId &&
+                                _playlistActionsEnabled(l))
+                              _playlistMenu(l, t.playlistId, t.title),
+                          ],
                         ),
-                        Text('${t.ready} of ${t.total} ready', style: c.detail),
+                        Text(
+                          t.total == 0
+                              ? 'Tap Save offline on a song to save it here.'
+                              : t.ready == t.total
+                              ? (t.total == 1 ? '1 song' : '${t.total} songs')
+                              : '${t.ready} of ${t.total} ready',
+                          style: c.detail,
+                        ),
                       ],
                     ),
                   ),

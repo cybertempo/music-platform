@@ -1402,6 +1402,7 @@ dependencies = [
  "music-library",
  "music-recommend",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "source-ytmusic",
@@ -1422,6 +1423,17 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "music-equalizer"
+version = "0.1.0"
+dependencies = [
+ "music-core",
+ "music-tuning",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -1970,6 +1982,7 @@ dependencies = [
  "music-core",
  "music-engine",
  "music-enricher",
+ "music-equalizer",
  "music-library",
  "music-recommend",
  "music-tuning",

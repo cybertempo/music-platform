@@ -1,7 +1,7 @@
 //! Headphone tuning (`tuning` and `tuningChoices` in the UI contract). The work is in
 //! `music-tuning`; this connects it to the engine's player, library and settings.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use music_core::{Feature, FilterSegment};
 use music_engine::{Engine, runtime};
@@ -312,7 +312,7 @@ struct AppHost {
 
 impl Host for AppHost {
     fn play_through(&self, filters: Vec<FilterSegment>) {
-        if let Err(e) = self.engine.set_filters(&[&TuningFilter(filters)]) {
+        if let Err(e) = self.engine.set_filter(Arc::new(TuningFilter(filters))) {
             tracing::error!("tuning not applied: {e}");
         }
     }
@@ -422,7 +422,9 @@ pub fn tuning_events(sink: StreamSink<TuningDto>) {
     t.service.resend();
     runtime::spawn(async move {
         loop {
-            if sink.add(t.service.view().into()).is_err() || rx.changed().await.is_err() {
+            let view = t.service.view();
+            super::equalizer::hold(view.test.is_some());
+            if sink.add(view.into()).is_err() || rx.changed().await.is_err() {
                 break;
             }
         }
@@ -608,7 +610,7 @@ pub fn loudness_played(secs: f64, volume_db: Option<f64>) -> Result<(), BridgeEr
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs() as i64);
-            service.played(now, secs, db);
+            service.played(now, secs, db + super::equalizer::level_db());
         }
         None => service.stopped(),
     }

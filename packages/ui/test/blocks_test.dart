@@ -16,6 +16,14 @@ void main() {
       'NotoSansMalayalam',
       'NotoSansTamil',
       'NotoSansDevanagari',
+      'NotoSansKRLabel',
+      'NotoSansArabicLabel',
+      'NotoSansJPLabel',
+      'NotoSansTeluguLabel',
+      'NotoSansKannadaLabel',
+      'NotoSansGurmukhiLabel',
+      'NotoSansBengaliLabel',
+      'NotoSansGujaratiLabel',
     ]) {
       await (FontLoader(
         'packages/ui/$f',
@@ -96,6 +104,25 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'saverMobile': dataSaverSettings,
+    'saverAlways': dataSaverSettings,
+    'saverPlayer': player,
+    'playlistPicker': (c, l) => l.parts.playlistPicker(l, samples[6]),
+    'linkedPlaylists': (c, l) => SingleChildScrollView(
+      child: l.parts.linkedPlaylists(c, l, l.api.queue.current),
+    ),
+    'queueLoop': queuePage,
+    'queueStop': queuePage,
+    'momentStarting': momentPage,
+    'momentLoose': momentPage,
+    'momentSongs': momentPage,
+    'momentPicks': momentPage,
+    'momentMini': mini,
+    'momentPlayer': player,
+    'tasteArtists': tasteSetup,
+    'searchResults': searchPage,
+    'searchMenu': searchPage,
+    'queueMenu': queuePage,
     'tuningSaved': headphoneTuning,
     'listeningTest': headphoneTuning,
     'hearingCheck': headphoneTuning,
@@ -140,6 +167,60 @@ void main() {
         ) async {
           final api = FakeAppApi();
           addTearDown(api.dispose);
+          if (name.startsWith('saver')) {
+            await api.commands.setDataSaver(
+              commandId: 'mode',
+              mode: name == 'saverAlways'
+                  ? DataSaverMode.always
+                  : DataSaverMode.mobileData,
+            );
+            api.setOnMobileData(true);
+          }
+          if (name == 'linkedPlaylists' || name == 'queueLoop') {
+            for (final p in api.library.current.playlists)
+              await api.commands.linkPlaylist(
+                commandId: p.playlistId,
+                playlistId: p.playlistId,
+              );
+          }
+          if (name == 'queueLoop' || name == 'queueStop') {
+            final q = api.queue.current;
+            await api.commands.setQueuePoint(
+              commandId: 'point',
+              expectedRevision: q.revision,
+              point: (
+                entryId: q.entries[2].entryId,
+                kind: name == 'queueLoop'
+                    ? QueuePointKind.loopTo
+                    : QueuePointKind.stopAfter,
+              ),
+            );
+          }
+          if (name == 'momentSongs') {
+            await api.commands.startMomentFromSongs(
+              commandId: 'picked',
+              trackIds: [for (final t in samples.take(3)) t.trackId],
+            );
+            await api.commands.pause(commandId: 'paused');
+          }
+          if (name == 'momentStarting')
+            api.showMomentStatus(MomentStatus.starting);
+          if (name == 'momentPicks')
+            await api.commands.startMomentFromSongs(
+              commandId: 'waiting',
+              trackIds: [],
+            );
+          if (['momentLoose', 'momentPlayer', 'momentMini'].contains(name))
+            api.showLooseMoment(
+              'Gentle music on a quiet evening with friends after a long day by the sea',
+            );
+          if (name == 'tasteSetup' || name == 'tasteArtists') {
+            api.startTasteSetup();
+            await api.commands.setTasteLanguages(
+              commandId: 'lang',
+              codes: ['ml', 'ta'],
+            );
+          }
           if ([
             'headphoneTuning',
             'tuningSaved',
@@ -199,6 +280,12 @@ void main() {
                 errors: ['permission_needed'],
               ),
             ]);
+          if (name == 'searchResults' || name == 'searchMenu')
+            await api.commands.search(
+              commandId: 'results',
+              query: 'Mazha',
+              kind: SearchKind.all,
+            );
           if (name == 'sources') api.setOffline(true);
           if (name == 'eq')
             await api.commands.selectEqPreset(
@@ -217,6 +304,10 @@ void main() {
               fit: BoxFit.cover,
             ),
             capabilities: {
+              UiCapability.queuePoints,
+              UiCapability.linkedPlaylists,
+              UiCapability.dislikes,
+              UiCapability.createPlaylist,
               UiCapability.headphoneTuning,
               UiCapability.loudnessWarning,
               if (name == 'importLink') UiCapability.importLink,
@@ -224,8 +315,12 @@ void main() {
           );
           tester.view.devicePixelRatio = 1;
           tester.view.physicalSize = Size(
-            wide ? 1120 : 390,
-            name == 'mini' ? 120 : 844,
+            wide ? 1120 : 384,
+            name == 'mini'
+                ? 120
+                : wide
+                ? 844
+                : 845,
           );
           addTearDown(tester.view.reset);
           Future<void> paint(double scale) async {
@@ -260,6 +355,16 @@ void main() {
           }
 
           await paint(1);
+          if (name == 'tasteArtists') {
+            await tester.tap(find.text('Next'));
+            await tester.pumpAndSettle();
+            await api.commands.setTasteArtist(
+              commandId: 'artist',
+              artistId: api.taste.current.artists.first.artistId,
+              on: true,
+            );
+            await tester.pumpAndSettle();
+          }
           if (name == 'crashReports' || name == 'noCrashes') {
             await tester.tap(find.text('Crash reports'));
             await tester.pumpAndSettle();
@@ -282,12 +387,36 @@ void main() {
             ]);
           });
           await tester.pumpAndSettle();
+          final menu = name == 'searchMenu' || name == 'queueMenu';
+          if (menu) {
+            await tester.tap(find.byTooltip(RegExp('More options for')).first);
+            await tester.pumpAndSettle();
+            expect(
+              find.text('Like').evaluate().isNotEmpty ||
+                  find.text('Unlike').evaluate().isNotEmpty,
+              isTrue,
+            );
+          }
           await expectLater(
-            find.byType(Scaffold),
+            menu ? find.byType(MaterialApp) : find.byType(Scaffold),
             matchesGoldenFile(
               'goldens/$name-${wide ? 'desktop' : 'phone'}-${brightness.name}.png',
             ),
           );
+          if (name == 'queue' && !wide) {
+            tester.view.physicalSize = const Size(360, 640);
+            await paint(2);
+            await expectLater(
+              find.byType(Scaffold),
+              matchesGoldenFile(
+                'goldens/queue-compact-large-${brightness.name}.png',
+              ),
+            );
+          }
+          if (menu) {
+            Navigator.of(tester.element(find.byType(Scaffold))).pop();
+            await tester.pumpAndSettle();
+          }
           if (name == 'mini') tester.view.physicalSize = const Size(360, 260);
           await paint(2);
           if (name == 'listeningTest')
@@ -312,7 +441,9 @@ void main() {
     await t.pumpAndSettle();
     expect(api.search.current.groups.single.versions.length, 2);
     api.rejectNextEdit();
-    await t.tap(find.byTooltip('Play next · മഴ').first);
+    await t.tap(find.byTooltip('More options for മഴ').first);
+    await t.pumpAndSettle();
+    await t.tap(find.text('Play next'));
     await t.pumpAndSettle();
     expect(find.textContaining('Queue changed'), findsOneWidget);
   });
@@ -370,8 +501,18 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
+    await t.tap(find.text('When the queue ends'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Play fallback playlist'));
     await t.pumpAndSettle();
+    final revision = f.queue.current.revision;
+    await f.commands.setShuffle(
+      commandId: 'during-picker',
+      expectedRevision: revision,
+      mode: Shuffle.tracks,
+    );
+    await t.pumpAndSettle();
+    expect(f.queue.current.revision, greaterThan(revision));
     await t.tap(find.text('Slow mornings'));
     await t.pumpAndSettle();
     expect(f.queue.current.playlistId, 'slow');

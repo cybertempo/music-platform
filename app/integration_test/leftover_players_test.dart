@@ -33,23 +33,28 @@ void main() {
 
     final port = ReceivePort();
     final gone = ReceivePort();
-    final isolate = await Isolate.spawn(_app, [
-      port.sendPort,
-      'http://127.0.0.1:${server.port}/song.wav',
-    ], onExit: gone.sendPort);
-    playerOpened(handle: await port.first as int);
+    final isolate = await Isolate.spawn(
+      _app,
+      [port.sendPort, 'http://127.0.0.1:${server.port}/song.wav'],
+      onExit: gone.sendPort,
+      onError: port.sendPort,
+    );
+    final handle = await _step('opening the song', port.first);
+    expect(handle, isA<int>(), reason: 'the isolate failed: $handle');
+    playerOpened(handle: handle as int);
     await _until(() => connections.isNotEmpty);
     await Future<void>.delayed(const Duration(milliseconds: 500));
 
     isolate.kill(priority: Isolate.immediate);
-    await gone.first;
-    await closeLeftoverPlayers();
+    await _step('ending the isolate', gone.first);
+    await _step('closing the player', closeLeftoverPlayers());
     for (final c in connections) {
       c.destroy();
     }
     // Time for the player to notice, if it were still there.
     await Future<void>.delayed(const Duration(seconds: 2));
-    await closeLeftoverPlayers(); // Nothing left: closes nothing twice.
+    // Nothing left: closes nothing twice.
+    await _step('closing nothing', closeLeftoverPlayers());
   });
 }
 
@@ -61,6 +66,12 @@ Future<void> _app(List<Object> args) async {
   await player.open(Media(args[1] as String), play: false);
   (args[0] as SendPort).send(await player.handle);
 }
+
+/// Says which step got stuck, instead of only that the test did.
+Future<T> _step<T>(String what, Future<T> done) => done.timeout(
+  const Duration(seconds: 10),
+  onTimeout: () => fail('$what took more than 10 seconds'),
+);
 
 Future<void> _until(bool Function() ready) async {
   for (var i = 0; i < 100 && !ready(); i++) {

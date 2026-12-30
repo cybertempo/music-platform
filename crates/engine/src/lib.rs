@@ -12,7 +12,10 @@
 pub mod bus;
 pub mod cadence;
 mod commands;
+mod data_saver;
 mod media;
+pub mod moment;
+mod playlists;
 pub mod queue;
 pub mod registry;
 pub mod runtime;
@@ -20,6 +23,7 @@ mod steps;
 mod taste;
 pub mod trouble;
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use music_core::{
@@ -35,11 +39,14 @@ pub use commands::{
     BROWSE_TIMEOUT, COLLECTION_TIMEOUT, HomeView, MAX_COLLECTION_TRACKS, PERSONAL_SHELF_LEN,
     PlaylistView, RESTART_THRESHOLD_MS, SEARCH_TIMEOUT, SourceResults,
 };
+pub use data_saver::{DataSaver, DataSaverMode, LATE_PRELOAD_MS, SAVER_MAX_KBPS};
 pub use media::HandleRole;
+pub use moment::{ActiveMoment, MomentKind};
 pub use music_library::Library;
+pub use playlists::{LibraryEntry, LibraryPlaylistView};
 pub use queue::{
-    Advance, EndBehaviour, EntryOrigin, LinkRule, Queue, QueueEntry, QueueSnapshot, Reason,
-    RepeatMode, ShuffleMode, Trigger,
+    Advance, EndBehaviour, EntryOrigin, LinkRule, LinkedPlaylist, MAX_LINKED_PLAYLISTS, Queue,
+    QueueEntry, QueuePoint, QueueSnapshot, Reason, RepeatMode, ShuffleMode, Trigger,
 };
 pub use registry::Registry;
 use steps::{Plan, Request, Turn};
@@ -87,10 +94,16 @@ struct PlayState {
     asked: u64,
     /// The newest choice that plays, or has played.
     landed: Request,
+    /// The newest choice of a song or a collection, not just Next or Play. It may still be
+    /// looked up.
+    picked: Request,
     /// The last Pause, until Play is pressed.
     paused_at: Request,
     /// Where the restored session left off; the first Play starts there.
     resume_at: Option<u64>,
+    /// The current entry has played to its end, and what follows it still has to be loaded
+    /// (a linked playlist, radio, the fallback). Play goes on there, not with the entry.
+    finished: Option<QueueEntryId>,
     /// A Load reached the player and no Stop followed. Play with nothing loaded
     /// (after start-up or a stop) loads the current entry instead. The player's own
     /// state can't tell: it reports states with no entry while empty.
@@ -124,7 +137,7 @@ enum Prepared {
 /// Radio is topped up when fewer entries than this are left after the current one,
 /// so the next radio track can be preloaded for a gapless handoff.
 const RADIO_LOW_WATER: usize = 2;
-/// Upper bound on a fallback playlist loaded into the queue.
+/// Upper bound on a fallback or linked playlist loaded into the queue.
 const FALLBACK_MAX_TRACKS: usize = 500;
 /// Version of the plain-radio rule, shown with each radio entry's reason.
 const RADIO_ALGORITHM_VERSION: u32 = 1;
@@ -164,6 +177,8 @@ struct Inner {
     /// Held while the session is read and written, so an older one never lands last.
     session: Mutex<()>,
     pref: Mutex<AudioPreference>,
+    /// The filters playing now, by id.
+    filters: Mutex<BTreeMap<String, Arc<dyn AudioFilter>>>,
     player_tx: mpsc::UnboundedSender<PlayerCommand>,
     /// Held while checking the generation, swapping the Current handle and sending
     /// Load, so two commits can never interleave.
@@ -176,6 +191,8 @@ struct Inner {
     radio: tokio::sync::Mutex<RadioCursor>,
     /// Held while the taste settings are read, changed and written back.
     taste: Mutex<()>,
+    moment: moment::Runtime,
+    data_saver: data_saver::Runtime,
 }
 
 /// Cheap to clone; all clones share state.
@@ -212,6 +229,8 @@ impl Engine {
         if engine.has(Feature::ResumeQueue) {
             engine.restore_session();
         }
+        engine.settle_moment();
+        engine.purge_playlists();
         if let Ok(Some(limit)) = engine.inner.library.setting::<u64>(CACHE_LIMIT_KEY) {
             engine.inner.media.set_limit(limit);
         }
@@ -261,24 +280,30 @@ impl Engine {
                     heard: Heard::default(),
                     generation: 0,
                     resume_at: None,
+                    finished: None,
                     saved_position_ms: 0,
                     loaded: false,
                     loading: false,
                     asked: 0,
                     landed: Request::default(),
+                    picked: Request::default(),
                     paused_at: Request::default(),
                     wants_playing: false,
                 }),
                 session: Mutex::new(()),
                 pref: Mutex::new(AudioPreference::default()),
+                filters: Mutex::default(),
                 player_tx,
                 commit: tokio::sync::Mutex::new(()),
                 preload: Mutex::new(Preload::default()),
                 preload_turn: tokio::sync::Mutex::new(()),
                 radio: tokio::sync::Mutex::new(RadioCursor::default()),
                 taste: Mutex::new(()),
+                moment: Default::default(),
+                data_saver: Default::default(),
             }),
         };
+        engine.load_data_saver();
         let warm = engine.clone();
         runtime::spawn(async move { warm.inner.registry.warm_up_resolvers().await });
         (engine, PlayerCommands(rx))
@@ -300,6 +325,11 @@ impl Engine {
     pub fn subscribe(&self) -> Subscription {
         self.inner.bus.subscribe()
     }
+    /// Where the current song is, or where Play will start it.
+    pub fn playback_position_ms(&self) -> u64 {
+        let p = lock(&self.inner.play);
+        p.resume_at.unwrap_or(p.position_ms)
+    }
     pub fn queue_snapshot(&self) -> QueueSnapshot {
         lock(&self.inner.queue).snapshot()
     }
@@ -315,9 +345,17 @@ impl Engine {
         let _ = self.inner.player_tx.send(cmd);
     }
 
-    /// Replaces the player's filter chain. It stays in place across songs.
-    pub fn set_filters(&self, filters: &[&dyn AudioFilter]) -> Result<()> {
-        let af = compose_af(filters, &FilterContext::default())?;
+    /// Puts `filter` in the player's chain, replacing the one with the same id. Filters
+    /// with other ids stay, so features that change the sound don't know about each
+    /// other. The chain stays in place across songs.
+    pub fn set_filter(&self, filter: Arc<dyn AudioFilter>) -> Result<()> {
+        // Held until the chain is sent, so two changes reach the player in order.
+        let mut all = lock(&self.inner.filters);
+        let mut next = all.clone();
+        next.insert(filter.id().to_owned(), filter);
+        let chain: Vec<&dyn AudioFilter> = next.values().map(AsRef::as_ref).collect();
+        let af = compose_af(&chain, &FilterContext::default())?;
+        *all = next;
         lock(&self.inner.play).filters = Some(af.clone());
         self.send(PlayerCommand::SetFilters { af });
         Ok(())
@@ -339,6 +377,8 @@ impl Engine {
     /// new current entry loads, or playback stops when there is none. Edits that leave
     /// the current entry alone never restart playback.
     pub fn edit_queue<T>(&self, edit: impl FnOnce(&mut Queue) -> Result<T>) -> Result<T> {
+        self.end_old_moment();
+        self.mark_new_entries();
         let (out, turn, moved) = {
             let mut q = lock(&self.inner.queue);
             let before = q.current().map(|e| e.id);
@@ -407,6 +447,7 @@ impl Engine {
     /// still belongs to the latest selection leaves playback in `Error` (never stuck in
     /// `Loading`) and is announced with [`EngineEvent::PlaybackFailed`].
     pub async fn play_entry(&self, entry: QueueEntryId, start_ms: u64) -> Result<()> {
+        self.carry_on_old_moment(entry);
         let decision = self.decide(|q, p| {
             let failed =
                 p.state == PlaybackState::Error && q.current().is_some_and(|e| e.id == entry);
@@ -416,7 +457,7 @@ impl Engine {
             };
             q.set_current(entry).is_ok().then(|| {
                 let r = p.request();
-                p.land(r);
+                p.pick(r);
                 Plan::Follow(Advance::RestorePrevious {
                     entry: Some(entry),
                     position_ms: start_ms,
@@ -548,8 +589,15 @@ impl Engine {
         if let Some(path) = self.saved_file(id) {
             return Ok(Prepared::Saved(path));
         }
-        let pref = lock(&self.inner.pref).clone();
-        let stream = self.inner.registry.resolve(id, &pref).await?;
+        if let Some(path) = self.copy_without_network(id).await {
+            return Ok(Prepared::Saved(path));
+        }
+        let pref = self.streaming_preference();
+        let stream = match self.inner.registry.resolve(id, &pref).await {
+            // Playing isn't a missing feature: something that finds songs is out of order.
+            Err(Error::Unsupported { operation }) => Err(Error::internal(operation)),
+            other => other,
+        }?;
         if !media::Media::wants(&stream) {
             return Ok(Prepared::Remote(stream));
         }
@@ -723,6 +771,7 @@ impl Engine {
     /// Plays again. With nothing loaded (just after start, or after a stop) it
     /// loads the current entry, at the restored position if there is one.
     pub fn resume(&self) {
+        self.end_old_moment();
         let decision = self.decide(|q, p| {
             p.wants_playing = true;
             p.paused_at = Request::default();
@@ -736,6 +785,10 @@ impl Engine {
                 }
                 // It plays as soon as it is there.
                 Some(_) if p.loading => None,
+                // That song is over: what comes next is loaded and plays.
+                Some(entry) if !p.loaded && p.finished == Some(entry) => {
+                    Some(Plan::Follow(q.advance(Trigger::Skip)))
+                }
                 Some(entry) if !p.loaded => Some(Plan::Follow(Advance::RestorePrevious {
                     entry: Some(entry),
                     position_ms: p.resume_at.unwrap_or(0),
@@ -767,11 +820,14 @@ impl Engine {
             // Nothing is loaded. Play starts there.
             p.position_ms = position_ms;
             p.resume_at = Some(position_ms);
+            // Even if that song had ended.
+            p.finished = None;
         }
         self.send(PlayerCommand::Seek { position_ms });
     }
 
     pub async fn next(&self) -> Result<()> {
+        self.end_old_moment();
         let decision = self.decide(|q, p| {
             let r = p.request();
             p.land(r);
@@ -789,10 +845,12 @@ impl Engine {
     /// are left, and returns how many tracks it added. Radio continues from the last track the listener chose; when that seed's
     /// radio runs out it reseeds from the last track. Tracks already queued are skipped.
     async fn fetch_radio(&self, low_water: usize) -> Result<usize> {
-        if !self.has(Feature::Radio) {
+        let in_moment = self.moment().is_some();
+        if !self.has(Feature::Radio) && !in_moment {
             return Ok(0);
         }
         let mut cursor = self.inner.radio.lock().await;
+        let queue = self.which_queue();
         let (seed, last) = {
             let q = lock(&self.inner.queue);
             if !q.wants_radio(low_water) {
@@ -804,6 +862,18 @@ impl Engine {
                 q.snapshot().entries.last().map(|e| e.track.clone()),
             )
         };
+        if in_moment {
+            match self.continue_moment().await {
+                Ok(None) => return Ok(0),
+                Ok(Some(n)) if n > 0 => return Ok(n),
+                // Radio from its last song stays closest to the mood.
+                Ok(_) => tracing::info!("no more songs for this moment"),
+                Err(e) => tracing::warn!(error = %e, "couldn't continue the moment"),
+            }
+            if !self.has(Feature::Radio) {
+                return Ok(0);
+            }
+        }
         let Some(mut seed) = seed else {
             return Ok(0);
         };
@@ -841,14 +911,14 @@ impl Engine {
             source: source.id().to_string(),
             algorithm_version: RADIO_ALGORITHM_VERSION,
         };
-        // Blocks apply to automatic suggestions like these (never to what the listener
-        // queues). If they can't be read, radio goes on unfiltered rather than stopping.
-        let blocks = self.inner.library.block_filter().unwrap_or_else(|e| {
-            tracing::warn!(error = %e, "blocks unavailable");
-            Default::default()
-        });
+        let blocks = self.blocked();
         let added = {
             let mut q = lock(&self.inner.queue);
+            if self.which_queue() != queue {
+                // A moment started or ended meanwhile, and its queue is another one.
+                return Ok(0);
+            }
+            self.mark_suggestions(&mut q, Some(&seed.id));
             let mut seen = std::collections::HashSet::new();
             let tracks: Vec<_> = page
                 .items
@@ -865,13 +935,35 @@ impl Engine {
         Ok(added)
     }
 
-    /// Adds the fallback playlist (from its source, else from a playlist provider)
-    /// after the queue and returns how many tracks it added.
+    /// Adds the fallback playlist after the queue and returns how many tracks it added.
     async fn fetch_fallback(&self, id: &PlaylistId) -> Result<usize> {
+        let queue = self.which_queue();
+        let tracks = self.playlist_songs(id).await?;
+        let mut q = lock(&self.inner.queue);
+        if tracks.is_empty() || self.which_queue() != queue {
+            return Ok(0);
+        }
+        self.mark_suggestions(&mut q, None);
+        Ok(q.append_fallback(tracks).len())
+    }
+
+    /// A playlist's songs: from the library, its source, else a playlist provider.
+    async fn playlist_songs(&self, id: &PlaylistId) -> Result<Vec<Track>> {
         let mut tracks = Vec::new();
-        if let Some(source) = self.inner.registry.source(id.source()).cloned() {
-            (tracks, _) =
-                commands::playlist_songs(source.as_ref(), id, FALLBACK_MAX_TRACKS).await?;
+        if let Some(own) = self.own_playlist(id)? {
+            tracks = own.tracks;
+        } else if let Some(source) = self.inner.registry.source(id.source()).cloned() {
+            tracks = match commands::playlist_songs(source.as_ref(), id, FALLBACK_MAX_TRACKS).await
+            {
+                Ok((tracks, _)) => tracks,
+                Err(e) => match self.followed_playlist(id) {
+                    Some(stored) => {
+                        tracing::info!(error = %e, "using the stored copy of a playlist");
+                        stored.tracks
+                    }
+                    None => return Err(e),
+                },
+            };
         } else {
             let mut found = None;
             for p in self.inner.registry.providers() {
@@ -893,19 +985,25 @@ impl Engine {
             }));
         }
         tracks.truncate(FALLBACK_MAX_TRACKS);
-        let n = tracks.len();
-        if n > 0 {
-            lock(&self.inner.queue).append_fallback(tracks);
-        }
-        Ok(n)
+        Ok(tracks)
     }
 
     // ---- keeping ahead of the player ---------------------------------------------
 
-    /// Tops up radio in the background when it is running low, and preloads whatever
-    /// plays next.
+    /// Loads the next linked playlist or tops up radio in the background when the queue is
+    /// running low, and preloads whatever plays next.
     fn after_queue_change(&self) {
-        if self.has(Feature::Radio) && lock(&self.inner.queue).wants_radio(RADIO_LOW_WATER) {
+        if lock(&self.inner.queue).wants_linked(RADIO_LOW_WATER) {
+            let me = self.clone();
+            runtime::spawn(async move {
+                // The end-of-queue path retries and reports it to the listener.
+                if let Err(e) = me.load_linked(RADIO_LOW_WATER).await {
+                    tracing::debug!(error = %e, "a linked playlist didn't load yet");
+                }
+            });
+        }
+        let refills = self.has(Feature::Radio) || self.moment().is_some();
+        if refills && lock(&self.inner.queue).wants_radio(RADIO_LOW_WATER) {
             let me = self.clone();
             runtime::spawn(async move {
                 match me.fetch_radio(RADIO_LOW_WATER).await {
@@ -939,8 +1037,12 @@ impl Engine {
                     .map(|e| (id, e.track.id.clone()))
             })
         };
-        let generation = {
+        let position_ms = lock(&self.inner.play).position_ms;
+        let early = !self.may_preload(position_ms);
+        let (generation, want) = {
             let mut p = lock(&self.inner.preload);
+            // Too early for a new preload; one already made stays if it still fits.
+            let want = want.filter(|w| !early || p.entry == Some(w.0));
             if p.entry == want.as_ref().map(|w| w.0) {
                 return;
             }
@@ -951,7 +1053,10 @@ impl Engine {
             p.ready = None;
             p.generation += 1;
             p.entry = want.as_ref().map(|w| w.0);
-            p.generation
+            if p.entry == p.dropped {
+                p.dropped = None;
+            }
+            (p.generation, want)
         };
         let Some((entry, track)) = want else { return };
         let me = self.clone();
@@ -991,6 +1096,15 @@ impl Engine {
                 }
             }
         });
+    }
+
+    /// Clears the preload, here and in the player.
+    fn drop_preload(&self) {
+        let made = lock(&self.inner.preload).entry.is_some();
+        self.forget_preload();
+        if made {
+            self.send(PlayerCommand::ClearPreload);
+        }
     }
 
     /// Forgets the preload without telling the player, for commands that already
@@ -1047,34 +1161,20 @@ impl Engine {
                 position_ms,
                 sampled_at_unix_ms,
             } => {
-                let (heard, save, ended) = {
-                    let q = lock(&self.inner.queue);
-                    let mut p = lock(&self.inner.play);
-                    if q.current().map(|e| e.id) != Some(entry)
-                        || !about.holds(&p)
-                        || !about.is_newer(&mut p.last_position)
-                    {
-                        return Ok(());
-                    }
-                    let ended = self.sample_pace(&mut p, position_ms);
-                    if p.loading {
-                        return Ok(());
-                    }
-                    p.position_ms = position_ms;
-                    if p.retries > 0
-                        && position_ms >= p.recovering_from + trouble::RECOVERED_AFTER_MS
-                    {
-                        p.retries = 0;
-                    }
-                    let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
-                    let playing = p.state == PlaybackState::Playing;
-                    let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
-                    // Taken here: by the time it is stored, the queue may have moved on.
-                    let heard = heard_ms.and_then(|ms| Some((q.current()?.clone(), ms)));
-                    (heard, save, ended)
+                let Some(Sampled {
+                    before,
+                    heard,
+                    save,
+                    ended,
+                }) = self.listen(about, entry, position_ms, sampled_at_unix_ms)
+                else {
+                    return Ok(());
                 };
-                if let Some((entry, played_ms)) = heard {
-                    self.record_listen(entry, played_ms);
+                if !self.may_preload(before) && self.may_preload(position_ms) {
+                    self.sync_preload();
+                }
+                if let Some((entry, played_ms, in_moment)) = heard {
+                    self.record_listen(entry, played_ms, in_moment);
                 }
                 if save {
                     self.save_session();
@@ -1141,7 +1241,7 @@ impl Engine {
             {
                 return None;
             }
-            Some(after_end(q, p))
+            Some(self.after_end(q, p))
         });
         if let Some(d) = decision {
             self.carry_out(d).await?;
@@ -1151,6 +1251,20 @@ impl Engine {
 
     fn is_playing(&self, entry: QueueEntryId) -> bool {
         lock(&self.inner.queue).current().map(|e| e.id) == Some(entry)
+    }
+
+    /// The current song played to its end.
+    fn after_end(&self, q: &mut Queue, p: &mut PlayState) -> Plan {
+        // Nothing is audible, so moving on needs no Pause.
+        p.loaded = false;
+        let ended = q.current().map(|e| e.id);
+        let stops = q.stops_here();
+        let step = q.advance(Trigger::Ended);
+        if stops && step == Advance::Stop {
+            Plan::halt(q, ended, &step)
+        } else {
+            Plan::Follow(step)
+        }
     }
 
     /// The player went on to the preloaded `entry` by itself.
@@ -1163,10 +1277,11 @@ impl Engine {
         {
             return None; // Said twice.
         }
+        let too_far = q.stops_here() && q.current().map(|e| e.id) != Some(entry);
         if q.set_current(entry).is_err() {
             // Removed just as the player reached it: what is planned instead plays.
             self.send(PlayerCommand::Pause);
-            return Some(after_end(q, p));
+            return Some(self.after_end(q, p));
         }
         // A Next that was still waiting for a song to follow has got one.
         p.generation += 1;
@@ -1191,6 +1306,11 @@ impl Engine {
         self.emit(EngineEvent::TrackChanged {
             track: q.current().map(|e| e.track.id.clone()),
         });
+        // Too far: the stop was set in the song's last moment, after the player had
+        // already gone on.
+        if too_far {
+            self.pause_with(p);
+        }
         None
     }
 }
@@ -1214,13 +1334,6 @@ impl About {
         *last = seq;
         true
     }
-}
-
-/// The current song played to its end.
-fn after_end(q: &mut Queue, p: &mut PlayState) -> Plan {
-    // Nothing is audible, so moving on needs no Pause.
-    p.loaded = false;
-    Plan::Follow(q.advance(Trigger::Ended))
 }
 
 /// A song counts as listened to (history, "Recently played") after this much play.
@@ -1258,8 +1371,67 @@ impl Heard {
     }
 }
 
+/// A song that was heard, for how long (ms), and whether it belongs to a moment.
+type Listen = (QueueEntry, u64, bool);
+
+/// What follows from a position report.
+struct Sampled {
+    /// Where the song was before this.
+    before: u64,
+    /// What to pass to [`Engine::record_listen`], once the song counts as heard.
+    heard: Option<Listen>,
+    /// The session should be saved.
+    save: bool,
+    /// The song had already ended.
+    ended: bool,
+}
+
 impl Engine {
-    fn record_listen(&self, entry: QueueEntry, played_ms: u64) {
+    /// Takes in how far `entry` has played. `None` if that is old news, or isn't about the
+    /// song that plays.
+    ///
+    /// The song and whether it belongs to a moment are taken here: by the time the listen
+    /// is stored, the queue may have moved on and a moment may have started or ended.
+    fn listen(
+        &self,
+        about: About,
+        entry: QueueEntryId,
+        position_ms: u64,
+        sampled_at_unix_ms: u64,
+    ) -> Option<Sampled> {
+        let q = lock(&self.inner.queue);
+        let current = q.current().filter(|e| e.id == entry)?;
+        let mut p = lock(&self.inner.play);
+        if !about.holds(&p) || !about.is_newer(&mut p.last_position) {
+            return None;
+        }
+        let ended = self.sample_pace(&mut p, position_ms);
+        if p.loading {
+            return None;
+        }
+        let before = std::mem::replace(&mut p.position_ms, position_ms);
+        if p.retries > 0 && position_ms >= p.recovering_from + trouble::RECOVERED_AFTER_MS {
+            p.retries = 0;
+        }
+        let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
+        let playing = p.state == PlaybackState::Playing;
+        let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
+        drop(p);
+        let heard = heard_ms.map(|ms| (current.clone(), ms, self.heard_in_moment(&q)));
+        Some(Sampled {
+            before,
+            heard,
+            save,
+            ended,
+        })
+    }
+
+    fn record_listen(&self, entry: QueueEntry, played_ms: u64, in_moment: bool) {
+        // A moment is not the listener's general taste: nothing about it is written down.
+        if in_moment {
+            self.keep_moment_going();
+            return;
+        }
         let event = music_library::ListenEvent {
             track: entry.track.id,
             played_at: now_unix_ms() as i64,
@@ -1311,23 +1483,34 @@ pub const SESSION_SAVE_EVERY_MS: u64 = 10_000;
 struct Session {
     queue: Queue,
     position_ms: u64,
+    /// See [`PlayState::finished`].
+    #[serde(default)]
+    finished: Option<QueueEntryId>,
 }
 
 impl Engine {
     /// Saves the queue and position, so reopening the app (after Android closed
     /// it, or a restart) continues where the listener was. Only on this device.
-    fn save_session(&self) {
+    /// False if that failed; it is tried again with the next change.
+    pub fn save_session(&self) -> bool {
         let _one = lock(&self.inner.session);
-        let (queue, position_ms) = {
+        let (queue, position_ms, finished) = {
             let q = lock(&self.inner.queue);
             let mut p = lock(&self.inner.play);
             p.saved_position_ms = p.position_ms;
-            (q.clone(), p.resume_at.unwrap_or(p.position_ms))
+            let position_ms = p.resume_at.unwrap_or(p.position_ms);
+            (q.clone(), position_ms, p.finished)
         };
-        let session = Session { queue, position_ms };
-        if let Err(e) = self.inner.library.set_setting(SESSION_KEY, &session) {
+        let session = Session {
+            queue,
+            position_ms,
+            finished,
+        };
+        let saved = self.inner.library.set_setting(SESSION_KEY, &session);
+        if let Err(e) = &saved {
             tracing::warn!(error = %e, "couldn't save the queue");
         }
+        saved.is_ok()
     }
 
     /// Restores the saved queue, paused: nothing plays until the listener
@@ -1345,6 +1528,14 @@ impl Engine {
         let rev = {
             let mut q = lock(&self.inner.queue);
             *q = session.queue;
+            if !self.has(Feature::LinkedPlaylists) {
+                q.take_linked();
+            }
+            if !self.has(Feature::QueuePoints)
+                && let Err(e) = q.set_point(None, None)
+            {
+                tracing::warn!(error = %e, "couldn't clear the queue's stop");
+            }
             q.revision()
         };
         {
@@ -1352,6 +1543,7 @@ impl Engine {
             p.position_ms = session.position_ms;
             p.saved_position_ms = session.position_ms;
             p.resume_at = Some(session.position_ms);
+            p.finished = session.finished;
         }
         self.emit(EngineEvent::QueueUpdated { revision: rev });
     }

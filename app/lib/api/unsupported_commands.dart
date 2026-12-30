@@ -87,6 +87,50 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
+  Future<Reply> insertAfter({
+    required String commandId,
+    required int expectedRevision,
+    required String entryId,
+    required List<String> trackIds,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> addCollectionToQueue({
+    required String commandId,
+    required String kind,
+    required String id,
+    String? afterEntryId,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> setQueuePoint({
+    required String commandId,
+    required int expectedRevision,
+    required QueuePoint? point,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> linkPlaylist({
+    required String commandId,
+    required String playlistId,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> unlinkPlaylist({
+    required String commandId,
+    required int expectedRevision,
+    required String linkId,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> moveLinkedPlaylist({
+    required String commandId,
+    required int expectedRevision,
+    required String linkId,
+    required int toIndex,
+  }) async => unsupported;
+
+  @override
   Future<Reply> remove({
     required String commandId,
     required int expectedRevision,
@@ -253,6 +297,27 @@ class UnsupportedCommands implements Commands {
       unsupported;
 
   @override
+  Future<Reply> startMoment({
+    required String commandId,
+    required String text,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> startMomentFromSongs({
+    required String commandId,
+    required List<String> trackIds,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> stopMoment({required String commandId}) async => unsupported;
+
+  @override
+  Future<Reply> previewMoment({
+    required String commandId,
+    required String text,
+  }) async => unsupported;
+
+  @override
   Future<Reply> loadExplore({
     required String commandId,
     required String section,
@@ -376,6 +441,18 @@ class UnsupportedCommands implements Commands {
     required String commandId,
     required String id,
     required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> addPlaylistToLibrary({
+    required String commandId,
+    required String playlistId,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> removePlaylistFromLibrary({
+    required String commandId,
+    required String playlistId,
   }) async => unsupported;
 
   @override
@@ -535,6 +612,12 @@ class UnsupportedCommands implements Commands {
   Future<Reply> setWifiOnly({
     required String commandId,
     required bool on,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> setDataSaver({
+    required String commandId,
+    required DataSaverMode mode,
   }) async => unsupported;
 
   @override
@@ -968,6 +1051,18 @@ class UnsupportedCommands implements Commands {
 
   @override
   Future<Reply> unlike({
+    required String commandId,
+    required String trackId,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> dislike({
+    required String commandId,
+    required String trackId,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> undislike({
     required String commandId,
     required String trackId,
   }) async => unsupported;

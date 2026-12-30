@@ -39,6 +39,7 @@ class _Review extends StatelessWidget {
                 c,
                 l,
                 r.track,
+                menu: false,
                 extra:
                     r.reason ??
                     (r.duplicate ? 'Already in library' : 'Available'),

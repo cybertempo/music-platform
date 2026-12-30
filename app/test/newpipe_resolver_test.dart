@@ -38,6 +38,37 @@ void main() {
     expect((odd as HostResolveReplyDto_Failed).failure, HostFailureDto.other);
   });
 
+  test(
+    'works as soon as the Android side is there, also if it came late',
+    () async {
+      final messenger =
+          TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+      const req = HostResolveRequestDto(
+        source: 'ytmusic',
+        localId: 'abcdefghijk',
+        preferredCodecs: [HostCodecDto.opus],
+      );
+      expect(await NewPipeResolver.version(), 'newpipe');
+      final early = await NewPipeResolver.resolve(req);
+      expect(
+        (early as HostResolveReplyDto_Failed).failure,
+        HostFailureDto.other,
+      );
+
+      messenger.setMockMethodCallHandler(
+        NewPipeResolver.channel,
+        (call) async => call.method == 'version'
+            ? 'newpipe/1'
+            : {'ok': true, 'url': 'https://example.invalid/a', 'codec': 'opus'},
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(NewPipeResolver.channel, null),
+      );
+      expect(await NewPipeResolver.version(), 'newpipe/1');
+      expect(await NewPipeResolver.resolve(req), isA<HostResolveReplyDto_Ok>());
+    },
+  );
+
   test('malformed replies fail instead of throwing', () {
     expect(replyFromMap(null), isA<HostResolveReplyDto_Failed>());
     expect(
