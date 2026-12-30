@@ -23,7 +23,7 @@
 | Swipe to open and close the song screen, song menu | Released |
 | Recovery when a stream breaks: up to four tries, from the same place in the song | Released |
 | Volume that never goes up by itself, and is remembered after a restart | Released |
-| Queue song menu, linked playlists, stop and loop points | In review ([PR 88](https://github.com/cybertempo/music-platform/pull/88)). Upgrades the library one way, so older versions can't open it afterwards. |
+| Queue song menu, linked playlists, stop and loop points | Engine ready ([PR 88](https://github.com/cybertempo/music-platform/pull/88)). Merged, but its buttons aren't built yet. It upgrades the library one way, so older versions can't open it afterwards. |
 | Queue rows: one dot to drag, three dots for a menu | Next update |
 | Sleep timer | Being built |
 | Playing without a gap between songs | Planned. The engine already looks up the next song early. |
@@ -96,7 +96,6 @@ Not released yet:
 
 In review, for 0.1.3:
 
-- [Queue song menu, linked playlists and playlist editing](https://github.com/cybertempo/music-platform/pull/88). Upgrades the library one way.
 
 Merged on main, for 0.1.3:
 
