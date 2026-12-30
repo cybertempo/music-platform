@@ -5,7 +5,22 @@ requests.
 
 ## Unreleased
 
-Nothing yet. Changes for the next version are added here.
+Merged after 0.1.3 and waiting for the next version.
+
+### Added
+
+- Ban a song, so the app never picks it, and mark a song *less like this*, so it comes up less often. (#92)
+- Playback recovers in the way that fits what failed, and crash and error reports say which part failed. (#75)
+- The equalizer's engine: ten bands, presets and a saved curve for each output. Its screen comes later. (#68)
+
+### Changed
+
+- The hearing check sets your phone's volume first, shows its progress, and stops for calls, alarms and unplugged headphones. (#69)
+- "Dislike" is now "less like this", and "Don't recommend" is now "Ban". (#92)
+
+### Fixed
+
+- Liked songs lists each song once, even when YouTube Music has it more than once. A like shows on every copy. (#99)
 
 ## 0.1.3 (30 December 2026)
 
@@ -31,7 +46,7 @@ Song menus everywhere, playlists, Moment mode, and first-launch setup.
 
 - After the app is swiped away while playing and reopened, the song keeps its place and plays, instead of showing 0:00 and "Coming later". (#82)
 
-[Release and files](https://github.com/cybertempo/music-platform/releases/tag/v0.1.3)
+[Release and files](https://github.com/cybertempo/xendale/releases/tag/v0.1.3)
 
 ## 0.1.2 (29 December 2026)
 
@@ -52,7 +67,7 @@ The phone's new layout, and fixes for playback, the Settings screen and crashes.
 - Settings no longer goes blank below a section after you come back from an inner page or another tab. (#79)
 - The app no longer closes by itself when Android closes its main window while the music plays on. Play works after reopening the app. Crash reports show the right version number. (#80)
 
-[Release and files](https://github.com/cybertempo/music-platform/releases/tag/v0.1.2)
+[Release and files](https://github.com/cybertempo/xendale/releases/tag/v0.1.2)
 
 ## 0.1.1 (29 December 2026)
 
@@ -105,7 +120,7 @@ Fixes for playback, saving and the volume, and the first home rows picked for yo
 - CI runs every check on each pull request, scans dependencies, and uses pinned actions. (#61, #63)
 - `branding/` is the one place for the app's name and icon. (#70)
 
-[Release and files](https://github.com/cybertempo/music-platform/releases/tag/v0.1.1)
+[Release and files](https://github.com/cybertempo/xendale/releases/tag/v0.1.1)
 
 ## 0.1.0 (24 December 2026)
 
@@ -123,4 +138,4 @@ The first signed release, for Android.
 - 20 colours.
 - Updates from inside the app, and crash reports that stay on the phone until you share them.
 
-[Release and files](https://github.com/cybertempo/music-platform/releases/tag/v0.1.0)
+[Release and files](https://github.com/cybertempo/xendale/releases/tag/v0.1.0)

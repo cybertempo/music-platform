@@ -24,7 +24,7 @@ The [changelog](../CHANGELOG.md) lists what each version adds, and [Feature stat
 You need an Android phone with a 64-bit ARM processor, which nearly every current phone has. It
 has been tried on Android 16.
 
-1. On the phone, open the [latest release](https://github.com/cybertempo/music-platform/releases/latest)
+1. On the phone, open the [latest release](https://github.com/cybertempo/xendale/releases/latest)
    and download the file ending in `-android.apk`.
 2. Open it. Android asks once whether your browser may install apps. Allow it, then go back and
    tap **Install**.
@@ -91,10 +91,10 @@ app, it shows the queue and song you left, paused.
 
 ## The queue
 
-Open **Queue** to see what plays next. The menu beside each song can pin it, move it up or down, or
+Open **Queue** to see what plays next. **(next update)** Swipe a song to the right to remove it. The menu beside each song can pin it, move it up or down, or
 remove it. A pinned song is protected when automatic songs are refreshed.
 
-Each queue row has one dot on the left to drag it, and three dots on the right for a menu. The menu can add a song or playlist after it, stop or loop the queue up to it without deleting the rest, add it to a playlist, like it, dislike it, or leave it out of automatic songs. A message after an action can cover the bottom tabs for a few seconds.
+Each queue row has one dot on the left to drag it, and three dots on the right for a menu. The menu can add a song or playlist after it, stop or loop the queue up to it without deleting the rest, add it to a playlist, like it, mark it *less like this*, ban it, or leave it out of automatic songs. **(next update)** *Less like this* makes a song and similar ones come up less often, but they can still appear. *Ban* means the app never picks that song. Banned songs will get a list of their own. A message after an action can cover the bottom tabs for a few seconds.
 
 Tap **Shuffle** to change between off, songs, and whole albums kept in order. Tap **Repeat** to
 change between off, all, and one song.
@@ -166,18 +166,21 @@ Tips:
 - Hold **Original** to compare. Both sides play equally loud, so louder doesn't win by accident.
 - Set the equalizer in your earbuds' own app to neutral, or the two will add up.
 - Noise cancelling changes the sound, so *Off*, *On* and *Transparency* each keep their own tuning.
+- **(next update, in review)** The earbud mode buttons go away. There is one tuning per device.
 - If a Bluetooth or USB device is really a speaker, turn on **This is a speaker**.
 
 Tuning changes the balance of bass, voices and treble. It can't change how wide the sound feels or
 how well noise is blocked.
 
 **Interruptions.** The hearing check doesn't stop for calls, alarms or unplugged headphones. If
-one happens during it, cancel the check and start again. In the listening test, wait until a
+one happens during it, cancel the check and start again. **(next update)** The new hearing check stops for them and waits until you continue. In the listening test, wait until a
 navigation prompt has ended before you answer.
+
+**(next update)** The new check starts with a test beep, so you can set your phone's volume first. Music stays muted during it, and the phone's volume goes back to where it was afterwards. It never raises the volume.
 
 **Hearing check.** This optional check plays quiet beeps and gives a clearly weaker ear a little
 help. It is not a medical test. It can seem stuck on "Step 1 of 8" and then close. That is a fault in the
-app, not your hearing. A corrected version is being prepared.
+app, not your hearing. A corrected version is in the next update.
 
 ## Loud-volume warning
 
@@ -208,7 +211,7 @@ it would make text hard to read, the app lightens it slightly.
 
 **If the app closes by itself**, open **Settings**, then **Crash reports**, and tap
 **Copy crash report**. Paste it into a message to whoever gave you the app, or into a
-[GitHub issue](https://github.com/cybertempo/music-platform/issues). Issues are public, so read the
+[GitHub issue](https://github.com/cybertempo/xendale/issues). Issues are public, so read the
 report before posting it there. The app never sends it by itself.
 
 ## What it can't do yet
