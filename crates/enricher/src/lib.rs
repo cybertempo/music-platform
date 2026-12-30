@@ -32,7 +32,7 @@ pub const MUSICBRAINZ: &str = "https://musicbrainz.org";
 pub const USER_AGENT: &str = concat!(
     "Xendale/",
     env!("CARGO_PKG_VERSION"),
-    " (+https://github.com/cybertempo/music-platform)"
+    " (+https://github.com/cybertempo/xendale)"
 );
 
 #[derive(Debug, thiserror::Error)]
@@ -287,6 +287,6 @@ mod tests {
     #[test]
     fn user_agent_names_the_app_and_homepage() {
         assert!(USER_AGENT.starts_with("Xendale/"));
-        assert!(USER_AGENT.contains("github.com/cybertempo/music-platform"));
+        assert!(USER_AGENT.contains("github.com/cybertempo/xendale"));
     }
 }

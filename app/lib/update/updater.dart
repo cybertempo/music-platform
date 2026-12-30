@@ -13,7 +13,7 @@ const releaseVersion = String.fromEnvironment('APP_VERSION');
 
 /// Where releases are published (free GitHub Releases, no account needed to read).
 final releasesUrl = Uri.parse(
-  'https://api.github.com/repos/cybertempo/music-platform/releases?per_page=20',
+  'https://api.github.com/repos/cybertempo/xendale/releases?per_page=20',
 );
 
 /// What the contract's `appUpdate` read shows.

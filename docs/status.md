@@ -66,8 +66,8 @@
 | Headphone tuning and blind listening test | Released |
 | Loud-volume warning | Released |
 | Hearing check | Released, with known faults: it can close early, and it doesn't stop for calls |
-| [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69) | In review |
-| [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) | In review. Planned after 0.1.3. |
+| [Hearing check that sets the volume first](https://github.com/cybertempo/xendale/pull/69) | In review |
+| [Ten-band equalizer](https://github.com/cybertempo/xendale/pull/68) | In review. Planned after 0.1.3. |
 | Waves (working name): slowly raises and lowers the music, never above your own volume | Planned. The contract calls it `pulse`. |
 | Matching songs to your step pace | Planned |
 | Interval training | Planned |
@@ -83,7 +83,7 @@
 | Your own colour | Released |
 | App icon | Released |
 | Crash reports that name the part that failed | Released |
-| [Diagnostics, and recovery that fits the cause](https://github.com/cybertempo/music-platform/pull/75) | In review. It has no screens yet. |
+| [Diagnostics, and recovery that fits the cause](https://github.com/cybertempo/xendale/pull/75) | In review. It has no screens yet. |
 | macOS and Windows | Builds exist, but YouTube audio needs tools set up by hand |
 | Android Auto, your own music server, several devices, casting | Planned |
 
@@ -95,8 +95,8 @@ Not released yet:
 
 In review, not released:
 
-- [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/music-platform/pull/75).
-- [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69). The new hearing check
+- [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/xendale/pull/75).
+- [Hearing check that sets the volume first](https://github.com/cybertempo/xendale/pull/69). The new hearing check
   also limits how loud its beeps can be, and both headphone tests stop for calls, alarms and unplugged
   headphones until the listener continues.
 
@@ -126,12 +126,12 @@ Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 
 ## Fixed in 0.1.2
 
-These were found after 0.1.1 and fixed in [PR 76](https://github.com/cybertempo/music-platform/pull/76):
+These were found after 0.1.1 and fixed in [PR 76](https://github.com/cybertempo/xendale/pull/76):
 
 - A damaged file of a streamed song could be played and copied when the song was saved.
 - A song's real end during a retry could leave the queue on the finished song.
 - A dropped retry could leave the song on "buffering".
 - An old error could count against a new start of the same song.
 - Pressing Pause and then Play while the next song is being fetched could forget the next song.
-- Settings going blank after coming back from an inner page ([PR 79](https://github.com/cybertempo/music-platform/pull/79)).
-- The app closing by itself, Play after reopening, and the wrong version in crash reports ([PR 80](https://github.com/cybertempo/music-platform/pull/80)).
+- Settings going blank after coming back from an inner page ([PR 79](https://github.com/cybertempo/xendale/pull/79)).
+- The app closing by itself, Play after reopening, and the wrong version in crash reports ([PR 80](https://github.com/cybertempo/xendale/pull/80)).

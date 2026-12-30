@@ -20,8 +20,8 @@ sudo apt-get install libmpv-dev libgtk-3-dev ninja-build clang cmake pkg-config
 ## Run it
 
 ```sh
-git clone https://github.com/cybertempo/music-platform
-cd music-platform/app
+git clone https://github.com/cybertempo/xendale
+cd xendale/app
 flutter pub get
 flutter run -d <device>     # an Android phone, macos, windows or linux
 ```
