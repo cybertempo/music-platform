@@ -522,4 +522,55 @@ void main() {
     await f.commands.like(commandId: '3', trackId: id);
     expect(f.dislikedTracks.current, isEmpty);
   });
+
+  test(
+    'moments follow chosen songs from albums and shelves and preserve likes',
+    () async {
+      final c = f.commands;
+      final shelf = f.home.current.firstWhere(
+        (s) => s.items.any((i) => i.track != null),
+      );
+      await c.startMomentFromSongs(commandId: 'a', trackIds: []);
+      for (final (kind, id) in [
+        ('album', samples.first.album.albumId!),
+        ('homeShelf', shelf.shelfId),
+      ]) {
+        final r = await c.playCollection(
+          commandId: kind,
+          kind: kind,
+          id: id,
+          startIndex: 0,
+          shuffle: false,
+        );
+        expect(r, isA<Ack>());
+        expect(f.queue.current.entries.skip(1), isNotEmpty);
+        expect(
+          f.queue.current.entries
+              .skip(1)
+              .every((e) => e.origin == Origin.radio),
+          isTrue,
+        );
+        expect(
+          f.moment.current.picks.last.trackId,
+          f.playback.current.track!.trackId,
+        );
+      }
+      await c.addToQueue(
+        commandId: 'add',
+        expectedRevision: f.queue.current.revision,
+        trackIds: samples.take(6).map((t) => t.trackId).toList(),
+      );
+      expect(
+        f.moment.current.picks.map((t) => t.trackId),
+        samples.skip(1).take(5).map((t) => t.trackId),
+      );
+      final song = samples.firstWhere((t) => !t.liked);
+      await c.like(commandId: 'like', trackId: song.trackId);
+      await c.stopMoment(commandId: 'stop');
+      expect(
+        f.library.current.likedSongs.any((t) => t.trackId == song.trackId),
+        isTrue,
+      );
+    },
+  );
 }

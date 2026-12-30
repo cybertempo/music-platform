@@ -104,6 +104,12 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'momentStarting': momentPage,
+    'momentLoose': momentPage,
+    'momentSongs': momentPage,
+    'momentPicks': momentPage,
+    'momentMini': mini,
+    'momentPlayer': player,
     'tasteArtists': tasteSetup,
     'searchResults': searchPage,
     'tuningSaved': headphoneTuning,
@@ -150,6 +156,24 @@ void main() {
         ) async {
           final api = FakeAppApi();
           addTearDown(api.dispose);
+          if (name == 'momentSongs') {
+            await api.commands.startMomentFromSongs(
+              commandId: 'picked',
+              trackIds: [for (final t in samples.take(3)) t.trackId],
+            );
+            await api.commands.pause(commandId: 'paused');
+          }
+          if (name == 'momentStarting')
+            api.showMomentStatus(MomentStatus.starting);
+          if (name == 'momentPicks')
+            await api.commands.startMomentFromSongs(
+              commandId: 'waiting',
+              trackIds: [],
+            );
+          if (['momentLoose', 'momentPlayer', 'momentMini'].contains(name))
+            api.showLooseMoment(
+              'Gentle music on a quiet evening with friends after a long day by the sea',
+            );
           if (name == 'tasteSetup' || name == 'tasteArtists') {
             api.startTasteSetup();
             await api.commands.setTasteLanguages(
@@ -325,6 +349,16 @@ void main() {
               'goldens/$name-${wide ? 'desktop' : 'phone'}-${brightness.name}.png',
             ),
           );
+          if (name == 'queue' && !wide) {
+            tester.view.physicalSize = const Size(360, 640);
+            await paint(2);
+            await expectLater(
+              find.byType(Scaffold),
+              matchesGoldenFile(
+                'goldens/queue-compact-large-${brightness.name}.png',
+              ),
+            );
+          }
           if (name == 'mini') tester.view.physicalSize = const Size(360, 260);
           await paint(2);
           if (name == 'listeningTest')

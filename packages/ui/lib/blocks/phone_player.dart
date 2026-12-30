@@ -188,44 +188,58 @@ Widget _songLayout(
         onPressed: tap,
         icon: Icon(icon),
       );
-  final head = SizedBox(
-    height: 52,
-    child: bar([
-      key('Back', Icons.keyboard_arrow_down, 28, () => _back(c)),
-      Expanded(
-        child: InkWell(
-          onTap: () => _outputSheet(c, l),
-          child: Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (scale <= 1.2)
-                  Text(
-                    'Playing on',
-                    style: c.detail.copyWith(fontSize: 12, height: 1.25),
+  final head = watch(l.api.moment, (moment) {
+    final showEntry = moment.status == MomentStatus.off;
+    final chip =
+        moment.status == MomentStatus.on ||
+        moment.status == MomentStatus.starting;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          height: 52,
+          child: bar([
+            key('Back', Icons.keyboard_arrow_down, 28, () => _back(c)),
+            if (showEntry) const SizedBox(width: 48),
+            Expanded(
+              child: InkWell(
+                onTap: () => _outputSheet(c, l),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (scale <= 1.2)
+                        Text(
+                          'Playing on',
+                          style: c.detail.copyWith(fontSize: 12, height: 1.25),
+                        ),
+                      Text(
+                        p.outputRouteName,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          height: 1.3,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
-                Text(
-                  p.outputRouteName,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    height: 1.3,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-              ],
+              ),
             ),
-          ),
+            if (showEntry) _momentControl(c, l),
+            action(
+              'More options',
+              Icons.more_vert,
+              () => _songMenu(c, l, t, actions),
+            ),
+          ]),
         ),
-      ),
-      action(
-        'More options',
-        Icons.more_vert,
-        () => _songMenu(c, l, t, actions),
-      ),
-    ]),
-  );
+        if (chip) Center(child: _momentControl(c, l)),
+      ],
+    );
+  });
   final meta = Padding(
     padding: const EdgeInsets.only(left: 20, right: 10),
     child: Row(

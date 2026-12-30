@@ -82,6 +82,7 @@ class _HomeState extends State<_Home> {
                       ),
               ),
             ),
+            _momentControl(c, l, home: true),
             if (busy && empty)
               _homeLoading(c)
             else if (busy)
