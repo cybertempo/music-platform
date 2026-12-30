@@ -246,7 +246,7 @@ abstract class RustLibApi extends BaseApi {
 
   BigInt crateApiEnginePlaybackPosition();
 
-  void crateApiPlayersPlayerClosing({required PlatformInt64 handle});
+  bool crateApiPlayersPlayerClosing({required PlatformInt64 handle});
 
   Stream<PlayerCommandDto> crateApiEnginePlayerCommands();
 
@@ -2129,7 +2129,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "playback_position", argNames: []);
 
   @override
-  void crateApiPlayersPlayerClosing({required PlatformInt64 handle}) {
+  bool crateApiPlayersPlayerClosing({required PlatformInt64 handle}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
@@ -2138,7 +2138,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 65)!;
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_bool,
           decodeErrorData: null,
         ),
         constMeta: kCrateApiPlayersPlayerClosingConstMeta,

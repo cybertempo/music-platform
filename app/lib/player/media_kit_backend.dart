@@ -7,7 +7,7 @@ import 'player_backend.dart';
 
 class MediaKitBackend implements PlayerBackend {
   MediaKitBackend() {
-    unawaited(LeftoverPlayers.opened(_player));
+    _lease = LeftoverPlayers.opened(_player);
     _subs.addAll([
       _player.stream.position.listen((p) => _events.add(BackendPosition(p))),
       _player.stream.duration.listen((d) {
@@ -21,6 +21,7 @@ class MediaKitBackend implements PlayerBackend {
   }
 
   final _player = Player();
+  late final PlayerLease _lease;
   final _events = StreamController<BackendEvent>.broadcast();
   final _subs = <StreamSubscription<Object?>>[];
 
@@ -74,8 +75,7 @@ class MediaKitBackend implements PlayerBackend {
     for (final s in _subs) {
       await s.cancel();
     }
-    await LeftoverPlayers.closing(_player);
-    await _player.dispose();
+    if (await _lease.take()) await _player.dispose();
     await _events.close();
   }
 }

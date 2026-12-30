@@ -15,12 +15,31 @@ abstract final class LeftoverPlayers {
     if (_on) await rust.closeLeftoverPlayers();
   }
 
-  static Future<void> opened(Player player) async {
-    if (_on) rust.playerOpened(handle: await player.handle);
-  }
+  static PlayerLease opened(Player player) => PlayerLease(
+    register: () async {
+      if (!_on) return null;
+      final handle = await player.handle;
+      rust.playerOpened(handle: handle);
+      return handle;
+    },
+    claim: (handle) => rust.playerClosing(handle: handle),
+  );
+}
 
-  /// Right before [player] is disposed.
-  static Future<void> closing(Player player) async {
-    if (_on) rust.playerClosing(handle: await player.handle);
+/// A close must wait for this exact player's registration. Even concurrent
+/// callers may only claim disposal once.
+final class PlayerLease {
+  PlayerLease({required Future<int?> Function() register, required this.claim})
+    : _registered = register();
+
+  final Future<int?> _registered;
+  final bool Function(int) claim;
+  bool _closing = false;
+
+  Future<bool> take() async {
+    if (_closing) return false;
+    _closing = true;
+    final handle = await _registered;
+    return handle == null || claim(handle);
   }
 }

@@ -2136,9 +2136,7 @@ fn wire__crate__api__players__player_closing_impl(
             let api_handle = <i64>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
-                let output_ok = Ok::<_, ()>({
-                    crate::api::players::player_closing(api_handle);
-                })?;
+                let output_ok = Ok::<_, ()>(crate::api::players::player_closing(api_handle))?;
                 std::result::Result::Ok(output_ok)
             })())
         },

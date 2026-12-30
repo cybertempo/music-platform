@@ -32,6 +32,7 @@ class MediaKitBeepPlayer implements BeepPlayer {
 
   /// Made for the first beep: most listeners never take the check.
   Player? _player;
+  PlayerLease? _lease;
   final _subs = <StreamSubscription<Object?>>[];
 
   /// Two files take turns, so one is never overwritten while it plays.
@@ -79,7 +80,7 @@ class MediaKitBeepPlayer implements BeepPlayer {
     var p = _player;
     if (p == null) {
       _player = p = create();
-      unawaited(LeftoverPlayers.opened(p));
+      _lease = LeftoverPlayers.opened(p);
     }
     _subs
       ..add(
@@ -108,10 +109,11 @@ class MediaKitBeepPlayer implements BeepPlayer {
   Future<void> stop() async {
     _replace();
     final p = _player;
+    final lease = _lease;
+    _lease = null;
     _player = null;
     await _unsubscribe();
-    if (p == null) return;
-    await LeftoverPlayers.closing(p);
+    if (p == null || !await lease!.take()) return;
     await p.dispose().timeout(_limit);
   }
 
