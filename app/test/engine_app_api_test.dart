@@ -1189,6 +1189,35 @@ void main() {
     expect(api.library.current.likedSongs, isEmpty);
   });
 
+  test('a like shows on every open page without playing the song', () async {
+    final c = api.commands;
+    await c.loadHome(commandId: 'h');
+    await c.openAlbum(commandId: '1', albumId: 'ytmusic:al');
+    await c.openArtist(commandId: '2', artistId: 'ytmusic:UC');
+    await c.openPlaylist(commandId: '3', playlistId: 'ytmusic:pl');
+    List<bool> marks() => [
+      api.album('ytmusic:al').current!.tracks[1].liked,
+      api.artist('ytmusic:UC').current!.topTracks.single.liked,
+      api.playlist('ytmusic:pl').current!.entries[0].track.liked,
+      api.playlist('ytmusic:pl').current!.entries[2].track.liked,
+      api.home.current.first.items.single.track!.liked,
+    ];
+    const ids = ['ytmusic:a2', 'ytmusic:top', 'ytmusic:p1', 'ytmusic:r1'];
+    expect(marks(), everyElement(isFalse));
+    for (final id in ids) {
+      expect(await c.like(commandId: 'l$id', trackId: id), isA<Ack>());
+    }
+    expect(marks(), everyElement(isTrue));
+    expect(api.album('ytmusic:al').current!.tracks[0].liked, isFalse);
+    expect(api.queue.current.entries, isEmpty);
+    final artist = api.artist('ytmusic:UC').current;
+    for (final id in ids.where((x) => x != 'ytmusic:top')) {
+      await c.dislike(commandId: 'd$id', trackId: id);
+    }
+    expect(marks(), [false, true, false, false, false]);
+    expect(identical(api.artist('ytmusic:UC').current, artist), isTrue);
+  });
+
   test('a library that could not be opened is reported at start', () async {
     port.problem = 'disk I/O error';
     final again = EngineAppApi(port, player: backend)..start();
