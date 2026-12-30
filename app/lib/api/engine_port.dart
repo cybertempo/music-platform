@@ -203,7 +203,11 @@ abstract interface class EnginePort {
   List<String> dislikedTrackIds();
 
   Future<void> like(String trackId);
-  void unlike(String trackId);
+  Future<void> unlike(String trackId);
+
+  /// Those of [trackIds] to show as liked: a like counts for every upload of the
+  /// same recording.
+  Future<List<String>> likedAmong(List<String> trackIds);
   List<String> likedTrackIds();
   int blockTrack(String trackId);
   void unblock(int blockId);
@@ -254,6 +258,7 @@ abstract interface class EnginePort {
   /// The current question's sound as a WAV file, or null when no check runs.
   Uint8List? hearingBeep();
   void hearingAnswer(bool heard);
+  void hearingVolumeChanged();
   void hearingCancel();
   void hearingSetEnabled(bool on);
   void hearingRemove();
@@ -550,7 +555,10 @@ class FrbEnginePort implements EnginePort {
   @override
   Future<void> like(String trackId) => rust.like(trackId: trackId);
   @override
-  void unlike(String trackId) => rust.unlike(trackId: trackId);
+  Future<void> unlike(String trackId) => rust.unlike(trackId: trackId);
+  @override
+  Future<List<String>> likedAmong(List<String> trackIds) =>
+      rust.likedAmong(trackIds: trackIds);
   @override
   List<String> likedTrackIds() => rust.likedTrackIds();
   @override
@@ -643,6 +651,8 @@ class FrbEnginePort implements EnginePort {
   Uint8List? hearingBeep() => rust_tuning.hearingBeep();
   @override
   void hearingAnswer(bool heard) => rust_tuning.hearingAnswer(heard: heard);
+  @override
+  void hearingVolumeChanged() => rust_tuning.hearingVolumeChanged();
   @override
   void hearingCancel() => rust_tuning.hearingCancel();
   @override

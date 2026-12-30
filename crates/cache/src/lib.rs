@@ -29,4 +29,4 @@ pub use fetch::{
     AssetIdentity, ChunkFetcher, FetchError, HttpFetcher, RangeMode, Source, http_client,
 };
 pub use proxy::{Handle, Proxy, ProxyError};
-pub use prune::{PruneReport, prune, touch};
+pub use prune::{PruneReport, discard, prune, touch};

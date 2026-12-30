@@ -357,11 +357,23 @@ pub async fn like(track_id: String) -> Result<(), BridgeError> {
     on_engine(move |e| async move { e.like(&id).await }).await
 }
 
-#[flutter_rust_bridge::frb(sync)]
-pub fn unlike(track_id: String) -> Result<(), BridgeError> {
-    Ok(engine()?.library().unlike(&self::track_id(&track_id)?)?)
+/// Takes back the like, also one given to another upload of the same recording.
+pub async fn unlike(track_id: String) -> Result<(), BridgeError> {
+    let id = self::track_id(&track_id)?;
+    on_engine(move |e| async move { e.unlike(&id).await }).await
 }
 
+/// Those of `track_ids` to show as liked. YouTube Music has many songs more than once, and
+/// a like counts for every upload of the recording.
+pub async fn liked_among(track_ids: Vec<String>) -> Result<Vec<String>, BridgeError> {
+    let ids = (track_ids.iter())
+        .map(|t| self::track_id(t))
+        .collect::<Result<Vec<_>, _>>()?;
+    let liked = on_engine(move |e| async move { e.liked_among(&ids).await }).await?;
+    Ok(liked.into_iter().map(|t| t.to_string()).collect())
+}
+
+/// The liked songs, newest first, each recording once.
 #[flutter_rust_bridge::frb(sync)]
 pub fn liked_track_ids() -> Result<Vec<String>, BridgeError> {
     Ok(engine()?

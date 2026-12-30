@@ -83,6 +83,9 @@ enum SecondLine { none, romanized, translation }
 
 abstract interface class ArtworkHandle {}
 
+/// A song the app never picks by itself.
+typedef BannedSong = ({TrackView track, String blockId, int bannedAt});
+
 typedef TrackView = ({
   String trackId,
   String title,
@@ -453,7 +456,13 @@ typedef Tuning = ({
 enum HearingProblem { tooLoud, tooQuiet, guessing }
 
 /// The hearing check. Not a medical test. `step` is null when none is running;
-/// `rightEar` is the ear being tested. `helps`: how the last one ended: whether the
+/// `rightEar` is the ear being tested. One step takes several beeps: `beep` is which one
+/// is asked about, from 1 (0 when none is), and `progress` (0 to 1) covers the whole check
+/// and grows with every answer. It starts with `settingVolume`: the listener changes the
+/// phone's own volume, not the app's, until the test beep is soft but clear.
+/// `answerHearingCheck(heard: true)` then means "it's right", `false` plays it again.
+/// `volumeChanged`: it is back there because the volume changed during the check.
+/// `phoneVolume` is that volume, 0 to 1, or null if unknown. `playing`: its sound is playing now. `helps`: how the last one ended: whether the
 /// ears differ enough to change the sound. `largeDifference`: suggest checking the
 /// fit, repeating it, and an audiologist if it stays.
 typedef HearingCheck = ({
@@ -461,6 +470,12 @@ typedef HearingCheck = ({
   bool enabled,
   int? step,
   int steps,
+  int beep,
+  double progress,
+  bool playing,
+  bool settingVolume,
+  bool volumeChanged,
+  double? phoneVolume,
   bool rightEar,
   bool? helps,
   bool largeDifference,
@@ -570,6 +585,71 @@ typedef Notice = ({
   List<String> relatedIds,
   int expiresAt,
 });
+
+/// What the app is doing about a song that broke. `waitingForProvider`: the source asked
+/// for a pause. `failed`: it stopped trying.
+enum TroubleState {
+  reconnecting,
+  waitingForConnection,
+  waitingForProvider,
+  failed,
+}
+
+/// The buttons that make sense for a problem, most useful first. `rescan`: look for the
+/// song's file again (`rescanLocalFolder`). `details`: open `reportId`.
+enum TroubleAction { retry, skip, rescan, details }
+
+/// A song that broke, for the line under its title; null while there is nothing to say.
+/// `title` ("Reconnecting…") and `detail` are ready to show and never name a cause that
+/// isn't known. `attempt` of `attempts` is the try under way or waited for (0: none yet),
+/// at `nextTryAt` (ms since 1970). Once `failed`, `nextTryAt` is when the source wants
+/// to be asked again, if it said so. Never show this as a full-screen error: position,
+/// queue, shuffle and repeat are as they were.
+typedef PlaybackTrouble = ({
+  TroubleState state,
+  int attempt,
+  int attempts,
+  int? nextTryAt,
+  ErrorCode errorCode,
+  String title,
+  String detail,
+  List<TroubleAction> actions,
+  String? reportId,
+});
+
+/// `problem`: anything that is neither a crash nor about playing a song (library, lyrics,
+/// updates).
+enum ReportCategory { crash, playback, recovered, problem }
+
+typedef ReportFact = ({String label, String value});
+
+/// One thing that went wrong, ready to show. `at`: when it began; `count`: how often
+/// within minutes. `facts` are for everyone, `technical` and `trace` go under
+/// "Technical details". Facts that weren't measured say so.
+typedef DiagnosticReport = ({
+  String reportId,
+  ReportCategory category,
+  int at,
+  int count,
+  String title,
+  String summary,
+  List<ReportFact> facts,
+  List<({int at, String text})> timeline,
+  List<ReportFact> technical,
+  String? trace,
+});
+
+/// Newest first, at most 100 besides the crashes. `system`: app, engine, device and
+/// storage. Nothing here ever leaves the device by itself.
+typedef DiagnosticReports = ({
+  List<DiagnosticReport> reports,
+  List<ReportFact> system,
+  int usedBytes,
+  int limitBytes,
+});
+
+enum ReportFormat { text, json }
+
 typedef DownloadSettings = ({
   Quality quality,
   bool wifiOnly,
@@ -881,6 +961,10 @@ abstract interface class AppApi {
     AvailabilityResult<List<({String blockId, String target, int createdAt})>>
   >
   get blocks;
+
+  /// The songs the listener banned, newest first, with what a list shows of them.
+  /// `unblock(blockId)` takes a song off it.
+  Read<List<BannedSong>> get bannedSongs;
   Read<
     AvailabilityResult<
       List<
@@ -945,6 +1029,12 @@ abstract interface class AppApi {
   get backups;
   Read<AvailabilityResult<List<({bool pass, String detail})>>> get diagnostics;
 
+  /// The song that broke and what is being done about it, or null.
+  Read<PlaybackTrouble?> get playbackTrouble;
+
+  /// The Diagnostics page. Send `runDiagnostics` when it opens.
+  Read<AvailabilityResult<DiagnosticReports>> get reports;
+
   Read<Playback> get playback;
   Read<QueueView> get queue;
   Read<SearchView> get search;
@@ -959,6 +1049,12 @@ abstract interface class AppApi {
   Read<Tuning> get tuning;
   Read<TuningChoices> get tuningChoices;
   Read<HearingCheck> get hearing;
+
+  /// A call, an alarm, another app or unplugged headphones stopped the running listening
+  /// test or hearing check. It keeps its place and goes on only when the listener says so:
+  /// `resume` for the listening test, `replayHearingBeep` for the hearing check. Until then
+  /// answers are rejected. Going on is rejected with `unavailable` during a call.
+  Read<bool> get testInterrupted;
   Read<Loudness> get loudness;
   Read<List<SourceStatus>> get sources;
   Read<Session> get session;
@@ -1661,7 +1757,7 @@ abstract interface class Commands {
   Future<Reply> like({required String commandId, required String trackId});
   Future<Reply> unlike({required String commandId, required String trackId});
 
-  /// The song stops being suggested and its artists are suggested less. Takes back a like.
+  /// Less like this: the song and its artists are suggested less often. Takes back a like.
   Future<Reply> dislike({required String commandId, required String trackId});
   Future<Reply> undislike({required String commandId, required String trackId});
   Future<Reply> likeAspect({
@@ -1675,6 +1771,9 @@ abstract interface class Commands {
     required String commandId,
     required String artistId,
   });
+
+  /// Ban: the app never picks the song, in any version, until `unblock`. Its artists are
+  /// not affected, and the listener can still play it.
   Future<Reply> blockTrack({
     required String commandId,
     required String trackId,
@@ -1778,6 +1877,20 @@ abstract interface class Commands {
   Future<Reply> restoreBackup({required String commandId});
   Future<Reply> runDiagnostics({required String commandId});
   Future<Reply> exportDiagnostics({required String commandId});
+
+  /// Copies one report, or all with the system information, as text.
+  Future<Reply> copyReport({required String commandId, String? reportId});
+
+  /// Saves one report, or all, to a file the listener chooses.
+  Future<Reply> exportReport({
+    required String commandId,
+    required ReportFormat format,
+    String? reportId,
+  });
+  Future<Reply> clearReports({required String commandId});
+
+  /// How much space reports may take, 128 KB to 16 MB. The oldest go first.
+  Future<Reply> setReportLimit({required String commandId, required int bytes});
   Future<Reply> setWindowMode({
     required String commandId,
     required String mode,

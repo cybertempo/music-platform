@@ -1,5 +1,5 @@
 //! What a song's menu in the queue does: add after it, stop or loop there, link playlists,
-//! dislike and don't recommend. Also the listener's playlists.
+//! dislike and ban. Also the listener's playlists.
 #![allow(clippy::unwrap_used)]
 use std::path::Path;
 use std::sync::Arc;
@@ -734,6 +734,111 @@ async fn disliked_and_blocked_suggestions_leave_the_queue() {
     a.e.library().like(&track("r1")).unwrap();
     let left: Vec<TrackId> = a.e.library().disliked().unwrap();
     assert_eq!(left, [track("a").id]);
+}
+
+/// `like` with another title and ID, as another upload of the same song has.
+fn upload(id: &str, title: &str, like: &Track) -> Track {
+    Track {
+        id: format!("fake:{id}").parse().unwrap(),
+        title: title.into(),
+        ..like.clone()
+    }
+}
+
+#[tokio::test]
+async fn banning_one_upload_keeps_every_version_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), None);
+    a.e.edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Radio))
+        .unwrap();
+    let video = upload("v1", "r1 (Official Video)", &track("r1"));
+    a.e.remember(std::slice::from_ref(&video));
+    let ban = a.e.block_track(&video.id).unwrap();
+    a.play(&["a"]).await;
+    a.until("radio", |a| a.titles().len() == 3).await;
+    assert_eq!(a.titles(), ["a", "r2", "r3"]);
+    // The listener can still play it, and gets it back by unbanning.
+    a.play(&["r1"]).await;
+    assert_eq!(a.now(), "r1");
+    a.e.library().unblock(ban).unwrap();
+    a.play(&["b"]).await;
+    a.until("all of radio", |a| a.titles().len() == 4).await;
+
+    // A song they like stays, whatever it resembles.
+    a.e.library().like(&track("r1")).unwrap();
+    a.e.block_track(&video.id).unwrap();
+    assert_eq!(a.titles(), ["b", "r1", "r2", "r3"]);
+}
+
+#[tokio::test]
+async fn the_fallback_playlist_leaves_out_banned_songs() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), None);
+    let id = pid("X");
+    a.e.edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Fallback(id.clone())))
+        .unwrap();
+    a.e.remember(&tracks(&["X1", "X2"]));
+    a.e.block_track(&track("X1").id).unwrap();
+    a.play(&["a"]).await;
+    a.song_ends().await;
+    assert_eq!(a.titles(), ["a", "X2"]);
+
+    // One banned once it is waiting there leaves too.
+    a.e.library()
+        .unblock(a.e.library().blocks().unwrap()[0].id)
+        .unwrap();
+    a.play(&["b"]).await;
+    a.song_ends().await;
+    assert_eq!(a.titles(), ["b", "X1", "X2"]);
+    a.e.block_track(&track("X2").id).unwrap();
+    assert_eq!(a.titles(), ["b", "X1"]);
+    // A playlist the listener plays is theirs.
+    a.e.link_playlist(&id).await.unwrap();
+    a.song_ends().await;
+    assert_eq!(a.titles(), ["b", "X1", "X1", "X2"]);
+}
+
+#[tokio::test]
+async fn a_ban_during_a_moment_reaches_the_queue_from_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), None);
+    a.e.edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Radio))
+        .unwrap();
+    a.play(&["a"]).await;
+    a.until("radio", |a| a.titles().len() == 4).await;
+    a.e.start_moment_from_songs(&[track("x").id]).await.unwrap();
+    a.e.block_track(&track("r2").id).unwrap();
+    a.e.stop_moment().unwrap();
+    let after = a.titles();
+    assert!(after.contains(&"r3".into()), "{after:?}");
+    assert!(!after.contains(&"r2".into()), "{after:?}");
+}
+
+#[tokio::test]
+async fn radio_plays_fewer_songs_by_disliked_artists() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = open(dir.path(), None);
+    a.e.edit_queue(|q| q.set_end_behaviour(None, EndBehaviour::Radio))
+        .unwrap();
+    // Each radio song's artist is disliked for another song. About half of them stay out,
+    // the same ones all day.
+    for r in ["r1", "r2", "r3"] {
+        let other = upload(&format!("other-{r}"), "Other", &track(r));
+        a.e.library().dislike(&other).unwrap();
+    }
+    a.play(&["a"]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let first = a.titles();
+    a.play(&["a"]).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(a.titles(), first);
+    // Not when they like more by the artist than they dislike.
+    for r in ["r1", "r2", "r3"] {
+        let liked = upload(&format!("liked-{r}"), "Liked", &track(r));
+        a.e.library().like(&liked).unwrap();
+    }
+    a.play(&["a"]).await;
+    a.until("all of radio", |a| a.titles().len() == 4).await;
 }
 
 #[tokio::test]

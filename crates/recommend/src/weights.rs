@@ -9,6 +9,12 @@ pub const LIKED_SONG: f64 = 1.0;
 pub const PLAYED_SONG: f64 = 0.5;
 /// How much a dislike says against its artists.
 pub const DISLIKED_SONG: f64 = 1.0;
+/// A disliked song isn't suggested for this many days, and after that only one day in so
+/// many.
+pub const DISLIKED_REST_DAYS: u64 = 7;
+pub const DISLIKED_ONE_DAY_IN: u64 = 5;
+/// In radio, one in so many songs is left out if its artists are disliked more than liked.
+pub const DISLIKED_ARTIST_SKIP: u64 = 2;
 /// A play counts half as much after this many days.
 pub const PLAY_HALF_LIFE_DAYS: f64 = 30.0;
 

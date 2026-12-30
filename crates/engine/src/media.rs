@@ -30,6 +30,21 @@ pub enum HandleRole {
     Preview,
 }
 
+/// What a role plays from the cache.
+#[derive(Clone)]
+enum Held {
+    /// A proxy handle, by its token.
+    Handle(String),
+    /// A complete copy the player reads by itself.
+    Copy(PathBuf),
+}
+
+/// Kept bytes behind a song that plays.
+pub(crate) enum Kept {
+    Asset(Arc<Asset>),
+    Copy(PathBuf),
+}
+
 pub(crate) struct Media {
     dir: PathBuf,
     proxy: OnceCell<Proxy>,
@@ -37,7 +52,7 @@ pub(crate) struct Media {
     /// One open at a time per asset, so playback and a preload of the same track
     /// share one asset instead of racing over its files.
     opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    handles: Mutex<HashMap<HandleRole, String>>,
+    held: Mutex<HashMap<HandleRole, Held>>,
     /// Most bytes the stream cache may hold (audit M9).
     limit: std::sync::atomic::AtomicU64,
     /// Set while a prune runs, so opens don't stack them up.
@@ -87,7 +102,7 @@ impl Media {
             proxy: OnceCell::new(),
             assets: Mutex::new(HashMap::new()),
             opening: Mutex::new(HashMap::new()),
-            handles: Mutex::new(HashMap::new()),
+            held: Mutex::new(HashMap::new()),
             limit: std::sync::atomic::AtomicU64::new(DEFAULT_CACHE_LIMIT),
             pruning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -209,7 +224,9 @@ impl Media {
             first: Mutex::new(Some(stream)),
         });
         let dir = cfg.dir.clone();
-        let asset = Asset::open(cfg, source).await.map_err(cache_error)?;
+        let asset = Asset::open(cfg, source)
+            .await
+            .map_err(|e| cache_error(&e))?;
         music_cache::touch(&dir, &id);
         {
             let mut assets = lock(&self.assets);
@@ -221,10 +238,62 @@ impl Media {
     }
 
     /// Why the last stream broke, if that was within the last minute.
-    pub(crate) fn recent_problem(&self) -> Option<String> {
+    pub(crate) fn recent_problem(&self) -> Option<Arc<CacheError>> {
         self.proxy
             .get()?
             .recent_problem(std::time::Duration::from_secs(60))
+    }
+
+    /// The kept bytes behind what `role` plays, if it comes from the cache.
+    pub(crate) fn served(&self, role: HandleRole) -> Option<Kept> {
+        let held = lock(&self.held).get(&role).cloned()?;
+        Some(match held {
+            Held::Handle(token) => Kept::Asset(self.proxy.get()?.asset(&token)?),
+            Held::Copy(path) => Kept::Copy(path),
+        })
+    }
+
+    /// Whether the current song is `track` and plays from a complete copy that is still
+    /// there, so without a network.
+    pub(crate) fn plays_copy_of(&self, track: &TrackId) -> bool {
+        let Some(Kept::Copy(path)) = self.served(HandleRole::Current) else {
+            return false;
+        };
+        path.file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with(&hex(&format!("{track}|"))))
+            && path.is_file()
+    }
+
+    /// Drops kept bytes the player can't make sense of, so they are fetched again.
+    pub(crate) async fn throw_away(&self, kept: Kept) -> Result<()> {
+        let asset = match kept {
+            Kept::Asset(a) => a,
+            Kept::Copy(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let id = name.split('.').next().unwrap_or_default().to_owned();
+                let gate = Gate::new(&self.opening, &id);
+                let _open = gate.lock.lock().await;
+                // Something else, such as Save, may have it open.
+                let open = lock(&self.assets).get(&id).and_then(Weak::upgrade);
+                match open {
+                    Some(a) => a,
+                    None => {
+                        let (dir, id) = (self.dir.clone(), id.clone());
+                        let gone =
+                            tokio::task::spawn_blocking(move || music_cache::discard(&dir, &id))
+                                .await
+                                .map_err(|e| Error::internal(e.to_string()))?
+                                .map_err(|e| Error::internal(e.to_string()))?;
+                        return if gone {
+                            Ok(())
+                        } else {
+                            Err(Error::internal("the file is in use"))
+                        };
+                    }
+                }
+            }
+        };
+        asset.start_over().await.map_err(|e| cache_error(&e))
     }
 
     /// Registers `asset` for `role`, revoking whatever held that role before.
@@ -237,33 +306,56 @@ impl Media {
         let handle = proxy
             .register(asset)
             .map_err(|e| Error::internal(e.to_string()))?;
-        if let Some(old) = lock(&self.handles).insert(role, handle.token) {
-            proxy.revoke(&old);
+        if role == HandleRole::Current {
+            // What broke the stream before says nothing about this one.
+            proxy.forget_problem();
         }
+        let old = lock(&self.held).insert(role, Held::Handle(handle.token));
+        self.revoke(old);
         Ok(handle.url)
     }
 
-    /// Moves the handle held for `from` to `to` (the player moved on to the
+    /// `role` plays a complete copy at `path` from now on, or without one something that
+    /// isn't in the cache.
+    pub(crate) fn serve_file(&self, role: HandleRole, path: Option<PathBuf>) {
+        if role == HandleRole::Current
+            && let Some(proxy) = self.proxy.get()
+        {
+            proxy.forget_problem();
+        }
+        let old = {
+            let mut h = lock(&self.held);
+            match path {
+                Some(p) => h.insert(role, Held::Copy(p)),
+                None => h.remove(&role),
+            }
+        };
+        self.revoke(old);
+    }
+
+    fn revoke(&self, held: Option<Held>) {
+        if let (Some(Held::Handle(token)), Some(proxy)) = (held, self.proxy.get()) {
+            proxy.revoke(&token);
+        }
+    }
+
+    /// Moves what is held for `from` to `to` (the player moved on to the
     /// preloaded track by itself), revoking whatever `to` held.
     pub(crate) fn promote(&self, from: HandleRole, to: HandleRole) {
         let old = {
-            let mut h = lock(&self.handles);
+            let mut h = lock(&self.held);
             match h.remove(&from) {
                 Some(t) => h.insert(to, t),
                 None => h.remove(&to),
             }
         };
-        if let (Some(t), Some(p)) = (old, self.proxy.get()) {
-            p.revoke(&t);
-        }
+        self.revoke(old);
     }
 
-    /// Revokes the handle held for `role`, if any.
+    /// Revokes what is held for `role`, if anything.
     pub(crate) fn release(&self, role: HandleRole) {
-        let token = lock(&self.handles).remove(&role);
-        if let (Some(t), Some(p)) = (token, self.proxy.get()) {
-            p.revoke(&t);
-        }
+        let old = lock(&self.held).remove(&role);
+        self.revoke(old);
     }
 }
 
@@ -296,6 +388,9 @@ impl Source for ResolverSource {
                         Error::Unavailable { .. }
                         | Error::NotFound { .. }
                         | Error::AuthRequired => FetchError::Denied(0),
+                        Error::RateLimited { retry_after_ms } => FetchError::RateLimited {
+                            retry_after: retry_after_ms.map(std::time::Duration::from_millis),
+                        },
                         other => FetchError::Network(other.to_string()),
                     })?
             }
@@ -361,19 +456,26 @@ fn mime(c: Container, codec: AudioCodec) -> &'static str {
     }
 }
 
-pub(crate) fn cache_error(e: CacheError) -> Error {
+pub(crate) fn cache_error(e: &CacheError) -> Error {
     match e {
-        CacheError::Fetch(FetchError::Network(m)) => Error::Network { message: m },
+        CacheError::Fetch(FetchError::Network(m)) => Error::Network { message: m.clone() },
+        CacheError::Fetch(FetchError::RateLimited { retry_after }) => Error::RateLimited {
+            retry_after_ms: retry_after.map(|d| d.as_millis() as u64),
+        },
         CacheError::Fetch(FetchError::Expired)
         | CacheError::Denied
         | CacheError::Fetch(FetchError::Denied(_)) => Error::Unavailable {
             reason: UnavailableReason::Other,
         },
-        CacheError::Fetch(FetchError::Protocol(m)) | CacheError::Verify(m) => Error::internal(m),
+        CacheError::Fetch(FetchError::Protocol(m)) | CacheError::Verify(m) => {
+            Error::internal(m.clone())
+        }
         CacheError::IdentityChanged => Error::Network {
             message: "the source changed; the download restarts".into(),
         },
         CacheError::OutOfRange => Error::invalid("read past end of file"),
-        CacheError::Io(e) => e.into(),
+        CacheError::Io(e) => Error::Io {
+            message: e.to_string(),
+        },
     }
 }

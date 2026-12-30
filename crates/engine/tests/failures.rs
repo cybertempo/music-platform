@@ -283,33 +283,6 @@ async fn a_file_shorter_than_it_says_still_ends() {
     assert_eq!(loads(&mut cmds), ids, "tried once more, then moved on");
 }
 
-#[tokio::test(start_paused = true)]
-async fn problems_are_noted_without_saying_which_song() {
-    let dir = tempfile::tempdir().unwrap();
-    let (engine, _cmds, _) = setup_in(dir.path().into());
-    let ids = engine.enqueue(vec![track("dQw4w9WgXcQ")]);
-    engine.play_entry(ids[0], 0).await.unwrap();
-    engine.on_player_event(at(ids[0], 83_000)).await.unwrap();
-    let message = "Failed to open http://127.0.0.1:4000/dQw4w9WgXcQ?key=secret [mobile data]";
-    engine
-        .on_player_event(broken(ids[0], message))
-        .await
-        .unwrap();
-
-    let noted = std::fs::read_to_string(dir.path().join("crash/playback.txt")).unwrap();
-    let what: Vec<_> = noted
-        .lines()
-        .map(|l| l.split_once(' ').unwrap().1)
-        .collect();
-    assert_eq!(
-        what,
-        [
-            "Network at 1:23: Failed to open <link> [mobile data]",
-            "loaded again"
-        ]
-    );
-}
-
 /// Seen with a real mpv: a stream cut off for good is reported as the song's end.
 #[tokio::test(start_paused = true)]
 async fn a_stream_cut_off_early_is_not_the_end_of_the_song() {

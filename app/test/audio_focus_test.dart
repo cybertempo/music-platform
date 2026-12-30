@@ -11,14 +11,19 @@ class FakeEvents implements FocusEvents {
   final noisy = StreamController<void>.broadcast();
   final inter = StreamController<AudioInterruptionEvent>.broadcast();
   final active = <bool>[];
+
+  /// Whether each request was for a test.
+  final tests = <bool>[];
+  bool refuse = false;
   @override
   Stream<void> get becomingNoisy => noisy.stream;
   @override
   Stream<AudioInterruptionEvent> get interruptions => inter.stream;
   @override
-  Future<bool> setActive(bool on) async {
+  Future<bool> setActive(bool on, {bool test = false}) async {
     active.add(on);
-    return true;
+    if (on) tests.add(test);
+    return !(on && refuse);
   }
 }
 

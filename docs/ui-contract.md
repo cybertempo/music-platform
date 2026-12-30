@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.15, 2026-12-30. Changes to this file go through a pull request and bump the version.
+Status: draft v0.17, 2026-12-30. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -69,11 +69,12 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | Stream | Contents |
 | --- | --- |
 | `playback` | status (idle, loading, buffering, playing, paused, ended, error), current entry ID, track, position ms + sampled-at time, duration ms, volume (0–100, app volume only), output route name, error code |
+| `playbackTrouble` | the song that broke and what the app is doing about it, or null: state (reconnecting, waiting for a connection, waiting for the provider, failed), attempt of attempts, next try at, error code, title and detail ready to show, actions that help (retry, skip, rescan, details), report ID |
 | `queue` | revision, entries (entry ID, track, origin: manual, radio, linked, fallback; pinned flag; recommendation reason if any: reason code, short text, source, algorithm version), current index, repeat (off, one, all, count N), shuffle (off, tracks, albums), end behaviour (stop, continue radio, play fallback playlist + its playlist ID), temporary flag (true while "Play temporarily" holds the previous queue), point (the entry the queue stops after or loops up to, if any), linked playlists that play after it, in order (link ID, playlist ID, title, artwork, track count if known) |
 | `outputs` | available outputs (ID, name, kind: speaker, headphones, Bluetooth, USB, HDMI, cast receiver), selected output, per-output EQ profile name |
 | `playbackModes` | crossfade seconds (0 = off), gapless same-album on/off, loudness normalisation on/off, hold-to-preview available, and per effect (crossfade, Lift, Pulse, EQ, normalisation) whether this backend and output support it, with a reason when not (M4 effects: `unsupported` until M4) |
 | `linkedTracks` | rules: rule ID, track A, track B (B always follows A); rejected cycles come back as `invalid` |
-| `notices` | short-lived messages with an optional Undo: notice ID, kind (info, undo, warning, error), text code, related IDs, expires-at |
+| `notices` | short-lived messages with an optional Undo: notice ID, kind (info, undo, warning, error), text code, related IDs, expires-at. A song passed over because it can't play is a warning that names it, with its track ID as the related ID |
 
 ### Discovery and search
 
@@ -101,6 +102,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | Stream | Contents |
 | --- | --- |
 | `dislikedTracks` | track IDs the listener disliked |
+| `bannedSongs` | the songs the listener banned, newest first: track, block ID (for `unblock`), banned at. A song whose details can't be loaded is listed with a stand-in title, so it can still be unbanned |
 | `library` | playlists, folders (ID, name, parent, children), Listen Later, tags (ID, name, count), liked songs, local files, server libraries |
 | `history` | paged listening log: event ID, track, played at, played ms, manual or automatic, device; not written in private mode or while a moment is on (M1) |
 | `localFolders` | folders added by the user: folder ID, display label, track count, last scan, scanning flag + progress, errors (M1) |
@@ -142,7 +144,8 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `autoEqResults` | replaced by `tuningChoices` in v0.8; stays `unsupported` |
 | `tuning` | the selected output's headphone tuning: noise-cancelling mode (normal, noise cancelling, transparency), enabled, comparing (the original is playing, equally loud), the saved tuning for this mode (estimate or measured, device, target or the listener's own sound, who measured them, difference in dB before and after, bass limited), modes that have one, the running listening test (round, rounds, what to listen for, side playing), whether the last test was applied, whether the listener's own sound is known, whether this output is marked as a speaker |
 | `tuningChoices` | search text, matching headphones (name, form, who measured it), guesses for the connected output, headphones worth imitating (name, expected difference before and after, bass limited), loading |
-| `hearing` | the hearing check (not a medical test): saved, helping the weaker ear, the running check (step of steps, which ear), how the last one ended (changes the sound or not, large difference between the ears, or the problem: volume too loud, too quiet, guessing) |
+| `hearing` | the hearing check (not a medical test): saved, helping the weaker ear, the running check (step of steps, which ear, which beep of this step, overall progress that grows with every answer, whether the beeps are playing now), the step before it where the listener sets the phone's own volume (and whether that is because it changed during the check), the phone's volume, how the last one ended (changes the sound or not, large difference between the ears, or the problem: volume too loud, too quiet, guessing) |
+| `testInterrupted` | a call, an alarm, another app or unplugged headphones stopped the running listening test or hearing check. It keeps its place and rejects answers until the listener goes on: `resume` for the listening test, `replayHearingBeep` for the hearing check |
 | `loudness` | estimated listening level: warnings on, limit in dB, level now, share of a week's safe listening used, the warning to show (too loud, week used up). Always an estimate: never call a level safe |
 | `lyrics(trackId)` | none, plain text, or synced lines (start ms, text, optional second line for romanization or translation); source label; offset ms |
 
@@ -170,7 +173,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | --- | --- |
 | `sources` | per source: browsing up/down, audio up/down, reason when down (offline, rate limited, `blocked_by_provider`: the provider is asking this network to prove it isn't a bot, extractor outdated, server unreachable), retry-after if known, short status message, and whether saved, local and Navidrome music still play (they do) |
 | `session` | private mode on/off and which outside requests still happen, mix ratio (familiar %), sleep timer (remaining, mode, fade-out) |
-| `connectivity` | online, offline, or limited (network up but a source unreachable); last change time |
+| `connectivity` | online, offline (the device certainly has no network; unknown counts as online), or limited (network up but a source unreachable); last change time |
 | `settings` | script display (original, original + romanized, romanized), translation language, crash reports (opt-in, off by default), scrobbling summary, Discord status (desktop, later), startup behaviour, language of the app |
 | `scrobbling` | services (Last.fm, ListenBrainz): connected, on/off (off by default), pending count; nothing queued in private mode (M2b) |
 | `appUpdate` | current version, channel (beta, stable), available version + notes, state (up to date, available, downloading, ready, failed + reason) |
@@ -180,12 +183,14 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | `plugins` | compiled modules: module ID, name, kind (source, recipe, filter), version, declared capabilities, on/off |
 | `backups` | last export (time, label), restore state (idle, reading, needs credentials for servers, done, failed + reason) (M2b) |
 | `diagnostics` | per device and source: status checks with pass/fail and redacted detail (after core passes) |
+| `reports` | the Diagnostics page: reports, newest first (report ID, category crash, playback, recovered or problem, when, how often, title, summary, facts, timeline, technical facts, crash trace), system information, space used and allowed. Never holds sign-in data, stream links, cookies or file names, and is never sent anywhere |
 | `uiPrefs` | key-value store owned by the UI (skin, layout, bottom-bar order, panel sizes); the engine stores but never reads it |
 
 `TrackView`: track ID, title, romanized title (optional), artists (each: artist ID, name, romanized name optional), album (album ID optional, title), artwork handle, duration ms,
 source label, version label, availability (available, offline only, unavailable + reason), offline state,
 liked (true/false), in Listen Later (from M2a). A like shows on every open page that lists the song, also when it isn't
-in the queue. Commands that take a track ID (`playNext`, `addToQueue`, `like`, `dislike`, `addToPlaylist`, `blockTrack`)
+in the queue. It counts for every upload of the same recording (YouTube Music lists many songs more than once), and `unlike` works from
+any of them; the library lists the song once. A live take, remix or cover is a song of its own. Commands that take a track ID (`playNext`, `addToQueue`, `like`, `dislike`, `addToPlaylist`, `blockTrack`)
 work for any song shown, played or not; in an empty queue the first added song waits, paused, for Play.
 
 ## Commands
@@ -216,7 +221,7 @@ work for any song shown, played or not; in an empty queue the first added song w
 | Cadence and intervals (M4) | `setCadence(off or match, spm?, source manual or sensor)`, `setTempoMultiplier(half, normal, double)`, `saveIntervalSchedule(schedule)`, `deleteIntervalSchedule(id)`, `startIntervals(scheduleId)`, `stopIntervals`, `planWorkoutQueue(scheduleId)` |
 | EQ | `setEq(enabled)`, `selectEqPreset(name)` (also turns the equalizer on), `setEqBand(index, gainDb)` (also turns it on and starts `Custom` from the current curve), `saveCustomEq` (keeps the current curve as `Custom`), `setPreamp(db)`, `setAutoHeadroom(on)`, `setEqBypass(on)` (the original at the same loudness, for comparing; ends when the curve or output changes), `assignEqToOutput(outputId, profile)` (the selected output gets its own curve, and later changes stay with it; an empty profile returns it to the shared curve), `searchAutoEq` and `applyAutoEq` (replaced by Tuning in v0.8) |
 | Tuning | `searchHeadphones(query)` (empty: loads the guesses; send it when the page opens), `loadTuningSuggestions(device?, form)`, `applyTuning(device?, target?, mine)` (`mine`: the listener's own sound), `setTuningEnabled(on)`, `setTuningMode(mode)`, `compareTuning(original)`, `removeTuning`, `startTuningTest`, `playTuningTestSide(a, b)`, `answerTuningTest(a, b, same)`, `undoTuningTestAnswer`, `cancelTuningTest`, `setTuningSpeaker(speaker)` |
-| Hearing check | `startHearingCheck` (pauses the music and plays the first beep), `answerHearingCheck(heard)` (plays the next), `replayHearingBeep`, `cancelHearingCheck`, `setHearingHelp(on)`, `removeHearingCheck` |
+| Hearing check | `startHearingCheck` (pauses the music and plays the volume test beep), `answerHearingCheck(heard)` (plays the next; while the volume is set, `true` means it is right), `replayHearingBeep`, `cancelHearingCheck`, `setHearingHelp(on)`, `removeHearingCheck` |
 | Loudness | `setLoudnessWarnings(on, limitDb)` (75 to 100), `dismissLoudnessWarning` |
 | Taste | `setTasteLanguages(codes)`, `loadTasteArtists`, `searchTasteArtists(query)` (empty: back to the suggestions), `setTasteArtist(artistId, on)`, `finishTasteSetup` (answers when the new home rows are there), `skipTasteSetup`. Every tap is saved at once |
 | Moment mode | `startMoment(text)`, `startMomentFromSongs(trackIds)` (empty: the next song played is the first pick), `stopMoment`, `previewMoment(text)`. A rejected start leaves the music and the mode as they were. While it follows picks, `play` and `playCollection` play only the chosen song, then similar ones |
@@ -229,7 +234,7 @@ work for any song shown, played or not; in an empty queue the first added song w
 | Devices (M5) | `startPairing`, `confirmPairing(code)`, `revokeDevice(deviceId)`, `controlDevice(deviceId or this)`, `handoff(deviceId)`, `castTo(receiverId)`, `stopCasting` |
 | Settings | `setScriptDisplay(mode)`, `setTranslationLanguage(code)`, `setCrashReports(on)`, `setAppLanguage(code)`, `setFeature(id, on)`, `setPluginEnabled(moduleId, on)`, `setUpdateChannel(beta, stable)`, `checkForUpdate`, `openUpdate`, `updateHelpers` (desktop), `openSystemSetting(batteryOptimisation, notifications, localFiles)` |
 | Backup (M2b) | `exportBackup()` (shell opens the save dialog), `restoreBackup()` (shell opens the picker; server passwords are asked again, never copied) |
-| Diagnostics | `runDiagnostics`, `exportDiagnostics()` (redacted; shell opens the save dialog) |
+| Diagnostics | `runDiagnostics` (send it when the page opens), `exportDiagnostics()` (redacted; copied on a phone, saved on a computer), `copyReport(reportId?)`, `exportReport(reportId?, text or json)` (shell opens the save dialog), `clearReports`, `setReportLimit(bytes)` |
 | Window (desktop) | `setWindowMode(normal, compact, alwaysOnTop)` |
 | UI prefs | `setUiPref(key, value)`, `removeUiPref(key)` |
 
@@ -258,11 +263,16 @@ before its turn a playlist's songs join `entries` (origin `manual`) and it leave
 loaded, for example offline, stays linked and is tried again; one that is empty or gone is dropped with a notice.
 `clearQueue` drops the links too.
 
-**Dislike.** The song is never suggested again and its artists are suggested less. `blockTrack` ("Don't recommend") only
-does the first. Both take upcoming suggestions of the song out of the queue; songs the listener queued stay. A like takes
-back a dislike and the other way round. While a moment is on, a dislike counts only in that moment: `dislikedTracks` holds
-the song until the moment ends or another starts, its artists aren't affected, and a like stays. Likes and `blockTrack`
-count for good, also in a moment.
+**Dislike and Ban.** *Dislike* (`dislike`) means "less like this": the song stays out of the suggestions for a week, after
+that it can come up about one day in five, and other songs by its artists come up less often. *Ban* (`blockTrack`, in the
+app "Ban", "Unban" and "Banned songs") means never: the app doesn't pick the song by itself anywhere (radio, the fallback
+playlist, Home, moments) until `unblock`, and its artists aren't affected. Both also cover other uploads and versions of the
+song that the engine recognises by recording code, or by title and artist; banning a remix or live take covers only that
+take, and a song the listener likes is never left out for resembling another. Both take the song out of the upcoming
+suggestions and the Home picks at once. What the listener plays or queues, their playlists and "Liked songs" aren't
+filtered. A like takes back a dislike and the other way round, but not a ban. While a moment is on, a dislike counts only
+in that moment, for as long as it lasts: `dislikedTracks` holds the song until the moment ends or another starts, its
+artists aren't affected, and a like stays. Likes and bans count for good, also in a moment.
 
 **Moment and the queue.** A moment plays from a queue of its own, with repeat and shuffle off. The first pick, or the
 start of a typed moment, sets the listener's queue aside, and songs added while waiting for that pick play after it. When
@@ -352,7 +362,7 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | First-launch setup (languages, artists) and picks on home | M2b | `taste`, `home` | Taste, `setMixRatio` |
 | Moment mode (typed or from picked songs) | M3 | `moment`, `home` (`me:moment` in place of `me:mix`), `queue` (reason `moment`) | Moment mode |
 | Recommender reasons and controls | M3 | `queue` (reasons), `recommendation`, `feedbackLog` | Recommendations, Feedback |
-| Blocks (automatic suggestions only) | M3 | `blocks` | `blockArtist`, `blockTrack`, `unblock` |
+| Blocks (automatic suggestions only) | M3 | `blocks`, `bannedSongs` (M1) | `blockArtist`, `blockTrack`, `unblock` |
 | Passage marks (pulse regions, favourites) | M3 | `passages`, `waveform`, `waveformDetail` | Passages |
 | Other history importers (Spotify, Apple, Last.fm) | M3 | `historyImports` | `startHistoryImport` |
 | Crossfade | M4 | `playbackModes` | `setCrossfade` |
@@ -366,7 +376,8 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Handoff | M5 | `handoff` | `handoff` |
 | Casting to known receivers | M5 | `devices`, `outputs` | `castTo`, `stopCasting` |
 | Sync status and history sync | M5 | `sync` | `setHistorySync` |
-| Diagnostics with redacted export | after core | `diagnostics` | Diagnostics |
+| Diagnostics with redacted export | M2b | `diagnostics`, `reports` | Diagnostics |
+| Recovery of a song that broke, by cause | M2b | `playbackTrouble`, `connectivity` | `resume` (try now), `next`, `rescanLocalFolder` |
 | Discord status (desktop) | later | `settings` | added with its row update |
 | Customizable bottom bar | later | `uiPrefs` | UI prefs (UI-only) |
 | Synchronized rooms, optional hub | later | reserved: `rooms`, `servers` kind hub | added before its milestone |

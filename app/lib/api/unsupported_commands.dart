@@ -1297,6 +1297,28 @@ class UnsupportedCommands implements Commands {
       unsupported;
 
   @override
+  Future<Reply> copyReport({
+    required String commandId,
+    String? reportId,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> exportReport({
+    required String commandId,
+    required ReportFormat format,
+    String? reportId,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> clearReports({required String commandId}) async => unsupported;
+
+  @override
+  Future<Reply> setReportLimit({
+    required String commandId,
+    required int bytes,
+  }) async => unsupported;
+
+  @override
   Future<Reply> setWindowMode({
     required String commandId,
     required String mode,

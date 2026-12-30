@@ -86,6 +86,20 @@ pub fn prune(dir: &Path, limit_bytes: u64, keep: &HashSet<String>) -> std::io::R
     Ok(report)
 }
 
+/// Removes asset `id`. False if it is open; [`crate::Asset::start_over`] is for that.
+pub fn discard(dir: &Path, id: &str) -> std::io::Result<bool> {
+    let prefix = format!("{id}.");
+    let removed = open_files::unless_open(dir, id, || {
+        for entry in std::fs::read_dir(dir)?.flatten() {
+            if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    });
+    removed.transpose().map(|r| r.is_some())
+}
+
 /// Marks every file of asset `id` as just used, so [`prune`] keeps it longest.
 /// Reading a file doesn't change its modified time, so the engine calls this
 /// whenever it opens an asset.

@@ -451,6 +451,37 @@ async fn home_puts_personal_shelves_first_and_isolates_failures() {
 }
 
 #[tokio::test]
+async fn home_never_shows_banned_songs() {
+    let (e, _c) = engine();
+    for t in ["heard", "banned"] {
+        e.library().like(&track("good", t)).unwrap();
+        e.library()
+            .record_listen(&music_library::ListenEvent {
+                track: id(&format!("good:{t}")),
+                played_at: 1,
+                played_ms: 60_000,
+                manual: true,
+                device: "x".into(),
+            })
+            .unwrap();
+    }
+    e.block_track(&id("good:banned")).unwrap();
+    e.block_track(&id("good:hit")).unwrap();
+    let row = |h: &music_engine::HomeView, id: &str| -> Option<Vec<String>> {
+        let s = h.shelves.iter().find(|s| s.id == id)?;
+        let songs = s.items.iter().map(|i| match i {
+            SearchItem::Track(t) => t.title.clone(),
+            _ => panic!(),
+        });
+        Some(songs.collect())
+    };
+    let h = e.home().await;
+    assert_eq!(row(&h, "me:recent").unwrap(), ["heard"]);
+    assert_eq!(row(&h, "good:top"), None, "nothing left in the row");
+    assert_eq!(row(&h, "me:liked").unwrap().len(), 2, "their own list");
+}
+
+#[tokio::test]
 async fn thirty_seconds_of_play_counts_as_a_listen_once() {
     let (e, mut c) = engine();
     e.play_tracks(&[id("good:a")], 0).await.unwrap();
@@ -539,4 +570,40 @@ async fn the_tapped_place_plays_even_if_its_song_is_there_twice() {
     e.play_tracks(&ids, 2).await.unwrap();
     let q = e.queue_snapshot();
     assert_eq!(q.current, Some(q.entries[0].id));
+}
+
+#[tokio::test]
+async fn a_file_on_the_device_shares_the_like_of_its_song() {
+    let (e, _c) = engine();
+    let by = |mut t: Track| {
+        t.artists = vec![ArtistRef {
+            id: None,
+            name: "Drake".into(),
+        }];
+        t
+    };
+    // Known to the app only through its source, as a song in the music folders is.
+    let file = id("good:file");
+    let streamed = Track {
+        title: "file".into(),
+        ..by(track("down", "stream"))
+    };
+    e.library().like(&streamed).unwrap();
+    assert!(
+        e.liked_among(std::slice::from_ref(&file))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    e.remember(&[by(track("good", "file"))]);
+    let shown = [file.clone(), id("good:other"), id("gone:x")];
+    let liked = e.liked_among(&shown).await.unwrap();
+    assert_eq!(liked, shown[..1]);
+    e.unlike(&file).await.unwrap();
+    assert!(e.library().liked().unwrap().is_empty());
+
+    // Liked itself, and never played.
+    e.like(&id("good:own")).await.unwrap();
+    let own = [id("good:own")];
+    assert_eq!(e.liked_among(&own).await.unwrap(), own);
 }

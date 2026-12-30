@@ -225,13 +225,14 @@ impl Queue {
 
     // ---- suggestions the listener turned down --------------------------------------
 
-    /// Removes upcoming radio picks that `unwanted` matches. What the listener queued or
+    /// Removes upcoming songs that the queue went on with by itself (radio, the fallback
+    /// playlist) and that `unwanted` matches. What the listener queued or
     /// pinned stays, and so does the entry that is playing.
     pub fn drop_suggestions(&mut self, unwanted: impl Fn(&Track) -> bool) {
         let next = self.current_index().map_or(0, |i| i + 1);
         let drop: Vec<QueueEntryId> = self.entries[next..]
             .iter()
-            .filter(|e| e.origin == EntryOrigin::Radio && !e.pinned && unwanted(&e.track))
+            .filter(|e| e.origin.is_automatic() && !e.pinned && unwanted(&e.track))
             .map(|e| e.id)
             .collect();
         if !drop.is_empty() {

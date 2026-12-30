@@ -29,7 +29,7 @@ class BackendDuration extends BackendEvent {
 }
 
 class BackendError extends BackendEvent {
-  const BackendError(this.message, {this.forbidden = false, this.network = false});
+  const BackendError(this.message, {this.forbidden = false, this.network = false, this.unreadable = false});
   final String message;
 
   /// HTTP 403/410: the stream URL expired or was rejected.
@@ -37,6 +37,9 @@ class BackendError extends BackendEvent {
 
   /// The stream couldn't be reached.
   final bool network;
+
+  /// It arrived, but isn't audio the player knows.
+  final bool unreadable;
 }
 
 abstract interface class PlayerBackend {

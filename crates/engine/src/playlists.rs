@@ -275,15 +275,16 @@ impl Engine {
 // ---- what not to suggest ----------------------------------------------------------------
 
 impl Engine {
-    /// Never suggests this song again. Upcoming suggestions of it leave the queue.
+    /// Never suggests this song again, in any version. Upcoming suggestions of it leave the queue.
     pub fn block_track(&self, id: &TrackId) -> Result<BlockId> {
         let block = self.library().block(BlockTarget::Track(id.clone()))?;
         self.drop_unwanted();
         Ok(block)
     }
 
-    /// Like blocking, and it counts against the song's artists in what is suggested. While
-    /// a moment is on it counts only in that moment, and nothing about it is kept after.
+    /// Suggests this song and its artists less often. It leaves the upcoming suggestions,
+    /// and stays out of them for some days. While a moment is on it counts only in that
+    /// moment, for as long as that lasts, and nothing about it is kept after.
     pub async fn dislike(&self, id: &TrackId) -> Result<()> {
         if !self.has(Feature::Dislikes) {
             return Err(Error::unsupported("disliking songs"));
@@ -318,6 +319,41 @@ impl Engine {
         let t = self.track(id).await?;
         self.undislike_in_moment(id)?;
         self.library().like(&t)
+    }
+
+    /// Takes a like back, however the song was liked: also as another upload of the same
+    /// recording.
+    pub async fn unlike(&self, id: &TrackId) -> Result<()> {
+        if let Some(t) = self.known(id).await {
+            self.remember(&[t]);
+        }
+        self.library().unlike(id)
+    }
+
+    /// Those of `ids` that show as liked: liked themselves, or as another upload of the same
+    /// recording. Songs the app has no details of are left out.
+    pub async fn liked_among(&self, ids: &[TrackId]) -> Result<Vec<TrackId>> {
+        if self.library().liked()?.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut tracks = Vec::with_capacity(ids.len());
+        for id in ids {
+            tracks.extend(self.known(id).await);
+        }
+        self.library().liked_among(&tracks)
+    }
+
+    /// A track's details if they are on this device. Files in the music folders are only in
+    /// the library once they were played.
+    async fn known(&self, id: &TrackId) -> Option<Track> {
+        if let Ok(Some(t)) = self.library().track(id) {
+            return Some(t);
+        }
+        let source = self.inner.registry.source(id.source())?;
+        if source.capabilities().requires_network {
+            return None;
+        }
+        source.track(id).await.ok()
     }
 
     fn drop_unwanted(&self) {

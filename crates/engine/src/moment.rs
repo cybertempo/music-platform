@@ -477,7 +477,7 @@ impl Engine {
         if let Some(first) = first {
             // The mode is on either way: a song that won't play is announced by itself.
             if let Err(e) = self.play(first).await {
-                tracing::warn!(error = %e, "the moment's first song didn't play");
+                tracing::warn!(report = "step", error = %e, "the moment's first song didn't play");
             }
         }
         self.save_session();
@@ -527,7 +527,7 @@ impl Engine {
         } else if let Some(first) = first
             && let Err(e) = self.play(first).await
         {
-            tracing::warn!(error = %e, "the moment's first song didn't play");
+            tracing::warn!(report = "step", error = %e, "the moment's first song didn't play");
         }
         self.save_session();
         Ok(())
@@ -555,7 +555,10 @@ impl Engine {
 
     fn go_back(&self) -> Result<()> {
         let turn = self.inner.moment.turn.load(SeqCst);
-        let b = self.before().unwrap_or_default();
+        let mut b = self.before().unwrap_or_default();
+        // What was blocked during the moment is still in there.
+        let blocked = self.blocked();
+        b.queue.drop_suggestions(|t| blocked.blocks(t));
         let nothing_follows = self.edit_queue(|q| {
             self.inner.moment.swaps.fetch_add(1, SeqCst);
             Ok(q.go_back_to(b.queue, b.heard))
@@ -585,7 +588,12 @@ impl Engine {
             source: "music-recommend".into(),
             algorithm_version: ALGORITHM_VERSION,
         };
-        let picks = songs.into_iter().map(|t| (t, reason.clone())).collect();
+        // Blocked while these were loading.
+        let blocked = self.blocked();
+        let picks = (songs.into_iter())
+            .filter(|t| !blocked.blocks(t))
+            .map(|t| (t, reason.clone()))
+            .collect();
         self.edit_queue(|q| {
             if self.inner.moment.turn.load(SeqCst) == turn && q.plays_for_moment() {
                 q.clear_autoplay(None)?;

@@ -12,14 +12,19 @@
 
 mod dislikes;
 mod followed;
+mod likes;
+mod recordings;
 mod schema;
+mod versions;
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use music_core::{ArtistId, Error, PlaylistId, Result, Track, TrackId};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use recordings::Recordings;
 
 pub use followed::FollowedPlaylist;
 pub use schema::LATEST as SCHEMA_VERSION;
@@ -229,6 +234,8 @@ pub struct HistoryEntry {
 
 pub struct Library {
     conn: Mutex<Connection>,
+    /// The liked songs, until a like or their details change. Locked before `conn`.
+    liked: Mutex<Option<Arc<Recordings>>>,
     /// Makes new playlist IDs unique across this user's devices.
     device: String,
 }
@@ -266,6 +273,7 @@ impl Library {
         }
         Ok(Self {
             conn: Mutex::new(conn),
+            liked: Mutex::new(None),
             device: device.to_ascii_lowercase(),
         })
     }
@@ -296,59 +304,13 @@ impl Library {
                 put_track(tx, t)?;
             }
             Ok(())
-        })
+        })?;
+        self.liked_details_changed(tracks);
+        Ok(())
     }
 
     pub fn track(&self, id: &TrackId) -> Result<Option<Track>> {
         get_track(&self.conn(), id)
-    }
-
-    // ---- likes --------------------------------------------------------------------
-
-    pub fn like(&self, track: &Track) -> Result<()> {
-        self.write(|tx| {
-            put_track(tx, track)?;
-            tx.execute(
-                "INSERT OR IGNORE INTO likes (track_id, liked_at) VALUES (?1, ?2)",
-                params![track.id.to_string(), now_ms()],
-            )
-            .map_err(db)?;
-            tx.execute(
-                "DELETE FROM dislikes WHERE track_id = ?1",
-                [track.id.to_string()],
-            )
-            .map_err(db)?;
-            Ok(())
-        })
-    }
-
-    pub fn unlike(&self, id: &TrackId) -> Result<()> {
-        self.conn()
-            .execute("DELETE FROM likes WHERE track_id = ?1", [id.to_string()])
-            .map_err(db)?;
-        Ok(())
-    }
-
-    pub fn is_liked(&self, id: &TrackId) -> Result<bool> {
-        exists(
-            &self.conn(),
-            "SELECT 1 FROM likes WHERE track_id = ?1",
-            &id.to_string(),
-        )
-    }
-
-    /// Newest first.
-    pub fn liked(&self) -> Result<Vec<TrackId>> {
-        let conn = self.conn();
-        let mut st = conn
-            .prepare("SELECT track_id FROM likes ORDER BY liked_at DESC, rowid DESC")
-            .map_err(db)?;
-        let ids = st
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(db)?
-            .collect::<std::result::Result<Vec<_>, _>>()
-            .map_err(db)?;
-        ids.into_iter().map(|s| s.parse()).collect()
     }
 
     // ---- blocks (automatic suggestions only) ---------------------------------------
@@ -427,13 +389,13 @@ impl Library {
                 BlockTarget::Track(t) => f.tracks.insert(t),
             };
         }
-        Ok(f)
-    }
-
-    /// As [`Library::block_filter`], with the disliked songs.
-    pub fn block_and_dislike_filter(&self) -> Result<BlockFilter> {
-        let mut f = self.block_filter()?;
-        f.tracks.extend(self.disliked()?);
+        for id in &f.tracks {
+            if let Some(t) = self.track(id)? {
+                f.versions.add(&t);
+                f.unwanted.add(&t);
+            }
+        }
+        f.liked = self.liked_songs()?;
         Ok(f)
     }
 
@@ -613,6 +575,7 @@ impl Library {
             }
             Ok((out, bump(tx, id)?))
         })
+        .inspect(|_| self.liked_details_changed(tracks))
     }
 
     /// Removes entries (one copy each, even when a track appears twice) and returns
@@ -720,6 +683,7 @@ impl Library {
             put_pin(tx, &track.id, reason)?;
             Ok(before == 0)
         })
+        .inspect(|_| self.liked_details_changed(std::slice::from_ref(track)))
     }
 
     /// Drops one reason. Returns true when no pin is left, i.e. the download may go.
@@ -1123,20 +1087,37 @@ impl Library {
 pub struct BlockFilter {
     artists: std::collections::HashSet<ArtistId>,
     tracks: std::collections::HashSet<TrackId>,
+    /// The blocked songs, to recognise other uploads and versions of them.
+    versions: versions::Versions,
+    unwanted: Recordings,
+    /// A song the listener likes isn't blocked for resembling another.
+    liked: Arc<Recordings>,
 }
 
 impl BlockFilter {
     pub fn blocks(&self, t: &Track) -> bool {
         self.tracks.contains(&t.id)
+            || (self.versions.contain(t) && !self.keeps(t))
             || t.artists
                 .iter()
                 .filter_map(|a| a.id.as_ref())
                 .any(|a| self.artists.contains(a))
     }
 
-    /// For songs that are unwanted only for now, which the library doesn't store.
-    pub fn add_tracks(&mut self, ids: impl IntoIterator<Item = TrackId>) {
-        self.tracks.extend(ids);
+    /// Whether the listener's likes speak for `t`: they liked this very entry, or another
+    /// upload of the same recording while that recording isn't what is blocked.
+    fn keeps(&self, t: &Track) -> bool {
+        self.liked.has(&t.id) || (self.liked.contain(t) && !self.unwanted.contain(t))
+    }
+
+    /// For a song that is unwanted only for now. Without its details only this very entry
+    /// is recognised.
+    pub fn add_track(&mut self, id: TrackId, details: Option<&Track>) {
+        self.tracks.insert(id);
+        if let Some(t) = details {
+            self.versions.add(t);
+            self.unwanted.add(t);
+        }
     }
 
     pub fn blocks_artist(&self, id: &ArtistId) -> bool {

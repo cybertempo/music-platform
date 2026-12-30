@@ -56,18 +56,48 @@ class EngineCommands extends UnsupportedCommands {
 
   @override
   Future<Reply> runDiagnostics({required String commandId}) async {
-    if (api.crashEntries == null) return unsupported;
-    await api.refreshDiagnostics();
-    return const Ack();
+    final reporter = api.reporter;
+    if (api.crashEntries == null && reporter == null) return unsupported;
+    return _run(() async {
+      await reporter?.refresh();
+      await api.refreshDiagnostics();
+    });
   }
 
-  /// The crash report, redacted, handed to the listener to copy or save.
+  @override
+  Future<Reply> copyReport({
+    required String commandId,
+    String? reportId,
+  }) async => await api.reporter?.copy(reportId) ?? unsupported;
+
+  @override
+  Future<Reply> exportReport({
+    required String commandId,
+    required ReportFormat format,
+    String? reportId,
+  }) async => await api.reporter?.export(reportId, format) ?? unsupported;
+
+  @override
+  Future<Reply> clearReports({required String commandId}) async {
+    final r = await api.reporter?.clear() ?? unsupported;
+    await api.refreshDiagnostics();
+    return r;
+  }
+
+  @override
+  Future<Reply> setReportLimit({
+    required String commandId,
+    required int bytes,
+  }) async => await api.reporter?.setLimit(bytes) ?? unsupported;
+
+  /// The reports (without diagnostics: the crashes), redacted, handed to the listener to copy or save.
   @override
   Future<Reply> exportDiagnostics({required String commandId}) async {
     final export = api.exportText;
     if (api.crashEntries == null || export == null) return unsupported;
     try {
-      final text = crashReport(
+      final all = api.has('diagnostics') ? await api.reporter?.text() : null;
+      final text = all ?? crashReport(
         entries: await api.refreshDiagnostics(details: true),
         appVersion: api.appVersion,
         os: api.osLabel,
@@ -264,19 +294,47 @@ class EngineCommands extends UnsupportedCommands {
 
   @override
   Future<Reply> startTuningTest({required String commandId}) =>
-      _run(_e.tuningTestStart);
+      _test(_e.tuningTestStart);
+
+  /// Starts a headphone test with the phone's leave to play sound.
+  Future<Reply> _test(Future<void> Function() start) async {
+    if (!await _mayPlay()) return _noSound;
+    return _run(() async {
+      try {
+        await start();
+      } on Object {
+        if (!api.testing) await api.focus?.endTest();
+        rethrow;
+      }
+    });
+  }
+
+  Future<bool> _mayPlay() async => await api.focus?.beginTest() ?? true;
+
+  static const _noSound = Rejected(
+    ErrorCode.unavailable,
+    'the phone allows no sound now, for example during a call',
+  );
+  static const _isInterrupted = Rejected(
+    ErrorCode.invalid,
+    'the test was interrupted: go on with it first',
+  );
+
+  /// For an answer: what was asked about may not have been heard.
+  Future<Reply> _answer(FutureOr<void> Function() f) async =>
+      api.testInterrupted.current ? _isInterrupted : _run(f);
 
   @override
   Future<Reply> playTuningTestSide({
     required String commandId,
     required TuningSide side,
-  }) => _run(() => _e.tuningTestPlay(side == TuningSide.b));
+  }) => _answer(() => _e.tuningTestPlay(side == TuningSide.b));
 
   @override
   Future<Reply> answerTuningTest({
     required String commandId,
     required TuningAnswer answer,
-  }) => _run(
+  }) => _answer(
     () => _e.tuningTestAnswer(switch (answer) {
       TuningAnswer.a => TuningAnswerDto.a,
       TuningAnswer.b => TuningAnswerDto.b,
@@ -346,10 +404,36 @@ class EngineCommands extends UnsupportedCommands {
 
   // ---- hearing check ---------------------------------------------------------------
 
+  /// Goes up with every beep, so the end of an older one isn't taken for the newest's.
+  int _beepSeq = 0;
+
   /// Plays the current question's beep; when the check just ended, stops the last one.
+  /// If the phone can't play it the check ends: "not heard" would be a wrong answer.
   Future<void> _beep(BeepPlayer beeps) async {
+    final seq = ++_beepSeq;
+    // Asked for again when the listener goes on.
+    if (api.testInterrupted.current) return;
     final wav = _e.hearingBeep();
-    await (wav == null ? beeps.stop() : beeps.play(wav));
+    if (wav == null) {
+      api.setBeepPlaying(false);
+      return beeps.stop();
+    }
+    api.setBeepPlaying(true);
+    try {
+      await beeps.play(
+        wav,
+        onDone: () {
+          if (seq == _beepSeq) api.setBeepPlaying(false);
+        },
+      );
+    } on Object {
+      // Replaced by a newer beep, or the check was closed.
+      if (seq != _beepSeq) return;
+      api.setBeepPlaying(false);
+      _e.hearingCancel();
+      await beeps.stop();
+      rethrow;
+    }
   }
 
   /// Pauses the music first: it would cover the beeps.
@@ -357,11 +441,18 @@ class EngineCommands extends UnsupportedCommands {
   Future<Reply> startHearingCheck({required String commandId}) async {
     final beeps = api.beeps;
     if (beeps == null) return unsupported;
-    return _run(() async {
-      _e.hearingStart();
+    return _test(() async {
+      final again = api.checkVolume.running;
       _intent++;
       api.listenerPauses.add(null);
       await api.player.pause();
+      try {
+        await api.checkVolume.begin();
+        _e.hearingStart();
+      } on Object {
+        if (!again) await api.checkVolume.end();
+        rethrow;
+      }
       await _beep(beeps);
     });
   }
@@ -369,7 +460,14 @@ class EngineCommands extends UnsupportedCommands {
   @override
   Future<Reply> replayHearingBeep({required String commandId}) async {
     final beeps = api.beeps;
-    return beeps == null ? unsupported : _run(() => _beep(beeps));
+    if (beeps == null) return unsupported;
+    if (!api.testInterrupted.current) return _run(() => _beep(beeps));
+    // First, while nothing plays: the volume or the headphones may have changed.
+    if (!await api.checkVolume.look()) {
+      return cancelHearingCheck(commandId: commandId);
+    }
+    if (!await _mayPlay()) return _noSound;
+    return _run(() => _beep(beeps));
   }
 
   @override
@@ -379,8 +477,18 @@ class EngineCommands extends UnsupportedCommands {
   }) async {
     final beeps = api.beeps;
     if (beeps == null) return unsupported;
-    return _run(() async {
+    return _answer(() async {
       _e.hearingAnswer(heard);
+      await _beep(beeps);
+    });
+  }
+
+  /// Back to setting the volume, with its beep.
+  Future<void> hearingVolumeChanged() async {
+    final beeps = api.beeps;
+    if (beeps == null) return;
+    await _run(() async {
+      _e.hearingVolumeChanged();
       await _beep(beeps);
     });
   }
@@ -389,8 +497,14 @@ class EngineCommands extends UnsupportedCommands {
   Future<Reply> cancelHearingCheck({required String commandId}) =>
       _run(() async {
         _e.hearingCancel();
-        await api.beeps?.stop();
+        await silenceBeep();
       });
+
+  Future<void> silenceBeep() async {
+    _beepSeq++;
+    api.setBeepPlaying(false);
+    await api.beeps?.stop();
+  }
 
   @override
   Future<Reply> setHearingHelp({required String commandId, required bool on}) =>
@@ -636,11 +750,19 @@ class EngineCommands extends UnsupportedCommands {
   }
 
   @override
-  Future<Reply> resume({required String commandId}) =>
-      // After a call the music goes on, unless the listener chose something meanwhile.
-      commandId.startsWith(AudioFocus.idPrefix)
-      ? _run(_e.resume)
-      : _decide(_e.resume);
+  Future<Reply> resume({required String commandId}) async {
+    // Going on with a listening test.
+    if (api.testInterrupted.current &&
+        api.tuning.current.test != null &&
+        !await _mayPlay()) {
+      return _noSound;
+    }
+    // After a call the music goes on, unless the listener chose something meanwhile.
+    return commandId.startsWith(AudioFocus.idPrefix)
+        ? _run(_e.resume)
+        : _decide(_e.resume);
+  }
+
   @override
   Future<Reply> seek({required String commandId, required int ms}) =>
       _seek(ms < 0 ? 0 : ms);
@@ -1038,10 +1160,12 @@ class EngineCommands extends UnsupportedCommands {
       _run(() async {
         await _judge(trackId, () async {
           await _e.like(trackId);
-          api.liked.add(trackId);
+          await api.likeChanged(trackId, on: true);
           api.playlists.markDisliked(trackId, false);
+          // Also gone for other uploads of the recording.
+          api.playlists.loadDisliked();
         });
-        if (!api.liked.contains(trackId)) return;
+        if (!api.isLiked(trackId)) return;
         await _know(trackId);
         api.republishTracks();
       });
@@ -1051,8 +1175,13 @@ class EngineCommands extends UnsupportedCommands {
         () => _judge(trackId, () async {
           await _e.dislike(trackId);
           // In a moment it counts only there, so the like stays.
-          if (!api.momentMode.isOn) api.liked.remove(trackId);
+          if (!api.momentMode.isOn) await api.likeChanged(trackId, on: false);
           api.playlists.markDisliked(trackId, true);
+          // What they played or like is their own, and not a suggestion.
+          api.takeOffHome(
+            trackId,
+            (row) => row != 'me:recent' && row != 'me:liked',
+          );
         }),
       );
   @override
@@ -1069,8 +1198,8 @@ class EngineCommands extends UnsupportedCommands {
   Future<Reply> unlike({required String commandId, required String trackId}) =>
       _run(
         () => _judge(trackId, () async {
-          _e.unlike(trackId);
-          api.liked.remove(trackId);
+          await _e.unlike(trackId);
+          await api.likeChanged(trackId, on: false);
         }),
       );
 
@@ -1099,6 +1228,8 @@ class EngineCommands extends UnsupportedCommands {
       () => DateTime.now().millisecondsSinceEpoch,
     );
     api.publishBlocks();
+    api.takeOffHome(trackId, (row) => row != 'me:liked');
+    unawaited(api.loadTrackDetails([trackId]));
   });
   @override
   Future<Reply> unblock({required String commandId, required String blockId}) =>

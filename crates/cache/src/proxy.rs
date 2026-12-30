@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use tokio::task::JoinHandle;
 
-use crate::asset::Asset;
+use crate::asset::{Asset, CacheError};
 use crate::live::{Fills, Reader};
 
 #[derive(Debug, thiserror::Error)]
@@ -42,7 +42,7 @@ struct Registry {
     fills: HashMap<String, Arc<Fills>>,
     order: VecDeque<String>,
     /// Why the last stream was cut off, and when.
-    problem: Option<(std::time::Instant, String)>,
+    problem: Option<(std::time::Instant, Arc<CacheError>)>,
 }
 
 type Shared = Arc<Mutex<Registry>>;
@@ -112,10 +112,19 @@ impl Proxy {
 
     /// Why the last stream was cut off, if that was less than `within` ago. The player
     /// only sees its connection close.
-    pub fn recent_problem(&self, within: std::time::Duration) -> Option<String> {
+    pub fn recent_problem(&self, within: std::time::Duration) -> Option<Arc<CacheError>> {
         let reg = lock(&self.registry);
         let (at, why) = reg.problem.as_ref()?;
         (at.elapsed() < within).then(|| why.clone())
+    }
+
+    pub fn forget_problem(&self) {
+        lock(&self.registry).problem = None;
+    }
+
+    /// What the handle `token` serves.
+    pub fn asset(&self, token: &str) -> Option<Arc<Asset>> {
+        lock(&self.registry).assets.get(token).cloned()
     }
 
     pub fn open_handles(&self) -> usize {
@@ -202,10 +211,11 @@ async fn serve(
 
     let reader = Reader::new(asset, fills, start, start + body_len);
     let stream = futures_util::stream::unfold((reader, reg), |(mut reader, reg)| async move {
-        let piece = reader.next().await?;
+        let piece = reader.next().await?.map_err(Arc::new);
         if let Err(e) = &piece {
-            tracing::warn!(error = %e, "proxy read failed");
-            lock(&reg).problem = Some((std::time::Instant::now(), e.to_string()));
+            // What it means for the song is decided, and reported, by the engine.
+            tracing::warn!(report = "step", error = %e, "reading the stream failed");
+            lock(&reg).problem = Some((std::time::Instant::now(), e.clone()));
         }
         Some((piece, (reader, reg)))
     });

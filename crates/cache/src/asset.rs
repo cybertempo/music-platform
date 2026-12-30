@@ -239,7 +239,7 @@ impl Asset {
                         meta.chunk_sha256 = chunks.into_iter().map(Some).collect();
                         true
                     } else {
-                        tracing::warn!(asset = %cfg.id, "saved file is damaged; fetching it again");
+                        tracing::warn!(asset = %cfg.id, report = "recovered", code = "cache_damaged", "a kept song was damaged; fetching it again");
                         false
                     }
                 }
@@ -365,7 +365,7 @@ impl Asset {
             s.meta.sha256 = None;
         }
         for &i in damaged {
-            tracing::warn!(asset = %self.cfg.id, chunk = i, "damaged on disk; fetching it again");
+            tracing::warn!(asset = %self.cfg.id, chunk = i, report = "recovered", code = "cache_damaged", "damaged on disk; fetching it again");
             s.meta.done[i] = false;
             s.intact.remove(&i);
         }
@@ -603,6 +603,27 @@ impl Asset {
         Ok(Some(fin))
     }
 
+    /// Forgets every byte kept, so the next read fetches them again. For a file the player
+    /// can't make sense of although nothing was wrong with fetching or keeping it.
+    pub async fn start_over(&self) -> Result<(), CacheError> {
+        let mut s = self.state.lock().await;
+        let identity = s.meta.identity.clone();
+        self.restart(&mut s, identity);
+        self.forget_last();
+        // First, so that a stop halfway leaves no finished file to trust.
+        let _ = tokio::fs::remove_file(final_path(&self.cfg)).await;
+        let _ = tokio::fs::remove_file(digest_path(&self.cfg)).await;
+        write_meta(&self.cfg, &s.meta).await?;
+        let part = tokio::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(part_path(&self.cfg))
+            .await?;
+        part.set_len(s.meta.identity.content_length).await?;
+        Ok(())
+    }
+
     pub(crate) async fn ensure_chunk(&self, i: usize) -> Result<(), CacheError> {
         let lock = {
             let n = self.state.lock().await.meta.done.len();
@@ -728,7 +749,7 @@ impl Asset {
         };
         let intact = read.await.is_ok_and(|b| hex(&Sha256::digest(&b)) == want);
         if !intact {
-            tracing::warn!(asset = %self.cfg.id, chunk = i, "damaged on disk; fetching it again");
+            tracing::warn!(asset = %self.cfg.id, chunk = i, report = "recovered", code = "cache_damaged", "part of a kept song was damaged; fetching it again");
         }
         intact
     }

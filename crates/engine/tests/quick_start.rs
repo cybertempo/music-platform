@@ -280,3 +280,81 @@ async fn links_are_forgotten_when_the_network_changes_or_playing_fails() {
         .await;
     assert_eq!(s.lookups("a"), 3);
 }
+
+fn online(engine: &Engine, yes: bool) {
+    engine.set_connection(music_engine::Connection {
+        online: Some(yes),
+        kind: "Wi-Fi".into(),
+    });
+}
+
+fn unreadable(engine: &Engine) -> PlayerEvent {
+    PlayerEvent::Error {
+        entry: Some(engine.queue_snapshot().entries[0].id),
+        kind: PlayerErrorKind::Decode,
+        message: "Failed to recognize file format.".into(),
+    }
+}
+
+/// Every byte arrived and was kept as sent, but the player can't make sense of them.
+#[tokio::test]
+async fn a_cached_copy_the_player_cannot_read_is_fetched_again_once() {
+    let mut s = setup().await;
+    let l = s.tap(&["a"]).await;
+    assert_eq!(read(&l, "bytes=0-").await, BEST);
+    s.tap(&["b"]).await;
+    assert_eq!(file_len(&s.tap(&["a"]).await), BEST);
+
+    // Without a network it can't be replaced, so it is kept.
+    online(&s.engine, false);
+    s.engine
+        .on_player_event(unreadable(&s.engine))
+        .await
+        .unwrap();
+    assert_eq!(s.engine.playback_state(), PlaybackState::Error);
+    online(&s.engine, true);
+    assert_eq!(file_len(&s.tap(&["a"]).await), BEST);
+
+    s.engine
+        .on_player_event(unreadable(&s.engine))
+        .await
+        .unwrap();
+    let l = s
+        .until(|c| match c {
+            PlayerCommand::Load { location, .. } => Some(location),
+            _ => None,
+        })
+        .await;
+    assert_eq!(read(&l, "bytes=0-").await, BEST);
+    assert_eq!(s.lookups("a"), 2);
+    s.engine
+        .on_player_event(unreadable(&s.engine))
+        .await
+        .unwrap();
+    assert_eq!(s.engine.playback_state(), PlaybackState::Error);
+}
+
+/// Nothing about a cached copy needs a network, so its trouble isn't blamed on that.
+#[tokio::test]
+async fn a_cached_copy_that_stops_offline_is_tried_again_at_once() {
+    let mut s = setup().await;
+    let l = s.tap(&["a"]).await;
+    assert_eq!(read(&l, "bytes=0-").await, BEST);
+    s.tap(&["b"]).await;
+    online(&s.engine, false);
+    assert_eq!(file_len(&s.tap(&["a"]).await), BEST);
+    let stopped = PlayerEvent::Error {
+        entry: Some(s.engine.queue_snapshot().entries[0].id),
+        kind: PlayerErrorKind::Other,
+        message: "the audio output failed".into(),
+    };
+    s.engine.on_player_event(stopped).await.unwrap();
+    let l = s
+        .until(|c| match c {
+            PlayerCommand::Load { location, .. } => Some(location),
+            _ => None,
+        })
+        .await;
+    assert_eq!(file_len(&l), BEST);
+    assert_eq!(s.lookups("a"), 1);
+}
