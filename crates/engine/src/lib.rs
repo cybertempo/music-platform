@@ -15,6 +15,7 @@ mod commands;
 mod data_saver;
 mod media;
 pub mod moment;
+mod playlist_edit;
 mod playlists;
 pub mod queue;
 pub mod registry;
@@ -43,10 +44,11 @@ pub use data_saver::{DataSaver, DataSaverMode, LATE_PRELOAD_MS, SAVER_MAX_KBPS};
 pub use media::HandleRole;
 pub use moment::{ActiveMoment, MomentKind};
 pub use music_library::Library;
+pub use playlist_edit::{GroupSongs, PlaylistGroup};
 pub use playlists::{LibraryEntry, LibraryPlaylistView};
 pub use queue::{
     Advance, EndBehaviour, EntryOrigin, LinkRule, LinkedPlaylist, MAX_LINKED_PLAYLISTS, Queue,
-    QueueEntry, QueuePoint, QueueSnapshot, Reason, RepeatMode, ShuffleMode, Trigger,
+    QueueEntry, QueueGroup, QueuePoint, QueueSnapshot, Reason, RepeatMode, ShuffleMode, Trigger,
 };
 pub use registry::Registry;
 use steps::{Plan, Request, Turn};
@@ -193,6 +195,7 @@ struct Inner {
     taste: Mutex<()>,
     moment: moment::Runtime,
     data_saver: data_saver::Runtime,
+    playlist_edit: Mutex<Option<playlist_edit::LastEdit>>,
 }
 
 /// Cheap to clone; all clones share state.
@@ -301,6 +304,7 @@ impl Engine {
                 taste: Mutex::new(()),
                 moment: Default::default(),
                 data_saver: Default::default(),
+                playlist_edit: Mutex::default(),
             }),
         };
         engine.load_data_saver();

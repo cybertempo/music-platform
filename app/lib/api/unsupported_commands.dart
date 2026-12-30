@@ -146,6 +146,58 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
+  Future<Reply> moveEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+    required int toIndex,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> removeEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> undoQueueEdit({
+    required String commandId,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> groupEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+    QueuePointKind? point,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> renameGroup({
+    required String commandId,
+    required int expectedRevision,
+    required String groupId,
+    required String name,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> shuffleEntries({
+    required String commandId,
+    required int expectedRevision,
+    required List<String> entryIds,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> ungroup({
+    required String commandId,
+    required int expectedRevision,
+    required String groupId,
+    List<String>? entryIds,
+  }) async => unsupported;
+
+  @override
   Future<Reply> pinEntry({
     required String commandId,
     required String entryId,
@@ -386,6 +438,7 @@ class UnsupportedCommands implements Commands {
     required String commandId,
     required String name,
     String? folderId,
+    List<String> trackIds = const [],
   }) async => unsupported;
 
   @override
@@ -433,6 +486,56 @@ class UnsupportedCommands implements Commands {
     required String id,
     required String entryId,
     required int toIndex,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> movePlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int toIndex,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> shufflePlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> groupPlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> ungroupPlaylistEntries({
+    required String commandId,
+    required String id,
+    required String groupId,
+    List<String>? entryIds,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> renamePlaylistGroup({
+    required String commandId,
+    required String id,
+    required String groupId,
+    required String name,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> undoPlaylistEdit({
+    required String commandId,
+    required String id,
     required int expectedRevision,
   }) async => unsupported;
 

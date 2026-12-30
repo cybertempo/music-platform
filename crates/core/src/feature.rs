@@ -52,6 +52,10 @@ features! {
     LinkedPlaylists = "linked_playlists": on,
     /// Stopping the queue after a song, or looping it up to one.
     QueuePoints = "queue_points": on,
+    /// Selecting several songs in the queue or a playlist, to move or remove them at once.
+    QueueSelection = "queue_selection": on,
+    /// Groups of songs that stay together in the queue.
+    QueueGroups = "queue_groups": on,
     /// Disliking a song: less like it, and never suggested again.
     Dislikes = "dislikes": on,
     /// Rows from online sources on the home page. Recent and liked songs stay.

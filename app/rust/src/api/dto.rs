@@ -146,6 +146,8 @@ pub struct QueueDto {
     pub point: Option<super::playlists::QueuePointDto>,
     /// Playlists that play after the queue, in order.
     pub linked: Vec<super::playlists::LinkedPlaylistDto>,
+    /// Songs that stay together, in queue order.
+    pub groups: Vec<super::playlists::QueueGroupDto>,
 }
 
 /// Where the player should read from. `headers` only apply to `url`.

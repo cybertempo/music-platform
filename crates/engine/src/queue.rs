@@ -16,10 +16,12 @@
 //! - A stop timer (autoplay blocked) overrides radio and fallback.
 //! - A listener can make the queue stop after an entry or loop up to it, and link
 //!   playlists that play after it (see `points`).
+//! - Several entries can be moved or removed at once, and grouped (see `groups`).
 //! - "Play temporarily" swaps in a temporary queue and restores the previous one after it.
 //!
 //! The planner is plain data with no I/O, so it can be persisted (serde) and tested alone.
 
+mod groups;
 mod moment;
 mod points;
 
@@ -28,6 +30,8 @@ use std::collections::HashMap;
 use music_core::{Error, PlaylistId, QueueEntryId, Result, Track, TrackId};
 use serde::{Deserialize, Serialize};
 
+pub(crate) use groups::Undo;
+pub use groups::{MAX_GROUP_NAME, QueueGroup};
 pub use points::{LinkedPlaylist, MAX_LINKED_PLAYLISTS, QueuePoint};
 
 /// Why an entry is in the queue.
@@ -72,12 +76,15 @@ pub struct QueueEntry {
     /// after the moment ended. See [`Queue::plays_for_moment`] for the listener's own.
     #[serde(default)]
     pub in_moment: bool,
+    /// In a group, which makes a suggestion the listener's own.
+    #[serde(default)]
+    pub grouped: bool,
 }
 
 impl QueueEntry {
-    /// Added by the app and not pinned, so the listener's own additions go ahead of it.
+    /// Added by the app and neither pinned nor grouped, so the listener's own additions go ahead of it.
     fn is_loose(&self) -> bool {
-        self.origin.is_automatic() && !self.pinned
+        self.origin.is_automatic() && !self.pinned && !self.grouped
     }
 }
 
@@ -164,6 +171,7 @@ pub struct QueueSnapshot {
     pub links: Vec<LinkRule>,
     pub point: Option<QueuePoint>,
     pub linked: Vec<LinkedPlaylist>,
+    pub groups: Vec<QueueGroup>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +209,13 @@ pub struct Queue {
     /// See [`Queue::plays_for_moment`].
     #[serde(default)]
     shared_play: bool,
+    #[serde(default)]
+    groups: Vec<QueueGroup>,
+    #[serde(skip)]
+    pub(crate) undo: Option<Undo>,
+    /// Entries on their way to another place, within one edit.
+    #[serde(skip)]
+    lifted: Vec<QueueEntry>,
     #[serde(skip)]
     dragging: bool,
     #[serde(skip)]
@@ -241,6 +256,7 @@ impl Queue {
             links: self.links.clone(),
             point: self.point,
             linked: self.linked.clone(),
+            groups: self.groups.clone(),
         }
     }
 
@@ -253,7 +269,7 @@ impl Queue {
     pub fn peek_next(&self) -> Option<QueueEntryId> {
         let i = self.current_index()?;
         if self.loops_here() {
-            return self.entries.first().map(|e| e.id);
+            return self.loop_start().map(|at| self.entries[at].id);
         }
         // Linked playlists go ahead of suggestions, and are part of what repeats.
         let linked = !self.linked.is_empty();
@@ -337,6 +353,7 @@ impl Queue {
     // ---- internal helpers ----------------------------------------------------
 
     fn bump(&mut self) {
+        self.tidy_groups();
         self.settle_point();
         self.revision += 1;
     }
@@ -372,6 +389,7 @@ impl Queue {
             pinned: false,
             reason,
             in_moment: self.in_moment,
+            grouped: false,
         }
     }
 
@@ -504,44 +522,12 @@ impl Queue {
 
     /// Removes an entry. Removing the current entry makes the next one current.
     pub fn remove(&mut self, expected: Option<u64>, id: QueueEntryId) -> Result<()> {
-        self.check(expected)?;
-        let i = self
-            .index_of(id)
-            .ok_or_else(|| Error::not_found("queue entry"))?;
-        let ends_loop = self.loops_here() && self.current == Some(id);
-        self.save_point_from(&[id]);
-        self.entries.remove(i);
-        if let Some(o) = &mut self.original {
-            o.retain(|x| *x != id);
-        }
-        if self.current == Some(id) {
-            // The entry after it takes over. Removing the last entry doesn't jump back
-            // to the previous one: the queue has run out (repeat-all wraps to the start).
-            self.current = None;
-            let next = match self.entries.get(i) {
-                _ if ends_loop && i > 0 => self.entries.first().map(|e| e.id),
-                Some(e) => Some(e.id),
-                None if self.repeat == RepeatMode::All => self.entries.first().map(|e| e.id),
-                None => None,
-            };
-            if let Some(e) = next {
-                self.make_current(e);
-            }
-        }
-        self.bump();
-        Ok(())
+        self.remove_entries(expected, &[id])
     }
 
     /// Moves an entry so it ends up at zero-based index `to`.
     pub fn move_entry(&mut self, expected: Option<u64>, id: QueueEntryId, to: usize) -> Result<()> {
-        self.check(expected)?;
-        let i = self
-            .index_of(id)
-            .ok_or_else(|| Error::not_found("queue entry"))?;
-        let e = self.entries.remove(i);
-        self.entries.insert(to.min(self.entries.len()), e);
-        self.bump();
-        Ok(())
+        self.move_entries(expected, &[id], to)
     }
 
     pub fn pin(&mut self, expected: Option<u64>, id: QueueEntryId, on: bool) -> Result<()> {
@@ -577,21 +563,27 @@ impl Queue {
     ) -> Result<()> {
         self.check(expected)?;
         self.unshuffle();
+        self.undo = None;
         if mode != ShuffleMode::Off {
             self.original = Some(self.entries.iter().map(|e| e.id).collect());
             let start = self.current_index().map_or(0, |i| i + 1);
             let mut tail: Vec<QueueEntry> = self.entries.drain(start..).collect();
+            let shuffler = Shuffler {
+                mode,
+                seed,
+                groups: self.group_of(),
+            };
             let point = self
-                .point
-                .and_then(|p| tail.iter().position(|e| e.id == p.entry()));
+                .point_entry()
+                .and_then(|p| tail.iter().position(|e| e.id == p));
             if let Some(at) = point {
                 let after = tail.split_off(at + 1);
                 let last = tail.pop();
-                self.entries.extend(shuffled(tail, mode, seed));
+                shuffler.append(&mut self.entries, tail, last.as_ref());
                 self.entries.extend(last);
                 tail = after;
             }
-            self.entries.extend(shuffled(tail, mode, seed));
+            shuffler.append(&mut self.entries, tail, None);
         }
         self.shuffle = mode;
         self.bump();
@@ -627,6 +619,7 @@ impl Queue {
         self.current = None;
         self.plays_of_current = 0;
         self.linked.clear();
+        self.undo = None;
         self.bump();
         Ok(())
     }
@@ -691,7 +684,7 @@ impl Queue {
         let committed = self.entries.get(start).map(|e| e.id);
         let drop: Vec<QueueEntryId> = self.entries[start..]
             .iter()
-            .filter(|e| e.origin == EntryOrigin::Radio && !e.pinned)
+            .filter(|e| e.origin == EntryOrigin::Radio && e.is_loose())
             .filter(|e| Some(e.id) != committed || blocked(&e.track))
             .map(|e| e.id)
             .collect();
@@ -887,40 +880,67 @@ impl Queue {
         let mut rest: Vec<_> = by_id.into_values().collect();
         rest.sort_by_key(|e| e.id);
         self.entries.extend(rest);
+        self.gather_groups();
         self.shuffle = ShuffleMode::Off;
     }
 }
 
-fn shuffled(entries: Vec<QueueEntry>, mode: ShuffleMode, seed: u64) -> Vec<QueueEntry> {
-    let mut runs = match mode {
-        ShuffleMode::Albums => album_runs(entries),
-        _ => entries.into_iter().map(|e| vec![e]).collect(),
-    };
-    shuffle_in_place(&mut runs, seed);
-    runs.into_iter().flatten().collect()
+struct Shuffler {
+    mode: ShuffleMode,
+    seed: u64,
+    groups: HashMap<QueueEntryId, u64>,
 }
 
-/// Groups consecutive entries of the same album; entries without an album stand alone.
-fn album_runs(entries: Vec<QueueEntry>) -> Vec<Vec<QueueEntry>> {
-    let mut runs: Vec<Vec<QueueEntry>> = Vec::new();
-    for e in entries {
-        let album = e.track.album.as_ref().and_then(|a| a.id.clone());
-        let same = album.is_some()
-            && runs
-                .last()
-                .and_then(|r| r.last())
-                .and_then(|p| p.track.album.as_ref().and_then(|a| a.id.clone()))
-                == album;
-        match runs.last_mut() {
-            Some(run) if same => run.push(e),
-            _ => runs.push(vec![e]),
+impl Shuffler {
+    /// Shuffles `entries` onto the end of `queue`. A group stays in one piece, also one that
+    /// goes on from the end of `queue` or into `next`, the entry that will follow.
+    fn append(
+        &self,
+        queue: &mut Vec<QueueEntry>,
+        mut entries: Vec<QueueEntry>,
+        next: Option<&QueueEntry>,
+    ) {
+        let group = |e: &QueueEntry| self.groups.get(&e.id).copied();
+        if let Some(g) = queue.last().and_then(group) {
+            let n = entries.iter().take_while(|e| group(e) == Some(g)).count();
+            queue.extend(entries.drain(..n));
         }
+        let mut last = Vec::new();
+        if let Some(g) = next.and_then(group) {
+            let n = (entries.iter().rev())
+                .take_while(|e| group(e) == Some(g))
+                .count();
+            last = entries.split_off(entries.len() - n);
+        }
+        let mut runs = self.runs(entries);
+        shuffle_in_place(&mut runs, self.seed);
+        queue.extend(runs.into_iter().flatten());
+        queue.append(&mut last);
     }
-    runs
+
+    /// What is shuffled as one: groups, and in album mode consecutive entries of an album.
+    fn runs(&self, entries: Vec<QueueEntry>) -> Vec<Vec<QueueEntry>> {
+        let key = |e: &QueueEntry| {
+            let group = self.groups.get(&e.id).copied();
+            let album = (e.track.album.as_ref())
+                .filter(|_| self.mode == ShuffleMode::Albums && group.is_none())
+                .and_then(|a| a.id.clone());
+            (group.is_some() || album.is_some()).then_some((group, album))
+        };
+        let mut runs: Vec<Vec<QueueEntry>> = Vec::new();
+        for e in entries {
+            let k = key(&e);
+            match runs.last_mut() {
+                Some(run) if k.is_some() && run.last().and_then(key) == k => run.push(e),
+                _ => runs.push(vec![e]),
+            }
+        }
+        runs
+    }
 }
 
 /// Fisher–Yates with xorshift64: deterministic per seed, no extra dependency.
-fn shuffle_in_place<T>(items: &mut [T], seed: u64) {
+pub(crate) fn shuffle_in_place<T>(items: &mut [T], seed: u64) {
     let mut rng = seed | 1;
     for i in (1..items.len()).rev() {
         rng ^= rng << 13;

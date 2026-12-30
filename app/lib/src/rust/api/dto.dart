@@ -249,6 +249,9 @@ class QueueDto {
   /// Playlists that play after the queue, in order.
   final List<LinkedPlaylistDto> linked;
 
+  /// Songs that stay together, in queue order.
+  final List<QueueGroupDto> groups;
+
   const QueueDto({
     required this.revision,
     required this.entries,
@@ -259,6 +262,7 @@ class QueueDto {
     required this.temporary,
     this.point,
     required this.linked,
+    required this.groups,
   });
 
   @override
@@ -271,7 +275,8 @@ class QueueDto {
       end.hashCode ^
       temporary.hashCode ^
       point.hashCode ^
-      linked.hashCode;
+      linked.hashCode ^
+      groups.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -286,7 +291,8 @@ class QueueDto {
           end == other.end &&
           temporary == other.temporary &&
           point == other.point &&
-          linked == other.linked;
+          linked == other.linked &&
+          groups == other.groups;
 }
 
 class QueueEntryDto {

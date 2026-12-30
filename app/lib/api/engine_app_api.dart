@@ -606,6 +606,7 @@ class EngineAppApi implements AppApi {
         offlineState: p.offlineState,
         smart: p.smart,
         folderId: p.folderId,
+        groups: p.groups,
         editable: p.editable,
       ));
     }
@@ -852,6 +853,7 @@ class EngineAppApi implements AppApi {
       offlineState: null,
       smart: false,
       folderId: null,
+      groups: const [],
       editable: false,
     ));
   }
@@ -912,6 +914,7 @@ class EngineAppApi implements AppApi {
     temporary: false,
     point: null,
     linkedPlaylists: [],
+    groups: [],
   );
   @override
   Read<QueueView> get queue => queueValue;
@@ -969,6 +972,16 @@ class EngineAppApi implements AppApi {
           entryId: '$field0',
           kind: QueuePointKind.loopTo,
         ),
+        QueuePointDto_StopAfterGroup(:final field0) => _groupPoint(
+          q,
+          field0,
+          QueuePointKind.stopAfterGroup,
+        ),
+        QueuePointDto_LoopGroup(:final field0) => _groupPoint(
+          q,
+          field0,
+          QueuePointKind.loopGroup,
+        ),
       },
       linkedPlaylists: [
         for (final l in q.linked)
@@ -980,7 +993,24 @@ class EngineAppApi implements AppApi {
             trackCount: l.trackCount,
           ),
       ],
+      groups: [
+        for (final g in q.groups)
+          (
+            groupId: '${g.groupId}',
+            name: g.name,
+            entryIds: [for (final e in g.entries) '$e'],
+          ),
+      ],
     ));
+  }
+
+  static QueuePoint? _groupPoint(QueueDto q, BigInt id, QueuePointKind kind) {
+    for (final g in q.groups) {
+      if (g.groupId == id && g.entries.isNotEmpty) {
+        return (entryId: '${g.entries.last}', kind: kind);
+      }
+    }
+    return null;
   }
 
   // ---- search --------------------------------------------------------------------

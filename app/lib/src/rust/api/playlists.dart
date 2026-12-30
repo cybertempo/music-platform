@@ -10,16 +10,21 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'playlists.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `new`, `playlist_id`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `entry_ids`, `new`, `playlist_id`, `song_ids`, `with_switch`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`
 
 /// The listener's own playlists, then the online ones they keep.
 Future<List<LibraryPlaylistDto>> libraryPlaylists() =>
     RustLib.instance.api.crateApiPlaylistsLibraryPlaylists();
 
-/// Returns the new playlist's ID.
-String createPlaylist({required String name}) =>
-    RustLib.instance.api.crateApiPlaylistsCreatePlaylist(name: name);
+/// Makes a playlist, with songs in it if there are any. Returns its ID.
+Future<String> createPlaylist({
+  required String name,
+  required List<String> trackIds,
+}) => RustLib.instance.api.crateApiPlaylistsCreatePlaylist(
+  name: name,
+  trackIds: trackIds,
+);
 
 void renamePlaylist({required String id, required String name}) =>
     RustLib.instance.api.crateApiPlaylistsRenamePlaylist(id: id, name: name);
@@ -68,6 +73,74 @@ void movePlaylistEntry({
   to: to,
   expectedRevision: expectedRevision,
 );
+
+/// Moves songs next to each other, in the order given.
+void movePlaylistEntries({
+  required String id,
+  required Int64List entryIds,
+  required int to,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsMovePlaylistEntries(
+  id: id,
+  entryIds: entryIds,
+  to: to,
+  expectedRevision: expectedRevision,
+);
+
+/// Mixes these songs and leaves the others where they are.
+void shufflePlaylistEntries({
+  required String id,
+  required Int64List entryIds,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsShufflePlaylistEntries(
+  id: id,
+  entryIds: entryIds,
+  expectedRevision: expectedRevision,
+);
+
+/// Returns the group's ID.
+BigInt groupPlaylistEntries({
+  required String id,
+  required Int64List entryIds,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsGroupPlaylistEntries(
+  id: id,
+  entryIds: entryIds,
+  expectedRevision: expectedRevision,
+);
+
+/// Ends a group, or takes only some songs out of it.
+void ungroupPlaylistEntries({
+  required String id,
+  required BigInt groupId,
+  Int64List? entryIds,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsUngroupPlaylistEntries(
+  id: id,
+  groupId: groupId,
+  entryIds: entryIds,
+  expectedRevision: expectedRevision,
+);
+
+/// An empty name takes it away.
+void renamePlaylistGroup({
+  required String id,
+  required BigInt groupId,
+  required String name,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsRenamePlaylistGroup(
+  id: id,
+  groupId: groupId,
+  name: name,
+  expectedRevision: expectedRevision,
+);
+
+/// Takes back the last move, removal, shuffle, grouping or ungrouping in this playlist.
+void undoPlaylistEdit({required String id, required BigInt expectedRevision}) =>
+    RustLib.instance.api.crateApiPlaylistsUndoPlaylistEdit(
+      id: id,
+      expectedRevision: expectedRevision,
+    );
 
 /// Copies any playlist, online ones too, into one that can be edited. Returns its ID.
 Future<String> duplicatePlaylist({required String id}) =>
@@ -126,12 +199,81 @@ Future<void> queueAddCollection({
   after: after,
 );
 
+/// After playing a playlist: its groups are in the queue too.
+void queueGroupLikePlaylist({required String id}) =>
+    RustLib.instance.api.crateApiPlaylistsQueueGroupLikePlaylist(id: id);
+
 /// Stops or loops the queue at an entry; `None` plays on as usual.
 void queueSetPoint({QueuePointDto? point, required BigInt expectedRevision}) =>
     RustLib.instance.api.crateApiPlaylistsQueueSetPoint(
       point: point,
       expectedRevision: expectedRevision,
     );
+
+/// Moves songs next to each other, in the order given.
+void queueMoveEntries({
+  required Uint64List entries,
+  required int to,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsQueueMoveEntries(
+  entries: entries,
+  to: to,
+  expectedRevision: expectedRevision,
+);
+
+void queueRemoveEntries({
+  required Uint64List entries,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsQueueRemoveEntries(
+  entries: entries,
+  expectedRevision: expectedRevision,
+);
+
+/// Takes back the last move, removal, grouping or ungrouping.
+void queueUndoEdit({required BigInt expectedRevision}) => RustLib.instance.api
+    .crateApiPlaylistsQueueUndoEdit(expectedRevision: expectedRevision);
+
+/// Mixes those of these songs that are still to come.
+void queueShuffleEntries({
+  required Uint64List entries,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsQueueShuffleEntries(
+  entries: entries,
+  expectedRevision: expectedRevision,
+);
+
+/// Returns the group's ID.
+BigInt queueGroup({
+  required Uint64List entries,
+  required GroupPointDto point,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsQueueGroup(
+  entries: entries,
+  point: point,
+  expectedRevision: expectedRevision,
+);
+
+/// An empty name takes it away.
+void queueRenameGroup({
+  required BigInt groupId,
+  required String name,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsQueueRenameGroup(
+  groupId: groupId,
+  name: name,
+  expectedRevision: expectedRevision,
+);
+
+/// Ends a group, or takes only some songs out of it.
+void queueUngroup({
+  required BigInt groupId,
+  Uint64List? entries,
+  required BigInt expectedRevision,
+}) => RustLib.instance.api.crateApiPlaylistsQueueUngroup(
+  groupId: groupId,
+  entries: entries,
+  expectedRevision: expectedRevision,
+);
 
 Future<void> dislike({required String trackId}) =>
     RustLib.instance.api.crateApiPlaylistsDislike(trackId: trackId);
@@ -141,6 +283,9 @@ void undislike({required String trackId}) =>
 
 List<String> dislikedTrackIds() =>
     RustLib.instance.api.crateApiPlaylistsDislikedTrackIds();
+
+/// What the queue does at a new group.
+enum GroupPointDto { none, stopAfter, loop }
 
 class LibraryEntryDto {
   /// `None` in an online playlist, which can't be edited.
@@ -172,6 +317,7 @@ class LibraryPlaylistDto {
   final bool own;
   final BigInt revision;
   final List<LibraryEntryDto> entries;
+  final List<PlaylistGroupDto> groups;
 
   const LibraryPlaylistDto({
     required this.id,
@@ -182,6 +328,7 @@ class LibraryPlaylistDto {
     required this.own,
     required this.revision,
     required this.entries,
+    required this.groups,
   });
 
   @override
@@ -193,7 +340,8 @@ class LibraryPlaylistDto {
       artworkUrl.hashCode ^
       own.hashCode ^
       revision.hashCode ^
-      entries.hashCode;
+      entries.hashCode ^
+      groups.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -207,7 +355,8 @@ class LibraryPlaylistDto {
           artworkUrl == other.artworkUrl &&
           own == other.own &&
           revision == other.revision &&
-          entries == other.entries;
+          entries == other.entries &&
+          groups == other.groups;
 }
 
 /// A playlist that plays once the queue runs out of the listener's songs.
@@ -246,6 +395,56 @@ class LinkedPlaylistDto {
           artworkUrl == other.artworkUrl;
 }
 
+/// Songs that stay together in a playlist, in order.
+class PlaylistGroupDto {
+  final BigInt groupId;
+  final String? name;
+  final Int64List entries;
+
+  const PlaylistGroupDto({
+    required this.groupId,
+    this.name,
+    required this.entries,
+  });
+
+  @override
+  int get hashCode => groupId.hashCode ^ name.hashCode ^ entries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlaylistGroupDto &&
+          runtimeType == other.runtimeType &&
+          groupId == other.groupId &&
+          name == other.name &&
+          entries == other.entries;
+}
+
+/// Songs that stay together in the queue.
+class QueueGroupDto {
+  final BigInt groupId;
+  final String? name;
+  final Uint64List entries;
+
+  const QueueGroupDto({
+    required this.groupId,
+    this.name,
+    required this.entries,
+  });
+
+  @override
+  int get hashCode => groupId.hashCode ^ name.hashCode ^ entries.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QueueGroupDto &&
+          runtimeType == other.runtimeType &&
+          groupId == other.groupId &&
+          name == other.name &&
+          entries == other.entries;
+}
+
 @freezed
 sealed class QueuePointDto with _$QueuePointDto {
   const QueuePointDto._();
@@ -256,4 +455,12 @@ sealed class QueuePointDto with _$QueuePointDto {
 
   /// The queue starts again from its first song after this entry.
   const factory QueuePointDto.loopTo(BigInt field0) = QueuePointDto_LoopTo;
+
+  /// The music stops after this group.
+  const factory QueuePointDto.stopAfterGroup(BigInt field0) =
+      QueuePointDto_StopAfterGroup;
+
+  /// This group plays over and over.
+  const factory QueuePointDto.loopGroup(BigInt field0) =
+      QueuePointDto_LoopGroup;
 }

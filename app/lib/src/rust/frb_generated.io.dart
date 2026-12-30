@@ -184,6 +184,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_f_64(dynamic raw);
 
   @protected
+  GroupPointDto dco_decode_group_point_dto(dynamic raw);
+
+  @protected
   HeadphoneDto dco_decode_headphone_dto(dynamic raw);
 
   @protected
@@ -276,6 +279,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LyricLineDto> dco_decode_list_lyric_line_dto(dynamic raw);
 
   @protected
+  List<PlaylistGroupDto> dco_decode_list_playlist_group_dto(dynamic raw);
+
+  @protected
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
 
   @protected
@@ -289,6 +295,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<QueueEntryDto> dco_decode_list_queue_entry_dto(dynamic raw);
+
+  @protected
+  List<QueueGroupDto> dco_decode_list_queue_group_dto(dynamic raw);
 
   @protected
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
@@ -388,6 +397,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
 
   @protected
+  Int64List? dco_decode_opt_list_prim_i_64_strict(dynamic raw);
+
+  @protected
+  Uint64List? dco_decode_opt_list_prim_u_64_strict(dynamic raw);
+
+  @protected
   Uint8List? dco_decode_opt_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -409,10 +424,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaylistDto dco_decode_playlist_dto(dynamic raw);
 
   @protected
+  PlaylistGroupDto dco_decode_playlist_group_dto(dynamic raw);
+
+  @protected
   QueueDto dco_decode_queue_dto(dynamic raw);
 
   @protected
   QueueEntryDto dco_decode_queue_entry_dto(dynamic raw);
+
+  @protected
+  QueueGroupDto dco_decode_queue_group_dto(dynamic raw);
 
   @protected
   QueuePointDto dco_decode_queue_point_dto(dynamic raw);
@@ -662,6 +683,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_f_64(SseDeserializer deserializer);
 
   @protected
+  GroupPointDto sse_decode_group_point_dto(SseDeserializer deserializer);
+
+  @protected
   HeadphoneDto sse_decode_headphone_dto(SseDeserializer deserializer);
 
   @protected
@@ -784,6 +808,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PlaylistGroupDto> sse_decode_list_playlist_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -797,6 +826,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<QueueEntryDto> sse_decode_list_queue_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<QueueGroupDto> sse_decode_list_queue_group_dto(
     SseDeserializer deserializer,
   );
 
@@ -926,6 +960,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
+  Int64List? sse_decode_opt_list_prim_i_64_strict(SseDeserializer deserializer);
+
+  @protected
+  Uint64List? sse_decode_opt_list_prim_u_64_strict(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List? sse_decode_opt_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -949,10 +991,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaylistDto sse_decode_playlist_dto(SseDeserializer deserializer);
 
   @protected
+  PlaylistGroupDto sse_decode_playlist_group_dto(SseDeserializer deserializer);
+
+  @protected
   QueueDto sse_decode_queue_dto(SseDeserializer deserializer);
 
   @protected
   QueueEntryDto sse_decode_queue_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  QueueGroupDto sse_decode_queue_group_dto(SseDeserializer deserializer);
 
   @protected
   QueuePointDto sse_decode_queue_point_dto(SseDeserializer deserializer);
@@ -1261,6 +1309,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_group_point_dto(GroupPointDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_headphone_dto(HeadphoneDto self, SseSerializer serializer);
 
   @protected
@@ -1414,6 +1465,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_playlist_group_dto(
+    List<PlaylistGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_f_64_strict(
     Float64List self,
     SseSerializer serializer,
@@ -1440,6 +1497,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_queue_entry_dto(
     List<QueueEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_queue_group_dto(
+    List<QueueGroupDto> self,
     SseSerializer serializer,
   );
 
@@ -1594,6 +1657,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_list_prim_i_64_strict(
+    Int64List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_list_prim_u_64_strict(
+    Uint64List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_prim_u_8_strict(
     Uint8List? self,
     SseSerializer serializer,
@@ -1630,10 +1705,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_playlist_dto(PlaylistDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_playlist_group_dto(
+    PlaylistGroupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_queue_dto(QueueDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_queue_entry_dto(QueueEntryDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_queue_group_dto(QueueGroupDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_queue_point_dto(QueuePointDto self, SseSerializer serializer);

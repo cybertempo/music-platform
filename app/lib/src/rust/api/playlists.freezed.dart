@@ -92,12 +92,14 @@ extension QueuePointDtoPatterns on QueuePointDto {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( QueuePointDto_StopAfter value)?  stopAfter,TResult Function( QueuePointDto_LoopTo value)?  loopTo,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( QueuePointDto_StopAfter value)?  stopAfter,TResult Function( QueuePointDto_LoopTo value)?  loopTo,TResult Function( QueuePointDto_StopAfterGroup value)?  stopAfterGroup,TResult Function( QueuePointDto_LoopGroup value)?  loopGroup,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case QueuePointDto_StopAfter() when stopAfter != null:
 return stopAfter(_that);case QueuePointDto_LoopTo() when loopTo != null:
-return loopTo(_that);case _:
+return loopTo(_that);case QueuePointDto_StopAfterGroup() when stopAfterGroup != null:
+return stopAfterGroup(_that);case QueuePointDto_LoopGroup() when loopGroup != null:
+return loopGroup(_that);case _:
   return orElse();
 
 }
@@ -115,12 +117,14 @@ return loopTo(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( QueuePointDto_StopAfter value)  stopAfter,required TResult Function( QueuePointDto_LoopTo value)  loopTo,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( QueuePointDto_StopAfter value)  stopAfter,required TResult Function( QueuePointDto_LoopTo value)  loopTo,required TResult Function( QueuePointDto_StopAfterGroup value)  stopAfterGroup,required TResult Function( QueuePointDto_LoopGroup value)  loopGroup,}){
 final _that = this;
 switch (_that) {
 case QueuePointDto_StopAfter():
 return stopAfter(_that);case QueuePointDto_LoopTo():
-return loopTo(_that);}
+return loopTo(_that);case QueuePointDto_StopAfterGroup():
+return stopAfterGroup(_that);case QueuePointDto_LoopGroup():
+return loopGroup(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -134,12 +138,14 @@ return loopTo(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( QueuePointDto_StopAfter value)?  stopAfter,TResult? Function( QueuePointDto_LoopTo value)?  loopTo,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( QueuePointDto_StopAfter value)?  stopAfter,TResult? Function( QueuePointDto_LoopTo value)?  loopTo,TResult? Function( QueuePointDto_StopAfterGroup value)?  stopAfterGroup,TResult? Function( QueuePointDto_LoopGroup value)?  loopGroup,}){
 final _that = this;
 switch (_that) {
 case QueuePointDto_StopAfter() when stopAfter != null:
 return stopAfter(_that);case QueuePointDto_LoopTo() when loopTo != null:
-return loopTo(_that);case _:
+return loopTo(_that);case QueuePointDto_StopAfterGroup() when stopAfterGroup != null:
+return stopAfterGroup(_that);case QueuePointDto_LoopGroup() when loopGroup != null:
+return loopGroup(_that);case _:
   return null;
 
 }
@@ -156,11 +162,13 @@ return loopTo(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( BigInt field0)?  stopAfter,TResult Function( BigInt field0)?  loopTo,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( BigInt field0)?  stopAfter,TResult Function( BigInt field0)?  loopTo,TResult Function( BigInt field0)?  stopAfterGroup,TResult Function( BigInt field0)?  loopGroup,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case QueuePointDto_StopAfter() when stopAfter != null:
 return stopAfter(_that.field0);case QueuePointDto_LoopTo() when loopTo != null:
-return loopTo(_that.field0);case _:
+return loopTo(_that.field0);case QueuePointDto_StopAfterGroup() when stopAfterGroup != null:
+return stopAfterGroup(_that.field0);case QueuePointDto_LoopGroup() when loopGroup != null:
+return loopGroup(_that.field0);case _:
   return orElse();
 
 }
@@ -178,11 +186,13 @@ return loopTo(_that.field0);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( BigInt field0)  stopAfter,required TResult Function( BigInt field0)  loopTo,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( BigInt field0)  stopAfter,required TResult Function( BigInt field0)  loopTo,required TResult Function( BigInt field0)  stopAfterGroup,required TResult Function( BigInt field0)  loopGroup,}) {final _that = this;
 switch (_that) {
 case QueuePointDto_StopAfter():
 return stopAfter(_that.field0);case QueuePointDto_LoopTo():
-return loopTo(_that.field0);}
+return loopTo(_that.field0);case QueuePointDto_StopAfterGroup():
+return stopAfterGroup(_that.field0);case QueuePointDto_LoopGroup():
+return loopGroup(_that.field0);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -196,11 +206,13 @@ return loopTo(_that.field0);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( BigInt field0)?  stopAfter,TResult? Function( BigInt field0)?  loopTo,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( BigInt field0)?  stopAfter,TResult? Function( BigInt field0)?  loopTo,TResult? Function( BigInt field0)?  stopAfterGroup,TResult? Function( BigInt field0)?  loopGroup,}) {final _that = this;
 switch (_that) {
 case QueuePointDto_StopAfter() when stopAfter != null:
 return stopAfter(_that.field0);case QueuePointDto_LoopTo() when loopTo != null:
-return loopTo(_that.field0);case _:
+return loopTo(_that.field0);case QueuePointDto_StopAfterGroup() when stopAfterGroup != null:
+return stopAfterGroup(_that.field0);case QueuePointDto_LoopGroup() when loopGroup != null:
+return loopGroup(_that.field0);case _:
   return null;
 
 }
@@ -336,6 +348,142 @@ class _$QueuePointDto_LoopToCopyWithImpl<$Res>
 /// with the given fields replaced by the non-null parameter values.
 @override @pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
   return _then(QueuePointDto_LoopTo(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as BigInt,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class QueuePointDto_StopAfterGroup extends QueuePointDto {
+  const QueuePointDto_StopAfterGroup(this.field0): super._();
+  
+
+@override final  BigInt field0;
+
+/// Create a copy of QueuePointDto
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$QueuePointDto_StopAfterGroupCopyWith<QueuePointDto_StopAfterGroup> get copyWith => _$QueuePointDto_StopAfterGroupCopyWithImpl<QueuePointDto_StopAfterGroup>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is QueuePointDto_StopAfterGroup&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'QueuePointDto.stopAfterGroup(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $QueuePointDto_StopAfterGroupCopyWith<$Res> implements $QueuePointDtoCopyWith<$Res> {
+  factory $QueuePointDto_StopAfterGroupCopyWith(QueuePointDto_StopAfterGroup value, $Res Function(QueuePointDto_StopAfterGroup) _then) = _$QueuePointDto_StopAfterGroupCopyWithImpl;
+@override @useResult
+$Res call({
+ BigInt field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$QueuePointDto_StopAfterGroupCopyWithImpl<$Res>
+    implements $QueuePointDto_StopAfterGroupCopyWith<$Res> {
+  _$QueuePointDto_StopAfterGroupCopyWithImpl(this._self, this._then);
+
+  final QueuePointDto_StopAfterGroup _self;
+  final $Res Function(QueuePointDto_StopAfterGroup) _then;
+
+/// Create a copy of QueuePointDto
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(QueuePointDto_StopAfterGroup(
+null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
+as BigInt,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class QueuePointDto_LoopGroup extends QueuePointDto {
+  const QueuePointDto_LoopGroup(this.field0): super._();
+  
+
+@override final  BigInt field0;
+
+/// Create a copy of QueuePointDto
+/// with the given fields replaced by the non-null parameter values.
+@override @JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$QueuePointDto_LoopGroupCopyWith<QueuePointDto_LoopGroup> get copyWith => _$QueuePointDto_LoopGroupCopyWithImpl<QueuePointDto_LoopGroup>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is QueuePointDto_LoopGroup&&(identical(other.field0, field0) || other.field0 == field0));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,field0);
+}
+
+@override
+String toString() {
+    return 'QueuePointDto.loopGroup(field0: $field0)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $QueuePointDto_LoopGroupCopyWith<$Res> implements $QueuePointDtoCopyWith<$Res> {
+  factory $QueuePointDto_LoopGroupCopyWith(QueuePointDto_LoopGroup value, $Res Function(QueuePointDto_LoopGroup) _then) = _$QueuePointDto_LoopGroupCopyWithImpl;
+@override @useResult
+$Res call({
+ BigInt field0
+});
+
+
+
+
+}
+/// @nodoc
+class _$QueuePointDto_LoopGroupCopyWithImpl<$Res>
+    implements $QueuePointDto_LoopGroupCopyWith<$Res> {
+  _$QueuePointDto_LoopGroupCopyWithImpl(this._self, this._then);
+
+  final QueuePointDto_LoopGroup _self;
+  final $Res Function(QueuePointDto_LoopGroup) _then;
+
+/// Create a copy of QueuePointDto
+/// with the given fields replaced by the non-null parameter values.
+@override @pragma('vm:prefer-inline') $Res call({Object? field0 = null,}) {
+  return _then(QueuePointDto_LoopGroup(
 null == field0 ? _self.field0 : field0 // ignore: cast_nullable_to_non_nullable
 as BigInt,
   ));

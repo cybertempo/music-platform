@@ -54,6 +54,9 @@ class Playlists {
     }
   }
 
+  bool hasGroups(String id) =>
+      _all.any((p) => p.id == id && p.groups.isNotEmpty);
+
   bool contains(String id) => _all.any((p) => p.id == id);
 
   List<Playlist> get views => [for (final p in _all) view(p)];
@@ -80,6 +83,14 @@ class Playlists {
     offlineState: null,
     smart: false,
     folderId: null,
+    groups: [
+      for (final g in p.groups)
+        (
+          groupId: '${g.groupId}',
+          name: g.name,
+          entryIds: [for (final e in g.entries) '$e'],
+        ),
+    ],
     editable: p.own,
   );
 
