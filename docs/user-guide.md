@@ -94,7 +94,7 @@ app, it shows the queue and song you left, paused.
 Open **Queue** to see what plays next. **(next update)** Swipe a song to the right to remove it. The menu beside each song can pin it, move it up or down, or
 remove it. A pinned song is protected when automatic songs are refreshed.
 
-Each queue row has one dot on the left to drag it, and three dots on the right for a menu. The menu can add a song or playlist after it, stop or loop the queue up to it without deleting the rest, add it to a playlist, like it, mark it *less like this*, ban it, or leave it out of automatic songs. **(next update)** *Less like this* makes a song and similar ones come up less often, but they can still appear. *Ban* means the app never picks that song. Banned songs are listed in Settings. A message after an action can cover the bottom tabs for a few seconds.
+Each queue row has one dot on the left to drag it, and three dots on the right for a menu. The menu can add a song or playlist after it, stop or loop the queue up to it without deleting the rest, add it to a playlist, like it, mark it *less like this*, ban it, or leave it out of automatic songs. **(next update)** *Less like this* makes a song and similar ones come up less often, but they can still appear. *Ban* means the app never picks that song. Banned songs will get a list of their own. A message after an action can cover the bottom tabs for a few seconds.
 
 Tap **Shuffle** to change between off, songs, and whole albums kept in order. Tap **Repeat** to
 change between off, all, and one song.
@@ -175,6 +175,8 @@ how well noise is blocked.
 **Interruptions.** The hearing check doesn't stop for calls, alarms or unplugged headphones. If
 one happens during it, cancel the check and start again. **(next update)** The new hearing check stops for them and waits until you continue. In the listening test, wait until a
 navigation prompt has ended before you answer.
+
+**(next update)** The new check starts with a test beep, so you can set your phone's volume first. Music stays muted during it, and the phone's volume goes back to where it was afterwards. It never raises the volume.
 
 **Hearing check.** This optional check plays quiet beeps and gives a clearly weaker ear a little
 help. It is not a medical test. It can seem stuck on "Step 1 of 8" and then close. That is a fault in the

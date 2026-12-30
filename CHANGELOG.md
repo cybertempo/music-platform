@@ -5,7 +5,21 @@ requests.
 
 ## Unreleased
 
-Nothing yet. Changes for the next version are added here.
+Merged after 0.1.3 and waiting for the next version.
+
+### Added
+
+- Ban a song, so the app never picks it, and mark a song *less like this*, so it comes up less often. (#92)
+- The equalizer's engine: ten bands, presets and a saved curve for each output. Its screen comes later. (#68)
+
+### Changed
+
+- The hearing check sets your phone's volume first, shows its progress, and stops for calls, alarms and unplugged headphones. (#69)
+- "Dislike" is now "less like this", and "Don't recommend" is now "Ban". (#92)
+
+### Fixed
+
+- Liked songs lists each song once, even when YouTube Music has it more than once. A like shows on every copy. (#99)
 
 ## 0.1.3 (30 December 2026)
 

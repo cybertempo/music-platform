@@ -66,7 +66,7 @@
 | Headphone tuning and blind listening test | Released |
 | Loud-volume warning | Released |
 | Hearing check | Released, with known faults: it can close early, and it doesn't stop for calls. Replaced by the new check, merged for 0.1.4. |
-| [Hearing check that sets the volume first, and stops for calls](https://github.com/cybertempo/xendale/pull/69) | Merged for 0.1.4 |
+| [Hearing check that sets the volume first, and stops for calls](https://github.com/cybertempo/xendale/pull/69) | Merged for 0.1.4. The screens for it come in their own pull request. |
 | [Ten-band equalizer](https://github.com/cybertempo/xendale/pull/68) | Engine ready, for 0.1.4. The screen isn't built yet. |
 | Waves (working name): slowly raises and lowers the music, never above your own volume | Planned. The contract calls it `pulse`. |
 | Matching songs to your step pace | Planned |
@@ -84,6 +84,12 @@
 | App icon | Released |
 | Crash reports that name the part that failed | Released |
 | [Diagnostics, and recovery that fits the cause](https://github.com/cybertempo/xendale/pull/75) | In review. It has no screens yet. |
+| Ban and "less like this" | Merged for 0.1.4 ([PR 92](https://github.com/cybertempo/xendale/pull/92)). Until its screens come, the menu keeps the old words. |
+| Liked songs: one entry per recording | Merged for 0.1.4 ([PR 99](https://github.com/cybertempo/xendale/pull/99)) |
+| Chosen songs start sooner | In review ([PR 94](https://github.com/cybertempo/xendale/pull/94)) |
+| Stored details, old covers and update files are cleaned up | In review ([PR 95](https://github.com/cybertempo/xendale/pull/95)) |
+| One headphone tuning per device | In review ([PR 96](https://github.com/cybertempo/xendale/pull/96)). Merge after PR 92 and PR 75. |
+| Equalizer tunings by genre, and several named tunings | In review ([PR 97](https://github.com/cybertempo/xendale/pull/97)). Engine and app side; the screen comes separately. |
 | macOS and Windows | Builds exist, but YouTube audio needs tools set up by hand |
 | Android Auto, your own music server, several devices, casting | Planned |
 
@@ -94,14 +100,15 @@ Not released yet:
 - Saved songs as normal files in `Music/Xendale`. Downloads wait for their turn after this.
 - For 0.1.4, merged: "Ban" replaces "Don't recommend", with a list of banned songs that the app never picks. "Dislike" becomes "less like this": the song and similar ones come up less often, but can still appear ([PR 92](https://github.com/cybertempo/xendale/pull/92)).
 - For 0.1.4, not built yet: Downloads moves into Library and loses its own tab. Selecting and grouping songs in the queue, keeping the order you tapped them in. Ungrouping returns each song to its old neighbours.
-- For 0.1.4: the earbud mode buttons go away, with one tuning per device ([PR 96](https://github.com/cybertempo/xendale/pull/96), in review). The equalizer gets genre presets and several named tunings.
 - For 0.1.4: Moment mode is an icon in the song view, not a Home tile. Swiping a queue song to the right removes it.
 - [Ten-band equalizer](https://github.com/cybertempo/xendale/pull/68) is merged for 0.1.4, but its screen isn't built yet.
+- For 0.1.4, in review: the earbud mode buttons go away, with one tuning per device ([PR 96](https://github.com/cybertempo/xendale/pull/96)); genre tunings and several named tunings in the equalizer ([PR 97](https://github.com/cybertempo/xendale/pull/97)); faster starts for chosen songs ([PR 94](https://github.com/cybertempo/xendale/pull/94)); and cleanup of stored details and old files ([PR 95](https://github.com/cybertempo/xendale/pull/95)).
 - Liked songs shows each song once, and a like shows on every copy of it ([PR 99](https://github.com/cybertempo/xendale/pull/99)). Merged for 0.1.4.
 
 In review, not released:
 
 - [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/xendale/pull/75).
+- The repository's new name and the public-files check with licence notices ([PR 93](https://github.com/cybertempo/xendale/pull/93), [PR 100](https://github.com/cybertempo/xendale/pull/100)).
 
 Also planned: an audit of the app on Android, on an emulator and with a short manual checklist on a phone.
 
