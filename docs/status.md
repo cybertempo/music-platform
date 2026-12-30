@@ -97,6 +97,7 @@ Not released yet:
 - For 0.1.4: the earbud mode buttons go away, with one tuning per device ([PR 96](https://github.com/cybertempo/xendale/pull/96), in review). The equalizer gets genre presets and several named tunings.
 - For 0.1.4: Moment mode is an icon in the song view, not a Home tile. Swiping a queue song to the right removes it.
 - [Ten-band equalizer](https://github.com/cybertempo/xendale/pull/68) is merged for 0.1.4, but its screen isn't built yet.
+- Liked songs shows each song once, and a like shows on every copy of it ([PR 99](https://github.com/cybertempo/xendale/pull/99)). Merged for 0.1.4.
 
 In review, not released:
 
@@ -106,10 +107,10 @@ Also planned: an audit of the app on Android, on an emulator and with a short ma
 
 ## Planned next
 
-Agreed for after 0.1.3, in this order:
+Agreed for after 0.1.4, in this order:
 
 1. **Find a song's best part**, mainly from YouTube's "most replayed" data.
-2. **Use it for Waves**, and possibly for the seek bar, crossfades and a short preview.
+2. **Use it for Waves** (planned after 0.1.4, once the volume limiter and the best-part finder are both done), and possibly for the seek bar, crossfades and a short preview.
 3. **"More like this part"**: recommendations based on the part a listener loves, and why.
 
 Before Waves is built, a limiter has to be tested on Android, so that the swells can't get too loud. The

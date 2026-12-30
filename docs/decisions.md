@@ -84,6 +84,10 @@ anything automatic can only set a share of the chosen volume.
 The hearing check's beeps are separate from the music volume, because the check needs known levels. They
 have a fixed limit of their own, about 85 dB by estimate. That is in the new hearing check, merged for 0.1.4.
 
+## Every feature ships complete
+
+*December 2026.* A feature is released when it works in full, not as a simple first version that is finished later. A smaller version would be used as if it were the real one, so the next release waits instead.
+
 ## Ban and less like this are different
 
 *December 2026. Planned for 0.1.4.* "Less like this" makes a song and similar ones come up less often, but they can still appear. "Ban" means the app never picks that song. The two are kept apart because a listener who dislikes a song once may still want it later, while a banned song should never come back.
