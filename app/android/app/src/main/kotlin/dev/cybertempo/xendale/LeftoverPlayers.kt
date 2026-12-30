@@ -4,7 +4,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import io.flutter.embedding.engine.FlutterEngine
-import kotlin.concurrent.thread
 
 /**
  * Closes the music players when the Flutter engine goes.
@@ -32,8 +31,8 @@ object LeftoverPlayers : FlutterEngine.EngineLifecycleListener {
             Log.e(TAG, "players not closed", e)
             return
         }
-        // After destroy() returns, so no Dart code uses them any more. Closing waits for
-        // the player's threads, so not on this one.
-        Handler(Looper.getMainLooper()).post { thread(name = "close-players") { close() } }
+        // Take the batch on the main loop after destroy() returns. Rust runs
+        // the blocking teardown on a worker that only owns that batch.
+        Handler(Looper.getMainLooper()).post { close() }
     }
 }

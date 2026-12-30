@@ -11,8 +11,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 void playerOpened({required PlatformInt64 handle}) =>
     RustLib.instance.api.crateApiPlayersPlayerOpened(handle: handle);
 
-/// Dart is about to close this player itself.
-void playerClosing({required PlatformInt64 handle}) =>
+/// True only if Dart owns disposal. Native teardown may already own it.
+bool playerClosing({required PlatformInt64 handle}) =>
     RustLib.instance.api.crateApiPlayersPlayerClosing(handle: handle);
 
 /// Closes what an earlier Flutter engine in this process left behind. Call it at start,

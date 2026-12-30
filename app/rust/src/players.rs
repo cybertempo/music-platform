@@ -16,6 +16,8 @@ use std::sync::{Mutex, MutexGuard};
 /// Players by the address of their `mpv_handle`.
 #[derive(Default)]
 struct Players {
+    /// A handle may finish registering after Android starts teardown.
+    detaching: bool,
     /// A running Dart isolate uses them.
     open: BTreeSet<i64>,
     /// Their isolate is going or gone.
@@ -23,6 +25,7 @@ struct Players {
 }
 
 static PLAYERS: Mutex<Players> = Mutex::new(Players {
+    detaching: false,
     open: BTreeSet::new(),
     left: BTreeSet::new(),
 });
@@ -33,36 +36,79 @@ fn players() -> MutexGuard<'static, Players> {
 
 pub(crate) fn opened(handle: i64) {
     if handle != 0 {
-        players().open.insert(handle);
+        players().register(handle, mute);
     }
 }
 
-pub(crate) fn closing(handle: i64) {
-    players().open.remove(&handle);
+fn mute(handle: i64) {
+    if let Some(mpv) = mpv::functions() {
+        mpv.silence(handle);
+    }
+}
+
+impl Players {
+    fn register(&mut self, handle: i64, silence: impl FnOnce(i64)) {
+        if self.detaching {
+            silence(handle);
+            self.left.insert(handle);
+        } else {
+            self.open.insert(handle);
+        }
+    }
+
+    // Both shutdown paths compete for the same handle under PLAYERS.
+    // Once silenced, only the native drain may destroy it.
+    fn claim_for_dart(&mut self, handle: i64) -> bool {
+        self.open.remove(&handle)
+    }
+
+    fn detach(&mut self, mut silence: impl FnMut(i64)) {
+        self.detaching = true;
+        for h in std::mem::take(&mut self.open) {
+            silence(h);
+            self.left.insert(h);
+        }
+    }
+
+    fn drain(&mut self) -> BTreeSet<i64> {
+        std::mem::take(&mut self.left)
+    }
+}
+
+pub(crate) fn closing(handle: i64) -> bool {
+    players().claim_for_dart(handle)
 }
 
 /// Every open player stops calling into Dart. Quick, and done when this returns.
 pub(crate) fn silence() {
-    let mut p = players();
-    let open = std::mem::take(&mut p.open);
-    if open.is_empty() {
-        return;
-    }
-    if let Some(mpv) = mpv::functions() {
-        for h in &open {
-            mpv.silence(*h);
-        }
-    }
-    p.left.extend(open);
+    players().detach(mute);
 }
 
-/// Closes the silenced players. May take a moment, so not on the main thread, and only
-/// once their isolate is gone.
+/// Capture the old batch before scheduling cleanup. A delayed worker must
+/// never drain handles belonging to a later engine that is still detaching.
+pub(crate) fn begin_session() {
+    let left = {
+        let mut p = players();
+        p.detach(mute);
+        p.detaching = false;
+        p.drain()
+    };
+    schedule_destroy(left);
+}
+
+/// Called by Android after its isolate is gone.
 pub(crate) fn close() {
-    let left = std::mem::take(&mut players().left);
-    if left.is_empty() {
-        return;
+    let left = players().drain();
+    schedule_destroy(left);
+}
+
+fn schedule_destroy(left: BTreeSet<i64>) {
+    if !left.is_empty() {
+        std::thread::spawn(move || destroy(left));
     }
+}
+
+fn destroy(left: BTreeSet<i64>) {
     if let Some(mpv) = mpv::functions() {
         for h in left {
             mpv.close(h);
@@ -168,5 +214,45 @@ mod mpv {
 
     pub(super) fn functions() -> Option<&'static Functions> {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Players;
+
+    #[test]
+    fn dart_claim_before_detach_prevents_native_destroy() {
+        let mut p = Players::default();
+        p.open.insert(1);
+        assert!(p.claim_for_dart(1));
+        assert!(!p.claim_for_dart(1));
+        p.detach(|_| unreachable!());
+        assert!(p.drain().is_empty());
+    }
+
+    #[test]
+    fn registration_after_silence_is_muted_and_owned_by_native() {
+        let mut p = Players::default();
+        p.detach(|_| unreachable!());
+        let mut muted = Vec::new();
+        p.register(7, |h| muted.push(h));
+        assert_eq!(muted, [7]);
+        assert!(!p.claim_for_dart(7));
+        assert_eq!(p.drain().into_iter().collect::<Vec<_>>(), [7]);
+    }
+
+    #[test]
+    fn native_claim_excludes_late_music_and_beep_dispose() {
+        let mut p = Players::default();
+        p.open.extend([1, 2]);
+        let mut muted = Vec::new();
+        p.detach(|h| muted.push(h));
+        assert_eq!(muted, [1, 2]);
+        assert!(!p.claim_for_dart(1));
+        p.detach(|_| unreachable!());
+        assert_eq!(p.drain().into_iter().collect::<Vec<_>>(), [1, 2]);
+        assert!(!p.claim_for_dart(2));
+        assert!(p.drain().is_empty());
     }
 }
