@@ -31,7 +31,23 @@ void eqSetBand({required int index, required double gainDb}) => RustLib
     .api
     .crateApiEqualizerEqSetBand(index: index, gainDb: gainDb);
 
+/// Keeps the changes to the listener's own tuning that plays, or a new one without a
+/// chosen name.
 void eqSave() => RustLib.instance.api.crateApiEqualizerEqSave();
+
+/// Keeps the current curve as `name`; `replace` allows overwriting one of the listener's
+/// own.
+void eqSaveAs({required String name, required bool replace}) => RustLib
+    .instance
+    .api
+    .crateApiEqualizerEqSaveAs(name: name, replace: replace);
+
+void eqRename({required String name, required String to}) =>
+    RustLib.instance.api.crateApiEqualizerEqRename(name: name, to: to);
+
+/// The sound stays; it just has no name any more.
+void eqDelete({required String name}) =>
+    RustLib.instance.api.crateApiEqualizerEqDelete(name: name);
 
 void eqSetPreamp({required double db}) =>
     RustLib.instance.api.crateApiEqualizerEqSetPreamp(db: db);
@@ -52,7 +68,12 @@ void eqAssign({required String outputId, required String profile}) => RustLib
 class EqDto {
   final bool enabled;
   final String profile;
+
+  /// The built-in tunings.
   final List<String> presets;
+
+  /// The listener's own, oldest first.
+  final List<String> own;
   final Float64List gains;
   final double preampDb;
   final bool autoHeadroom;
@@ -69,6 +90,7 @@ class EqDto {
     required this.enabled,
     required this.profile,
     required this.presets,
+    required this.own,
     required this.gains,
     required this.preampDb,
     required this.autoHeadroom,
@@ -85,6 +107,7 @@ class EqDto {
       enabled.hashCode ^
       profile.hashCode ^
       presets.hashCode ^
+      own.hashCode ^
       gains.hashCode ^
       preampDb.hashCode ^
       autoHeadroom.hashCode ^
@@ -103,6 +126,7 @@ class EqDto {
           enabled == other.enabled &&
           profile == other.profile &&
           presets == other.presets &&
+          own == other.own &&
           gains == other.gains &&
           preampDb == other.preampDb &&
           autoHeadroom == other.autoHeadroom &&

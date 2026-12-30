@@ -1939,7 +1939,7 @@ class FakeAppApi implements AppApi {
     return ack;
   }
 
-  final _profiles = <String, List<double>>{
+  static final _presets = <String, List<double>>{
     'Flat': List.filled(10, 0),
     'Bass boost': [5, 6, 5, 2, 0, -1, 0, 0, 1, 1],
     'Vocals': [-3, -2, -2, -1, 1, 3, 4, 2, 0, -1],
@@ -1947,7 +1947,28 @@ class FakeAppApi implements AppApi {
     'Warm': [2, 3, 3, 2, 1, 0, -1, -2, -3, -4],
     'Workout': [4, 5, 3, 0, -2, 0, 2, 3, 3, 2],
     'Late night': [-4, -3, 0, 1, 2, 2, 1, 0, -2, -4],
+    'Pop': [1, 2, 1, 0, 0, 1, 2, 2, 2, 1],
+    'Rock': [3, 4, 3, 0, -2, -1, 1, 3, 3, 2],
+    'Hip-hop': [4, 5, 3, 1, -1, -1, 1, 1, 2, 2],
+    'R&B': [3, 4, 3, 1, -1, 0, 1, 1, 1, 1],
+    'Electronic': [4, 4, 2, 0, -2, 0, 1, 2, 3, 3],
+    'Bollywood': [2, 3, 2, 0, 0, 2, 3, 2, 2, 1],
+    'Metal': [2, 3, 2, -1, -2, 0, 2, 3, 3, 1],
+    'Jazz': [1, 2, 1, 1, -1, -1, 0, 1, 2, 2],
+    'Classical': [1, 1, 0, 0, 0, 0, -1, 1, 2, 2],
   };
+  final _ownEq = <String, List<double>>{};
+
+  /// The own tuning called `name`, whatever its capitals.
+  String? _ownEqName(String name) => _ownEq.keys
+      .where((n) => n.toLowerCase() == name.toLowerCase())
+      .firstOrNull;
+  bool _eqNameTaken(String name) =>
+      _ownEqName(name) != null ||
+      [
+        'Custom',
+        ..._presets.keys,
+      ].any((n) => n.toLowerCase() == name.toLowerCase());
   Reply _tune({
     bool? enabled,
     String? name,
@@ -1972,6 +1993,14 @@ class FakeAppApi implements AppApi {
     return ack;
   }
 
+  Reply _relabelEq(String from, String to) {
+    final e = eq.current;
+    return _tune(
+      name: e.activeProfile == from ? to : null,
+      output: e.perOutputProfile == from ? to : null,
+    );
+  }
+
   /// The headroom and curve are close to the engine's, not the same.
   Eq _eqWith({
     bool enabled = false,
@@ -1984,10 +2013,11 @@ class FakeAppApi implements AppApi {
   }) {
     final needed = bands.fold<double>(0, max);
     final applied = headroom ? min(preamp, -needed) : preamp;
-    final saved = _profiles['Custom'];
+    final saved = _presets[name] ?? _ownEq[name];
     return (
       enabled: enabled,
-      presetNames: _profiles.keys.toList(),
+      presetNames: List.unmodifiable(_presets.keys),
+      savedNames: List.unmodifiable(_ownEq.keys),
       activeProfile: name,
       bandGains: List.unmodifiable(bands),
       preampDb: preamp,
@@ -1997,10 +2027,8 @@ class FakeAppApi implements AppApi {
       appliedPreampDb: applied,
       mayDistort: enabled && -applied < needed,
       unsaved:
-          name == 'Custom' &&
-          (saved == null ||
-              [for (var i = 0; i < 10; i++) i]
-                  .any((i) => saved[i] != bands[i])),
+          saved == null ||
+          [for (var i = 0; i < 10; i++) i].any((i) => saved[i] != bands[i]),
       response: [
         for (var i = 0; i <= 60; i++)
           (
@@ -4105,13 +4133,12 @@ class _Commands implements Commands {
     required String commandId,
     required String name,
   }) async {
-    if (!f._profiles.containsKey(name)) return invalid;
-    return f._tune(
-      enabled: true,
-      name: name,
-      bands: f._profiles[name],
-      bypass: false,
-    );
+    final bands =
+        FakeAppApi._presets[name] ??
+        f._ownEq[name] ??
+        (name == f.eq.current.activeProfile ? f.eq.current.bandGains : null);
+    if (bands == null) return const Rejected(ErrorCode.not_found);
+    return f._tune(enabled: true, name: name, bands: bands, bypass: false);
   }
 
   @override
@@ -4128,13 +4155,71 @@ class _Commands implements Commands {
       return invalid;
     final bands = [...f.eq.current.bandGains];
     bands[index] = gainDb;
-    return f._tune(enabled: true, name: 'Custom', bands: bands, bypass: false);
+    final now = f.eq.current.activeProfile;
+    return f._tune(
+      enabled: true,
+      name: f._ownEq.containsKey(now) ? now : 'Custom',
+      bands: bands,
+      bypass: false,
+    );
   }
 
   @override
   Future<Reply> saveCustomEq({required String commandId}) async {
-    f._profiles['Custom'] = [...f.eq.current.bandGains];
-    return f._tune(name: 'Custom');
+    var name = f.eq.current.activeProfile;
+    if (!f._ownEq.containsKey(name)) {
+      name = 'My tuning';
+      for (var i = 2; f._eqNameTaken(name); i++) {
+        name = 'My tuning $i';
+      }
+    }
+    f._ownEq[name] = [...f.eq.current.bandGains];
+    return f._tune(name: name);
+  }
+
+  @override
+  Future<Reply> saveEqAs({
+    required String commandId,
+    required String name,
+    bool replace = false,
+  }) async {
+    final wanted = name.trim();
+    if (wanted.isEmpty || wanted.length > 40) return invalid;
+    final own = f._ownEqName(wanted);
+    if (f._eqNameTaken(wanted) && !(replace && own != null)) return invalid;
+    f._ownEq[own ?? wanted] = [...f.eq.current.bandGains];
+    return f._tune(name: own ?? wanted);
+  }
+
+  @override
+  Future<Reply> renameSavedEq({
+    required String commandId,
+    required String name,
+    required String newName,
+  }) async {
+    final to = newName.trim();
+    if (!f._ownEq.containsKey(name)) return const Rejected(ErrorCode.not_found);
+    if (to.isEmpty || to.length > 40) return invalid;
+    if (to.toLowerCase() != name.toLowerCase() && f._eqNameTaken(to)) {
+      return invalid;
+    }
+    final all = {
+      for (final e in f._ownEq.entries) e.key == name ? to : e.key: e.value,
+    };
+    f._ownEq
+      ..clear()
+      ..addAll(all);
+    return f._relabelEq(name, to);
+  }
+
+  @override
+  Future<Reply> deleteSavedEq({
+    required String commandId,
+    required String name,
+  }) async {
+    if (f._ownEq.remove(name) == null)
+      return const Rejected(ErrorCode.not_found);
+    return f._relabelEq(name, 'Custom');
   }
 
   @override
@@ -4172,7 +4257,8 @@ class _Commands implements Commands {
     if (outputId != s.selected) return invalid;
     // Empty: back to the shared curve, which the fake doesn't keep apart.
     final shown = profile.isEmpty ? f.eq.current.activeProfile : profile;
-    if (!f._profiles.containsKey(shown) &&
+    if (!FakeAppApi._presets.containsKey(shown) &&
+        !f._ownEq.containsKey(shown) &&
         shown != f.eq.current.activeProfile) {
       return invalid;
     }
@@ -4189,7 +4275,10 @@ class _Commands implements Commands {
     return f._tune(
       output: profile,
       name: shown,
-      bands: f._profiles[shown],
+      // Changes not saved yet stay.
+      bands: shown == f.eq.current.activeProfile
+          ? f.eq.current.bandGains
+          : FakeAppApi._presets[shown] ?? f._ownEq[shown],
       bypass: false,
     );
   }

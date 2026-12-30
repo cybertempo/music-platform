@@ -24,7 +24,10 @@ pub struct EqPointDto {
 pub struct EqDto {
     pub enabled: bool,
     pub profile: String,
+    /// The built-in tunings.
     pub presets: Vec<String>,
+    /// The listener's own, oldest first.
+    pub own: Vec<String>,
     pub gains: Vec<f64>,
     pub preamp_db: f64,
     pub auto_headroom: bool,
@@ -44,6 +47,7 @@ impl From<View> for EqDto {
             enabled: v.enabled,
             profile: v.profile,
             presets: v.presets,
+            own: v.own,
             gains: v.gains.to_vec(),
             preamp_db: v.preamp_db,
             auto_headroom: v.auto_headroom,
@@ -61,7 +65,9 @@ impl From<Error> for BridgeError {
     fn from(e: Error) -> Self {
         let kind = match e {
             Error::UnknownProfile(_) | Error::UnknownOutput => "not_found",
-            Error::NoBand(_) | Error::OutOfRange(_) => "invalid",
+            Error::NoBand(_) | Error::OutOfRange(_) | Error::BadName | Error::NameTaken(_) => {
+                "invalid"
+            }
         };
         Self {
             kind: kind.into(),
@@ -194,10 +200,30 @@ pub fn eq_set_band(index: u32, gain_db: f64) -> Result<(), BridgeError> {
     Ok(eq()?.change(|eq| eq.set_band(index as usize, gain_db))?)
 }
 
+/// Keeps the changes to the listener's own tuning that plays, or a new one without a
+/// chosen name.
 #[flutter_rust_bridge::frb(sync)]
 pub fn eq_save() -> Result<(), BridgeError> {
     eq()?.update(Equalizer::save);
     Ok(())
+}
+
+/// Keeps the current curve as `name`; `replace` allows overwriting one of the listener's
+/// own.
+#[flutter_rust_bridge::frb(sync)]
+pub fn eq_save_as(name: String, replace: bool) -> Result<(), BridgeError> {
+    Ok(eq()?.change(|eq| eq.save_as(&name, replace))?)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn eq_rename(name: String, to: String) -> Result<(), BridgeError> {
+    Ok(eq()?.change(|eq| eq.rename(&name, &to))?)
+}
+
+/// The sound stays; it just has no name any more.
+#[flutter_rust_bridge::frb(sync)]
+pub fn eq_delete(name: String) -> Result<(), BridgeError> {
+    Ok(eq()?.change(|eq| eq.delete(&name))?)
 }
 
 #[flutter_rust_bridge::frb(sync)]

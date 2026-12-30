@@ -352,6 +352,26 @@ class EngineCommands extends UnsupportedCommands {
   Future<Reply> saveCustomEq({required String commandId}) => _run(_e.eqSave);
 
   @override
+  Future<Reply> saveEqAs({
+    required String commandId,
+    required String name,
+    bool replace = false,
+  }) => _run(() => _e.eqSaveAs(name, replace: replace));
+
+  @override
+  Future<Reply> renameSavedEq({
+    required String commandId,
+    required String name,
+    required String newName,
+  }) => _run(() => _e.eqRename(name, newName));
+
+  @override
+  Future<Reply> deleteSavedEq({
+    required String commandId,
+    required String name,
+  }) => _run(() => _e.eqDelete(name));
+
+  @override
   Future<Reply> setPreamp({required String commandId, required double db}) =>
       _run(() => _e.eqSetPreamp(db));
 

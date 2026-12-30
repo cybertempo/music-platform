@@ -231,6 +231,13 @@ class FakePort implements EnginePort {
   @override
   void eqSave() => check('eqSave');
   @override
+  void eqSaveAs(String name, {required bool replace}) =>
+      check('eqSaveAs $name $replace');
+  @override
+  void eqRename(String name, String to) => check('eqRename $name>$to');
+  @override
+  void eqDelete(String name) => check('eqDelete $name');
+  @override
   void eqSetPreamp(double db) => check('eqSetPreamp $db');
   @override
   void eqSetAutoHeadroom(bool on) => check('eqSetAutoHeadroom $on');
@@ -1994,6 +2001,7 @@ void main() {
         enabled: true,
         profile: 'Custom',
         presets: const ['Flat', 'Warm'],
+        own: const ['Gym'],
         gains: Float64List.fromList([6, 0, 0, 0, 0, 0, 0, 0, 0, -2.5]),
         preampDb: -1,
         autoHeadroom: true,
@@ -2011,6 +2019,8 @@ void main() {
     expect((e.bandGains.first, e.bandGains.last), (6.0, -2.5));
     expect((e.preampDb, e.appliedPreampDb), (-1.0, -7.8));
     expect(e.perOutputProfile, isEmpty);
+    expect(e.presetNames, ['Flat', 'Warm']);
+    expect(e.savedNames, ['Gym']);
     expect(e.response.single, (hz: 20.0, db: 3.0));
     expect(api.outputs.current.available.single.eqProfile, 'Custom');
 
@@ -2021,6 +2031,9 @@ void main() {
       await c.selectEqPreset(commandId: '2', name: 'Warm'),
       await c.setEqBand(commandId: '3', index: 2, gainDb: 1.5),
       await c.saveCustomEq(commandId: '4'),
+      await c.saveEqAs(commandId: '4a', name: 'Gym', replace: true),
+      await c.renameSavedEq(commandId: '4b', name: 'Gym', newName: 'Run'),
+      await c.deleteSavedEq(commandId: '4c', name: 'Run'),
       await c.setPreamp(commandId: '5', db: -3),
       await c.setAutoHeadroom(commandId: '6', on: false),
       await c.setEqBypass(commandId: '7', on: true),
@@ -2033,6 +2046,9 @@ void main() {
       'eqSelect Warm',
       'eqSetBand 2 1.5',
       'eqSave',
+      'eqSaveAs Gym true',
+      'eqRename Gym>Run',
+      'eqDelete Run',
       'eqSetPreamp -3.0',
       'eqSetAutoHeadroom false',
       'eqSetBypass true',

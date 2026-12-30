@@ -1,5 +1,5 @@
-//! The equalizer a listener sets by hand: ten bands, presets, one saved curve, and a
-//! choice of curve per output.
+//! The equalizer a listener sets by hand: ten bands, built-in tunings, tunings of their
+//! own, and a choice of tuning per output.
 //!
 //! - **Off or flat is untouched sound:** [`Equalizer::segments`] is then empty.
 //! - **Boosts don't distort:** with auto headroom on, everything is first turned down by
@@ -29,10 +29,14 @@ pub const MIN_PREAMP_DB: f64 = -12.0;
 pub type Gains = [f64; BANDS];
 
 pub const FLAT: &str = "Flat";
-/// The listener's own curve.
+/// A curve set by hand that has no name yet. No saved tuning can be called this.
 pub const CUSTOM: &str = "Custom";
+/// What a tuning is called when it is kept without choosing a name.
+const UNNAMED: &str = "My tuning";
+pub const MAX_NAME_CHARS: usize = 40;
 
-const PRESETS: [(&str, Gains); 7] = [
+/// Starting points chosen by hand, not measured: taste differs, so each can be edited.
+const PRESETS: [(&str, Gains); 16] = [
     (FLAT, [0.0; BANDS]),
     (
         "Bass boost",
@@ -58,12 +62,50 @@ const PRESETS: [(&str, Gains); 7] = [
         "Late night",
         [-4.0, -3.0, 0.0, 1.0, 2.0, 2.0, 1.0, 0.0, -2.0, -4.0],
     ),
+    // By genre.
+    ("Pop", [1.0, 2.0, 1.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 1.0]),
+    ("Rock", [3.0, 4.0, 3.0, 0.0, -2.0, -1.0, 1.0, 3.0, 3.0, 2.0]),
+    (
+        "Hip-hop",
+        [4.0, 5.0, 3.0, 1.0, -1.0, -1.0, 1.0, 1.0, 2.0, 2.0],
+    ),
+    ("R&B", [3.0, 4.0, 3.0, 1.0, -1.0, 0.0, 1.0, 1.0, 1.0, 1.0]),
+    (
+        "Electronic",
+        [4.0, 4.0, 2.0, 0.0, -2.0, 0.0, 1.0, 2.0, 3.0, 3.0],
+    ),
+    (
+        "Bollywood",
+        [2.0, 3.0, 2.0, 0.0, 0.0, 2.0, 3.0, 2.0, 2.0, 1.0],
+    ),
+    (
+        "Metal",
+        [2.0, 3.0, 2.0, -1.0, -2.0, 0.0, 2.0, 3.0, 3.0, 1.0],
+    ),
+    ("Jazz", [1.0, 2.0, 1.0, 1.0, -1.0, -1.0, 0.0, 1.0, 2.0, 2.0]),
+    (
+        "Classical",
+        [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 1.0, 2.0, 2.0],
+    ),
 ];
+
+fn preset(name: &str) -> Option<Gains> {
+    PRESETS.iter().find(|(n, _)| *n == name).map(|(_, g)| *g)
+}
+
+/// Names that differ only in capitals look the same in a list.
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum Error {
     #[error("no equalizer profile called {0:?}")]
     UnknownProfile(String),
+    #[error("a tuning needs a name of 1 to {MAX_NAME_CHARS} characters")]
+    BadName,
+    #[error("there is already a tuning called {0:?}")]
+    NameTaken(String),
     #[error("no such output")]
     UnknownOutput,
     #[error("there is no band {0}")]
@@ -101,7 +143,10 @@ pub struct Settings {
     shared: Choice,
     /// Outputs given their own curve, by output id.
     outputs: BTreeMap<String, Choice>,
-    /// The curve behind [`CUSTOM`].
+    /// The listener's own tunings, oldest first.
+    own: Vec<Choice>,
+    /// Read only: the single own curve kept before there could be several.
+    #[serde(skip_serializing)]
     saved: Option<Gains>,
 }
 
@@ -113,26 +158,82 @@ impl Default for Settings {
             preamp_db: 0.0,
             shared: Choice::default(),
             outputs: BTreeMap::new(),
+            own: Vec::new(),
             saved: None,
         }
     }
 }
 
 impl Settings {
-    /// Settings from disk, forced into range so they can never play dangerously loud.
+    /// Settings from disk, forced into range so they can never play dangerously loud, and
+    /// with every tuning in use known by its name.
     fn checked(mut self) -> Self {
         self.preamp_db = self.preamp_db.clamp(MIN_PREAMP_DB, 0.0);
-        let curves = self
-            .outputs
-            .values_mut()
-            .chain([&mut self.shared])
-            .map(|c| &mut c.gains)
-            .chain(&mut self.saved);
-        for g in curves.flatten() {
-            *g = g.clamp(-MAX_GAIN_DB, MAX_GAIN_DB);
+        if let Some(gains) = self.saved.take() {
+            let name = self.free_name();
+            for c in self.in_use() {
+                if c.profile == CUSTOM && c.gains == gains {
+                    c.profile.clone_from(&name);
+                }
+            }
+            self.own.push(Choice {
+                profile: name,
+                gains,
+            });
+        }
+        for c in &mut self.own {
+            clamp(&mut c.gains);
+        }
+        let own = self.own.clone();
+        for c in self.in_use() {
+            clamp(&mut c.gains);
+            if let Some(gains) = preset(&c.profile) {
+                c.gains = gains;
+            } else if !own.iter().any(|o| o.profile == c.profile) {
+                c.profile = CUSTOM.into();
+            }
         }
         self
     }
+
+    /// The shared choice and every output's own.
+    fn in_use(&mut self) -> impl Iterator<Item = &mut Choice> {
+        self.outputs.values_mut().chain([&mut self.shared])
+    }
+
+    fn own(&self, name: &str) -> Option<Gains> {
+        self.own.iter().find(|c| c.profile == name).map(|c| c.gains)
+    }
+
+    fn taken(&self, name: &str) -> bool {
+        same_name(name, CUSTOM)
+            || PRESETS.iter().any(|(n, _)| same_name(n, name))
+            || self.own.iter().any(|c| same_name(&c.profile, name))
+    }
+
+    /// "My tuning", or "My tuning 2" and so on.
+    fn free_name(&self) -> String {
+        std::iter::once(UNNAMED.to_owned())
+            .chain((2..).map(|n| format!("{UNNAMED} {n}")))
+            .find(|n| !self.taken(n))
+            .unwrap_or_default()
+    }
+}
+
+fn clamp(gains: &mut Gains) {
+    for g in gains {
+        *g = g.clamp(-MAX_GAIN_DB, MAX_GAIN_DB);
+    }
+}
+
+/// `name` as it is kept, if it can be one.
+fn tidy(name: &str) -> Result<String> {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let long = name.chars().count() > MAX_NAME_CHARS;
+    if name.is_empty() || long || name.chars().any(char::is_control) {
+        return Err(Error::BadName);
+    }
+    Ok(name)
 }
 
 /// Everything the equalizer page shows.
@@ -140,7 +241,10 @@ impl Settings {
 pub struct View {
     pub enabled: bool,
     pub profile: String,
+    /// The built-in tunings.
     pub presets: Vec<String>,
+    /// The listener's own tunings, oldest first.
+    pub own: Vec<String>,
     pub gains: Gains,
     pub preamp_db: f64,
     pub auto_headroom: bool,
@@ -152,7 +256,7 @@ pub struct View {
     pub applied_preamp_db: f64,
     /// Loud songs can distort: auto headroom is off and the preamp isn't low enough.
     pub may_distort: bool,
-    /// The listener's own curve has changes [`Equalizer::save`] would keep.
+    /// The curve has changes [`Equalizer::save`] would keep.
     pub unsaved: bool,
     /// What the ten bands do together, as `(Hz, dB)` from 20 Hz to 20 kHz.
     pub response: Vec<(f64, f64)>,
@@ -212,11 +316,8 @@ impl Equalizer {
 
     fn profile(&self, name: &str) -> Result<Gains> {
         let current = self.choice();
-        PRESETS
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map(|(_, g)| *g)
-            .or_else(|| self.settings.saved.filter(|_| name == CUSTOM))
+        preset(name)
+            .or_else(|| self.settings.own(name))
             // Being edited, not saved yet.
             .or_else(|| (name == current.profile).then_some(current.gains))
             .ok_or_else(|| Error::UnknownProfile(name.into()))
@@ -229,7 +330,7 @@ impl Equalizer {
         self.bypass = false;
     }
 
-    /// Plays a preset or the saved curve, and turns the equalizer on to hear it.
+    /// Plays a tuning as it was saved, and turns the equalizer on to hear it.
     pub fn select(&mut self, name: &str) -> Result<()> {
         let gains = self.profile(name)?;
         self.choose(name, gains);
@@ -237,24 +338,101 @@ impl Equalizer {
         Ok(())
     }
 
-    /// Moves one band, starting the listener's own curve from whatever plays now.
+    /// Moves one band. A tuning of the listener's own keeps its name while it is edited;
+    /// from anything else this starts a new curve, [`CUSTOM`].
     pub fn set_band(&mut self, index: usize, gain_db: f64) -> Result<()> {
-        let mut gains = self.choice().gains;
+        let now = self.choice();
+        let (name, mut gains) = (now.profile.clone(), now.gains);
         let band = gains.get_mut(index).ok_or(Error::NoBand(index))?;
         if !(-MAX_GAIN_DB..=MAX_GAIN_DB).contains(&gain_db) {
             return Err(Error::OutOfRange(gain_db));
         }
         *band = gain_db;
-        self.choose(CUSTOM, gains);
+        let own = self.settings.own(&name).is_some();
+        self.choose(if own { &name } else { CUSTOM }, gains);
         self.set_enabled(true);
         Ok(())
     }
 
-    /// Keeps the current curve as [`CUSTOM`].
+    /// Keeps the changes to the listener's own tuning that plays. Anything else becomes a
+    /// new one with a name of ours.
     pub fn save(&mut self) {
+        let mut name = self.choice().profile.clone();
+        if self.settings.own(&name).is_none() {
+            name = self.settings.free_name();
+        }
+        self.keep(name);
+    }
+
+    /// Keeps the current curve under `name`. `replace` allows overwriting another tuning
+    /// of the listener's own; built-in ones can't be.
+    pub fn save_as(&mut self, name: &str, replace: bool) -> Result<()> {
+        let mut name = tidy(name)?;
+        if self.settings.taken(&name) {
+            let own = &self.settings.own;
+            match own.iter().find(|c| same_name(&c.profile, &name)) {
+                Some(c) if replace => name.clone_from(&c.profile),
+                _ => return Err(Error::NameTaken(name)),
+            }
+        }
+        self.keep(name);
+        Ok(())
+    }
+
+    fn keep(&mut self, name: String) {
         let gains = self.choice().gains;
-        self.settings.saved = Some(gains);
-        self.choose(CUSTOM, gains);
+        let own = &mut self.settings.own;
+        if let Some(c) = own.iter_mut().find(|c| c.profile == name) {
+            let before = std::mem::replace(&mut c.gains, gains);
+            // Other outputs playing this tuning follow, unless they have changes.
+            for c in self.settings.in_use() {
+                if c.profile == name && c.gains == before {
+                    c.gains = gains;
+                }
+            }
+        } else {
+            own.push(Choice {
+                profile: name.clone(),
+                gains,
+            });
+        }
+        self.choose(&name, gains);
+    }
+
+    pub fn rename(&mut self, name: &str, to: &str) -> Result<()> {
+        let to = tidy(to)?;
+        if self.settings.own(name).is_none() {
+            return Err(Error::UnknownProfile(name.into()));
+        }
+        // Changing only its capitals is fine.
+        if !same_name(name, &to) && self.settings.taken(&to) {
+            return Err(Error::NameTaken(to));
+        }
+        self.relabel(name, &to);
+        for c in &mut self.settings.own {
+            if c.profile == name {
+                c.profile.clone_from(&to);
+            }
+        }
+        Ok(())
+    }
+
+    /// Forgets a tuning. Where it plays, the sound stays, as a curve without a name.
+    pub fn delete(&mut self, name: &str) -> Result<()> {
+        if self.settings.own(name).is_none() {
+            return Err(Error::UnknownProfile(name.into()));
+        }
+        self.settings.own.retain(|c| c.profile != name);
+        self.relabel(name, CUSTOM);
+        Ok(())
+    }
+
+    fn relabel(&mut self, from: &str, to: &str) {
+        for c in self.settings.in_use() {
+            if c.profile == from {
+                c.profile = to.into();
+            }
+        }
     }
 
     pub fn set_preamp(&mut self, db: f64) -> Result<()> {
@@ -398,14 +576,11 @@ impl Equalizer {
     pub fn view(&self) -> View {
         let s = &self.settings;
         let now = self.choice();
-        let mut presets: Vec<String> = PRESETS.iter().map(|(n, _)| (*n).into()).collect();
-        if s.saved.is_some() {
-            presets.push(CUSTOM.into());
-        }
         View {
             enabled: s.enabled,
             profile: now.profile.clone(),
-            presets,
+            presets: PRESETS.iter().map(|(n, _)| (*n).into()).collect(),
+            own: s.own.iter().map(|c| c.profile.clone()).collect(),
             gains: now.gains,
             preamp_db: s.preamp_db,
             auto_headroom: s.auto_headroom,
@@ -417,7 +592,7 @@ impl Equalizer {
                 .map(|c| c.profile.clone()),
             applied_preamp_db: self.applied_preamp_db(),
             may_distort: s.enabled && -self.applied_preamp_db() < self.derived.needed_db,
-            unsaved: now.profile == CUSTOM && s.saved != Some(now.gains),
+            unsaved: preset(&now.profile).is_none() && s.own(&now.profile) != Some(now.gains),
             response: self.derived.response.clone(),
         }
     }
