@@ -165,7 +165,7 @@ Tips:
 
 - Hold **Original** to compare. Both sides play equally loud, so louder doesn't win by accident.
 - Set the equalizer in your earbuds' own app to neutral, or the two will add up.
-- Noise cancelling changes the sound, so *Off*, *On* and *Transparency* each keep their own tuning.
+- Each device has one tuning. Noise cancelling can change the sound a little, so make the tuning in the mode you use most.
 - If a Bluetooth or USB device is really a speaker, turn on **This is a speaker**.
 
 Tuning changes the balance of bass, voices and treble. It can't change how wide the sound feels or

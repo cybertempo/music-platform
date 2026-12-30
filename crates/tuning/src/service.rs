@@ -11,7 +11,7 @@ use crate::curve::Curve;
 use crate::db::{Database, Form, Model, best_pair};
 use crate::hearing::{self, Beep, HearingCheck, Problem};
 use crate::listen::{self, Answer, Focus, ListeningTest, Outcome, ROUNDS, Start, implied_error};
-use crate::profiles::{Basis, Listener, Mode, OutputProfile, Profiles, Saved, Target, Taste};
+use crate::profiles::{Basis, Listener, OutputProfile, Profiles, Saved, Target, Taste};
 use crate::refs::{self, Suggestion};
 use crate::safety::{Listening, Safety, Warning};
 use crate::tune::{Ears, Tuning, make_like};
@@ -211,7 +211,7 @@ impl State {
     /// The tuning that plays now, with help for a weaker ear.
     fn active(&self) -> Tuning {
         let p = self.profile();
-        match p.current() {
+        match &p.tuning {
             // Switched off: the untouched sound.
             Some(_) if !p.enabled => Tuning::default(),
             Some(s) => s.tuning.with_ears(&self.ears()),
@@ -378,22 +378,16 @@ impl<H: Host> Service<H> {
         self.update_profile(|p| p.enabled = on)
     }
 
-    pub fn set_mode(&self, mode: Mode) -> Result<()> {
-        self.update_profile(|p| p.mode = mode)
-    }
-
     /// The output is a speaker: no hearing help or loudness warnings.
     pub fn set_speaker(&self, speaker: bool) -> Result<()> {
         self.update_profile(|p| p.speaker = speaker)
     }
 
-    /// Forgets the tuning of the current output and mode.
+    /// Forgets the tuning of the current output.
     pub fn remove(&self) -> Result<()> {
         self.update_profile(|p| {
-            p.saved.remove(&p.mode);
-            if p.saved.is_empty() {
-                p.enabled = false;
-            }
+            p.tuning = None;
+            p.enabled = false;
         })
     }
 
@@ -463,13 +457,13 @@ impl<H: Host> Service<H> {
         target: &Target,
         online: bool,
     ) -> Result<Saved> {
-        let (output, mode, choice, liked, taste) = {
+        let (output, choice, liked, taste) = {
             let mut s = self.lock();
             s.choice += 1;
             let p = s.profile();
-            let liked = p.current().and_then(|c| c.liked.clone());
+            let liked = p.tuning.and_then(|c| c.liked);
             let taste = s.profiles.listener.taste.clone();
-            (s.output_id()?, p.mode, s.choice, liked, taste)
+            (s.output_id()?, s.choice, liked, taste)
         };
         let saved = match device {
             Some(d) => self.measured(d, target, taste, liked, online).await?,
@@ -486,7 +480,7 @@ impl<H: Host> Service<H> {
             s.last_test = None;
             s.profiles.update(&output, |p| {
                 p.enabled = true;
-                p.saved.insert(mode, saved.clone());
+                p.tuning = Some(saved.clone());
             });
             Ok(saved)
         })
@@ -607,7 +601,7 @@ impl<H: Host> Service<H> {
             let mut s = self.lock();
             s.output_id()?;
             s.choice += 1;
-            let current = s.profile().current().cloned();
+            let current = s.profile().tuning;
             (s.choice, current, s.profiles.listener.clone())
         };
         let mut test = Test {
@@ -695,13 +689,13 @@ impl<H: Host> Service<H> {
                         target: Target::Mine,
                         tuning,
                         quality: Some(quality),
-                        liked: s.profile().current().and_then(|c| c.liked.clone()),
+                        liked: s.profile().tuning.and_then(|c| c.liked),
                     }
                 }
             };
             s.profiles.update(&id, |p| {
                 p.enabled = true;
-                p.saved.insert(p.mode, saved);
+                p.tuning = Some(saved);
             });
             s.last_test = Some(TestResult::Applied);
             Ok(())
@@ -766,7 +760,7 @@ impl<H: Host> Service<H> {
                 hearing::Outcome::Failed(why) => CheckResult::Failed(why),
                 hearing::Outcome::Done(mut h) => {
                     if let Some(Basis::Measured { device, .. }) =
-                        s.profile().current().map(|c| c.basis.clone())
+                        s.profile().tuning.map(|c| c.basis)
                     {
                         h.taken_on = Some(device);
                     }

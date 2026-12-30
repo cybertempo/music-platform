@@ -395,8 +395,8 @@ typedef LocalFolder = ({
 });
 typedef Output = ({String id, String name, String kind, String eqProfile});
 
-/// Noise cancelling changes how earbuds sound, so each mode has its own tuning. The
-/// app can't tell which mode is on; the listener picks it.
+/// No longer used: an output has one tuning, whatever its noise cancelling does. Goes
+/// once the UI stops using it.
 enum TuningMode { normal, noiseCancelling, transparency }
 
 /// What to listen for in a round of the listening test.

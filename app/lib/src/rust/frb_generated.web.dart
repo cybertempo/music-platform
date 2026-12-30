@@ -320,9 +320,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TrackDto> dco_decode_list_track_dto(dynamic raw);
 
   @protected
-  List<TuningModeDto> dco_decode_list_tuning_mode_dto(dynamic raw);
-
-  @protected
   LocalFolderDto dco_decode_local_folder_dto(dynamic raw);
 
   @protected
@@ -469,9 +466,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TuningFocusDto dco_decode_tuning_focus_dto(dynamic raw);
-
-  @protected
-  TuningModeDto dco_decode_tuning_mode_dto(dynamic raw);
 
   @protected
   TuningTestDto dco_decode_tuning_test_dto(dynamic raw);
@@ -844,11 +838,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TrackDto> sse_decode_list_track_dto(SseDeserializer deserializer);
 
   @protected
-  List<TuningModeDto> sse_decode_list_tuning_mode_dto(
-    SseDeserializer deserializer,
-  );
-
-  @protected
   LocalFolderDto sse_decode_local_folder_dto(SseDeserializer deserializer);
 
   @protected
@@ -1011,9 +1000,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TuningFocusDto sse_decode_tuning_focus_dto(SseDeserializer deserializer);
-
-  @protected
-  TuningModeDto sse_decode_tuning_mode_dto(SseDeserializer deserializer);
 
   @protected
   TuningTestDto sse_decode_tuning_test_dto(SseDeserializer deserializer);
@@ -1494,12 +1480,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_track_dto(List<TrackDto> self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_tuning_mode_dto(
-    List<TuningModeDto> self,
-    SseSerializer serializer,
-  );
-
-  @protected
   void sse_encode_local_folder_dto(
     LocalFolderDto self,
     SseSerializer serializer,
@@ -1717,9 +1697,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     TuningFocusDto self,
     SseSerializer serializer,
   );
-
-  @protected
-  void sse_encode_tuning_mode_dto(TuningModeDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_tuning_test_dto(TuningTestDto self, SseSerializer serializer);

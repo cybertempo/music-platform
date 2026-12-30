@@ -10,7 +10,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `run`, `saved`, `seed`, `service_for`, `tuning`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AppHost`, `Tuning`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `changed`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `play_through`, `save_listening`, `save`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `changed`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `play_through`, `save_listening`, `save`
 
 /// The tuning now and after every change. A new listener means a new player (the app's
 /// screens can restart while the engine lives on), so the filters are sent again. If
@@ -47,7 +47,7 @@ Future<List<HeadphoneSuggestionDto>> tuningSuggest({
   form: form,
 );
 
-/// Tunes the current output and mode. `mine` aims for the listener's own sound; without
+/// Tunes the current output. `mine` aims for the listener's own sound; without
 /// it, no `target` means neutral. No `device` means it isn't in the database.
 Future<void> tuningApply({
   String? device,
@@ -61,9 +61,6 @@ Future<void> tuningApply({
 
 void tuningSetEnabled({required bool on_}) =>
     RustLib.instance.api.crateApiTuningTuningSetEnabled(on_: on_);
-
-void tuningSetMode({required TuningModeDto mode}) =>
-    RustLib.instance.api.crateApiTuningTuningSetMode(mode: mode);
 
 /// Plays the original sound, as loud as the tuned one, until called with `false`.
 void tuningCompare({required bool original}) =>
@@ -357,11 +354,9 @@ class SavedTuningDto {
 enum TuningAnswerDto { a, b, same }
 
 class TuningDto {
-  final TuningModeDto mode;
   final bool enabled;
   final bool comparing;
   final SavedTuningDto? current;
-  final List<TuningModeDto> savedModes;
   final TuningTestDto? test;
 
   /// The last test's tuning was applied (`true`) or the original won (`false`).
@@ -376,11 +371,9 @@ class TuningDto {
   final LoudnessDto loudness;
 
   const TuningDto({
-    required this.mode,
     required this.enabled,
     required this.comparing,
     this.current,
-    required this.savedModes,
     this.test,
     this.lastTestApplied,
     required this.hasTaste,
@@ -391,11 +384,9 @@ class TuningDto {
 
   @override
   int get hashCode =>
-      mode.hashCode ^
       enabled.hashCode ^
       comparing.hashCode ^
       current.hashCode ^
-      savedModes.hashCode ^
       test.hashCode ^
       lastTestApplied.hashCode ^
       hasTaste.hashCode ^
@@ -408,11 +399,9 @@ class TuningDto {
       identical(this, other) ||
       other is TuningDto &&
           runtimeType == other.runtimeType &&
-          mode == other.mode &&
           enabled == other.enabled &&
           comparing == other.comparing &&
           current == other.current &&
-          savedModes == other.savedModes &&
           test == other.test &&
           lastTestApplied == other.lastTestApplied &&
           hasTaste == other.hasTaste &&
@@ -422,8 +411,6 @@ class TuningDto {
 }
 
 enum TuningFocusDto { bass, voices, treble, warmth, finalCheck }
-
-enum TuningModeDto { normal, noiseCancelling, transparency }
 
 class TuningTestDto {
   final int round;

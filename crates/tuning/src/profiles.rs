@@ -9,20 +9,6 @@ use crate::hearing::Hearing;
 use crate::listen::Gains;
 use crate::tune::{Match, Tuning};
 
-/// Noise cancelling changes how many earbuds sound, and the app can't see which mode
-/// they are in, so each mode has its own tuning and the listener switches.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Mode {
-    /// Devices without noise cancelling, or with it off.
-    #[default]
-    Normal,
-    NoiseCancelling,
-    Transparency,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Basis {
@@ -81,24 +67,59 @@ pub struct Saved {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "StoredProfile")]
 pub struct OutputProfile {
-    pub mode: Mode,
     /// Off keeps the tuning but plays the original sound.
     pub enabled: bool,
     /// The listener said it is a speaker. Android can't always tell one from
     /// headphones.
-    #[serde(default)]
     pub speaker: bool,
-    pub saved: BTreeMap<Mode, Saved>,
+    pub tuning: Option<Saved>,
+    /// Tunings from [`PerMode`] that weren't in use. Nothing shows them; they are only
+    /// kept so that the update deletes nothing the listener made.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    older: Vec<Saved>,
 }
 
-impl OutputProfile {
-    pub fn current(&self) -> Option<&Saved> {
-        self.saved.get(&self.mode)
-    }
-    /// What should play now.
-    pub fn active(&self) -> Option<&Tuning> {
-        self.current().filter(|_| self.enabled).map(|s| &s.tuning)
+/// An [`OutputProfile`] as saved by any version.
+#[derive(Deserialize)]
+struct StoredProfile {
+    enabled: bool,
+    #[serde(default)]
+    speaker: bool,
+    #[serde(default)]
+    tuning: Option<Saved>,
+    #[serde(default)]
+    older: Vec<Saved>,
+    #[serde(flatten)]
+    per_mode: Option<PerMode>,
+}
+
+/// Up to 0.1.3 an output had a tuning for each noise-cancelling mode, and the listener
+/// chose the mode in the app.
+#[derive(Deserialize)]
+struct PerMode {
+    mode: String,
+    saved: BTreeMap<String, Saved>,
+}
+
+impl From<StoredProfile> for OutputProfile {
+    fn from(s: StoredProfile) -> Self {
+        let mut p = Self {
+            enabled: s.enabled,
+            speaker: s.speaker,
+            tuning: s.tuning,
+            older: s.older,
+        };
+        if let Some(PerMode { mode, mut saved }) = s.per_mode {
+            // The one in use. If that mode had none, one made for another mode, which
+            // could no longer be reached otherwise.
+            p.tuning = saved
+                .remove(&mode)
+                .or_else(|| saved.pop_first().map(|(_, s)| s));
+            p.older.extend(saved.into_values());
+        }
+        p
     }
 }
 
@@ -140,27 +161,16 @@ mod tests {
         }
     }
 
+    fn target(p: &OutputProfile) -> Option<&Target> {
+        p.tuning.as_ref().map(|s| &s.target)
+    }
+
     #[test]
-    fn outputs_and_modes_dont_share_tunings() {
+    fn outputs_dont_share_tunings() {
         let mut p = Profiles::default();
-        p.update("buds", |o| {
-            o.enabled = true;
-            o.saved.insert(Mode::Normal, saved("one"));
-            o.saved.insert(Mode::NoiseCancelling, saved("two"));
-        });
-        assert!(p.get("speaker").active().is_none());
-        assert_eq!(
-            p.get("buds").current().unwrap().target,
-            Target::Model("one".into())
-        );
-        p.update("buds", |o| o.mode = Mode::NoiseCancelling);
-        assert_eq!(
-            p.get("buds").current().unwrap().target,
-            Target::Model("two".into())
-        );
-        p.update("buds", |o| o.enabled = false);
-        assert!(p.get("buds").active().is_none());
-        assert!(p.get("buds").current().is_some());
+        p.update("buds", |o| o.tuning = Some(saved("one")));
+        assert!(p.get("speaker").tuning.is_none());
+        assert_eq!(target(&p.get("buds")), Some(&Target::Model("one".into())));
     }
 
     #[test]
@@ -168,9 +178,42 @@ mod tests {
         let mut p = Profiles::default();
         p.update("buds", |o| {
             o.enabled = true;
-            o.saved.insert(Mode::Transparency, saved("x"));
+            o.tuning = Some(saved("x"));
+            o.older = vec![saved("y")];
         });
         let text = serde_json::to_string(&p).unwrap();
         assert_eq!(serde_json::from_str::<Profiles>(&text).unwrap(), p);
+    }
+
+    /// As 0.1.3 stored it.
+    fn per_mode(mode: &str, with_tuning: &[&str]) -> OutputProfile {
+        let all: serde_json::Map<_, _> = with_tuning
+            .iter()
+            .map(|m| ((*m).to_owned(), serde_json::to_value(saved(m)).unwrap()))
+            .collect();
+        let text = serde_json::json!({
+            "outputs": { "buds": { "mode": mode, "enabled": true, "speaker": true, "saved": all } }
+        });
+        let p: Profiles = serde_json::from_value(text).unwrap();
+        // Still the same after it is saved in today's form.
+        let again = serde_json::to_string(&p).unwrap();
+        assert_eq!(serde_json::from_str::<Profiles>(&again).unwrap(), p);
+        p.get("buds")
+    }
+
+    #[test]
+    fn a_tuning_per_mode_becomes_one() {
+        let all = ["normal", "noise_cancelling", "transparency"];
+        for mode in all {
+            let p = per_mode(mode, &all);
+            assert!(p.enabled && p.speaker);
+            assert_eq!(target(&p), Some(&Target::Model(mode.into())));
+            assert_eq!(p.older.len(), 2);
+        }
+        // Left in a mode without a tuning: the one they made is used.
+        let p = per_mode("noise_cancelling", &["transparency"]);
+        assert_eq!(target(&p), Some(&Target::Model("transparency".into())));
+        assert!(p.older.is_empty());
+        assert!(per_mode("transparency", &[]).tuning.is_none());
     }
 }

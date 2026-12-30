@@ -6,7 +6,7 @@
 //!   measured device, or a whole tuning for one nobody measured.
 //! - [`hearing`] checks for a weaker ear, and [`safety`] warns about loud listening.
 //! - [`refs`] suggests which well-regarded headphone a device can get close to.
-//! - [`profiles`] remembers a tuning for each output and noise-cancelling mode.
+//! - [`profiles`] remembers a tuning for each output.
 //! - [`service`] puts them together for the app.
 //!
 //! EQ copies tonal balance. It can't copy soundstage, distortion or isolation, and the
