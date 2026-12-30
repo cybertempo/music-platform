@@ -415,3 +415,143 @@ fn a_kept_playlist_holds_its_songs_in_order_with_repeats() {
     l.unfollow_playlist(&p.id).unwrap();
     assert!(l.followed_playlist(&p.id).unwrap().is_none());
 }
+
+/// God's Plan, as YouTube Music lists it twice, and a live take of it.
+fn uploads() -> [Track; 3] {
+    let song = |id: &str, title: &str| Track {
+        title: title.into(),
+        ..track_by(id, Some("Drake"))
+    };
+    [
+        song("FrsOnNxIrg8", "God's Plan"),
+        song("m1a_GqJf02M", "God's Plan"),
+        song("live", "God's Plan (Live)"),
+    ]
+}
+
+#[test]
+fn a_like_counts_for_every_upload_of_the_recording() {
+    let l = lib();
+    let [a, b, live] = uploads();
+    l.upsert_tracks(&[a.clone(), b.clone(), live.clone()])
+        .unwrap();
+    l.like(&a).unwrap();
+    assert!(l.is_liked(&b.id).unwrap());
+    assert!(!l.is_liked(&live.id).unwrap());
+    let all = [a.clone(), b.clone(), live.clone()];
+    assert_eq!(l.liked_among(&all).unwrap(), [a.id.clone(), b.id.clone()]);
+    // Taken back from the other one.
+    l.unlike(&b.id).unwrap();
+    assert!(!l.is_liked(&a.id).unwrap());
+    assert!(l.liked().unwrap().is_empty());
+    // The live take is liked on its own.
+    l.like(&live).unwrap();
+    l.like(&a).unwrap();
+    l.unlike(&b.id).unwrap();
+    assert_eq!(l.liked().unwrap(), [live.id]);
+}
+
+#[test]
+fn a_song_liked_twice_is_listed_once_and_nothing_is_lost() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let [a, b, _] = uploads();
+    let l = Library::open(&path, "phone").unwrap();
+    l.like(&a).unwrap();
+    l.like(&track("other")).unwrap();
+    l.like(&b).unwrap();
+    let p = l.create_playlist("Mine").unwrap();
+    l.add_to_playlist(&p, &[a.clone(), b.clone()], 0).unwrap();
+    for t in [&a, &b, &b] {
+        l.record_listen(&ListenEvent {
+            track: t.id.clone(),
+            played_at: 1,
+            played_ms: 1000,
+            manual: true,
+            device: "phone".into(),
+        })
+        .unwrap();
+    }
+    drop(l);
+
+    let l = Library::open(&path, "phone").unwrap();
+    assert_eq!(l.liked().unwrap(), [b.id.clone(), id("other")]);
+    assert_eq!(l.playlist(&p).unwrap().entries.len(), 2);
+    assert_eq!(l.play_count(&a.id).unwrap(), 1);
+    assert_eq!(l.play_count(&b.id).unwrap(), 2);
+    // The one on this device is the one that plays offline.
+    l.pin(&a, &PinReason::Manual).unwrap();
+    l.update_download(&a.id, &ready()).unwrap();
+    assert_eq!(l.liked().unwrap(), [a.id.clone(), id("other")]);
+    l.unlike(&a.id).unwrap();
+    assert_eq!(l.liked().unwrap(), [id("other")]);
+}
+
+#[test]
+fn disliking_one_upload_takes_the_like_of_the_other() {
+    let l = lib();
+    let [a, b, _] = uploads();
+    l.like(&a).unwrap();
+    l.dislike(&b).unwrap();
+    assert!(l.liked().unwrap().is_empty());
+    l.like(&a).unwrap();
+    assert!(l.disliked().unwrap().is_empty());
+}
+
+#[test]
+fn details_that_arrive_later_count() {
+    let l = lib();
+    let [a, b, _] = uploads();
+    let bare = Track {
+        title: "?".into(),
+        ..a.clone()
+    };
+    l.like(&bare).unwrap();
+    l.upsert_tracks(std::slice::from_ref(&b)).unwrap();
+    assert!(!l.is_liked(&b.id).unwrap());
+    l.upsert_tracks(&[a]).unwrap();
+    assert!(l.is_liked(&b.id).unwrap());
+}
+
+#[test]
+fn a_ban_holds_for_uploads_of_a_liked_song() {
+    let l = lib();
+    let [a, b, live] = uploads();
+    let live2 = Track {
+        id: id("live2"),
+        ..live.clone()
+    };
+    l.upsert_tracks(&[a.clone(), b.clone()]).unwrap();
+    l.like(&a).unwrap();
+    l.like(&live).unwrap();
+    l.block(BlockTarget::Track(a.id.clone())).unwrap();
+    let f = l.block_filter().unwrap();
+    assert!(f.blocks(&a) && f.blocks(&b));
+    // They like the live take, whichever upload of it.
+    assert!(!f.blocks(&live) && !f.blocks(&live2));
+}
+
+/// `cargo test --release -p music-library likes_are_fast -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn likes_are_fast() {
+    let l = lib();
+    let song = |i: usize| Track {
+        title: format!("Song {i} (Official Audio)"),
+        ..track_by(&format!("t{i}"), Some(&format!("Artist {}", i % 300)))
+    };
+    let tracks: Vec<Track> = (0..10_000).map(song).collect();
+    l.upsert_tracks(&tracks).unwrap();
+    for t in &tracks[..1000] {
+        l.like(t).unwrap();
+    }
+    let t0 = std::time::Instant::now();
+    assert_eq!(l.liked().unwrap().len(), 1000);
+    println!("1,000 likes read: {:?}", t0.elapsed());
+    let t0 = std::time::Instant::now();
+    let known: Vec<Track> = (tracks.iter())
+        .map(|t| l.track(&t.id).unwrap().unwrap())
+        .collect();
+    assert_eq!(l.liked_among(&known).unwrap().len(), 1000);
+    println!("10,000 songs marked: {:?}", t0.elapsed());
+}

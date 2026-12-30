@@ -321,6 +321,41 @@ impl Engine {
         self.library().like(&t)
     }
 
+    /// Takes a like back, however the song was liked: also as another upload of the same
+    /// recording.
+    pub async fn unlike(&self, id: &TrackId) -> Result<()> {
+        if let Some(t) = self.known(id).await {
+            self.remember(&[t]);
+        }
+        self.library().unlike(id)
+    }
+
+    /// Those of `ids` that show as liked: liked themselves, or as another upload of the same
+    /// recording. Songs the app has no details of are left out.
+    pub async fn liked_among(&self, ids: &[TrackId]) -> Result<Vec<TrackId>> {
+        if self.library().liked()?.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut tracks = Vec::with_capacity(ids.len());
+        for id in ids {
+            tracks.extend(self.known(id).await);
+        }
+        self.library().liked_among(&tracks)
+    }
+
+    /// A track's details if they are on this device. Files in the music folders are only in
+    /// the library once they were played.
+    async fn known(&self, id: &TrackId) -> Option<Track> {
+        if let Ok(Some(t)) = self.library().track(id) {
+            return Some(t);
+        }
+        let source = self.inner.registry.source(id.source())?;
+        if source.capabilities().requires_network {
+            return None;
+        }
+        source.track(id).await.ok()
+    }
+
     fn drop_unwanted(&self) {
         let blocked = self.blocked();
         let any = lock(&self.inner.queue)

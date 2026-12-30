@@ -6,9 +6,11 @@ use rusqlite::params;
 use crate::{Library, db, now_ms, put_track};
 
 impl Library {
-    /// Disliking takes a like away. The song may still be suggested, only less often: that
+    /// Disliking takes a like away, also one for another upload of the recording. The song may still be suggested, only less often: that
     /// is up to the engine. Blocking it is what rules it out.
     pub fn dislike(&self, track: &Track) -> Result<()> {
+        let mut liked = self.liked_songs()?.same_as(track);
+        liked.push(track.id.clone());
         self.write(|tx| {
             put_track(tx, track)?;
             tx.execute(
@@ -16,13 +18,14 @@ impl Library {
                 params![track.id.to_string(), now_ms()],
             )
             .map_err(db)?;
-            tx.execute(
-                "DELETE FROM likes WHERE track_id = ?1",
-                [track.id.to_string()],
-            )
-            .map_err(db)?;
+            for id in &liked {
+                tx.execute("DELETE FROM likes WHERE track_id = ?1", [id.to_string()])
+                    .map_err(db)?;
+            }
             Ok(())
-        })
+        })?;
+        self.likes_changed();
+        Ok(())
     }
 
     pub fn undislike(&self, id: &TrackId) -> Result<()> {
