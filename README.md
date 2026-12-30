@@ -4,7 +4,7 @@ A music app for Android with no ads and no account. It plays YouTube Music and y
 songs for offline, and tunes the sound to your headphones. The engine is written in Rust, and the app
 around it in Flutter.
 
-[Download the latest version](https://github.com/cybertempo/music-platform/releases/latest) ·
+[Download the latest version](https://github.com/cybertempo/xendale/releases/latest) ·
 [User guide](docs/user-guide.md) · [What works today](docs/status.md) · [Changelog](CHANGELOG.md)
 
 <p>
