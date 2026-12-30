@@ -314,6 +314,11 @@ impl Engine {
     pub fn subscribe(&self) -> Subscription {
         self.inner.bus.subscribe()
     }
+    /// Where the current song is, or where Play will start it.
+    pub fn playback_position_ms(&self) -> u64 {
+        let p = lock(&self.inner.play);
+        p.resume_at.unwrap_or(p.position_ms)
+    }
     pub fn queue_snapshot(&self) -> QueueSnapshot {
         lock(&self.inner.queue).snapshot()
     }
@@ -569,7 +574,11 @@ impl Engine {
             return Ok(Prepared::Saved(path));
         }
         let pref = self.streaming_preference();
-        let stream = self.inner.registry.resolve(id, &pref).await?;
+        let stream = match self.inner.registry.resolve(id, &pref).await {
+            // Playing isn't a missing feature: something that finds songs is out of order.
+            Err(Error::Unsupported { operation }) => Err(Error::internal(operation)),
+            other => other,
+        }?;
         if !media::Media::wants(&stream) {
             return Ok(Prepared::Remote(stream));
         }
@@ -1419,7 +1428,7 @@ impl Engine {
     /// Saves the queue and position, so reopening the app (after Android closed
     /// it, or a restart) continues where the listener was. Only on this device.
     /// False if that failed; it is tried again with the next change.
-    fn save_session(&self) -> bool {
+    pub fn save_session(&self) -> bool {
         let _one = lock(&self.inner.session);
         let (queue, position_ms) = {
             let q = lock(&self.inner.queue);
