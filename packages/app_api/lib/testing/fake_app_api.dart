@@ -1118,11 +1118,7 @@ class FakeAppApi implements AppApi {
         AvailabilityResult<
           List<({String blockId, String target, int createdAt})>
         >
-      >(
-        const Unsupported<
-          List<({String blockId, String target, int createdAt})>
-        >(),
-      );
+      >(const Supported([]));
   @override
   Read<
     AvailabilityResult<List<({String blockId, String target, int createdAt})>>
@@ -1517,7 +1513,15 @@ class FakeAppApi implements AppApi {
 
   @override
   Read<Set<String>> get dislikedTracks => _disliked;
-  final _blockedTracks = <String>{};
+
+  /// The blocked songs, by track ID, with when it happened.
+  final _blockedTracks = <String, int>{};
+  void _showBlocks() => _blocks.emit(
+    Supported([
+      for (final MapEntry(:key, :value) in _blockedTracks.entries)
+        (blockId: 'block-$key', target: key, createdAt: value),
+    ]),
+  );
   final _deleted = <String, Playlist>{};
   final _pinned = {'drive'};
   final _manual = {'t2'};
@@ -1541,6 +1545,111 @@ class FakeAppApi implements AppApi {
     }
   }
 
+  /// Shows a changed song on every page that lists it, as the real app does.
+  void _showChanged(TrackView t) {
+    TrackView swap(TrackView x) => x.trackId == t.trackId ? t : x;
+    Playlist list(Playlist p) => (
+      playlistId: p.playlistId,
+      revision: p.revision,
+      title: p.title,
+      description: p.description,
+      artwork: p.artwork,
+      owner: p.owner,
+      entries: [
+        for (final e in p.entries) (entryId: e.entryId, track: swap(e.track)),
+      ],
+      totalDuration: p.totalDuration,
+      offlineState: p.offlineState,
+      smart: p.smart,
+      folderId: p.folderId,
+      editable: p.editable,
+    );
+    for (final v in _album.values) {
+      if (v.current case final a?)
+        v.emit((
+          title: a.title,
+          artists: a.artists,
+          year: a.year,
+          filmYear: a.filmYear,
+          artwork: a.artwork,
+          tracks: a.tracks.map(swap).toList(),
+          totalDuration: a.totalDuration,
+          offlineState: a.offlineState,
+        ));
+    }
+    for (final v in _artist.values) {
+      if (v.current case final a?)
+        v.emit((
+          name: a.name,
+          romanizedName: a.romanizedName,
+          artwork: a.artwork,
+          topTracks: a.topTracks.map(swap).toList(),
+          albums: a.albums,
+          singles: a.singles.map(swap).toList(),
+          appearsOn: a.appearsOn,
+          relatedArtists: a.relatedArtists,
+          blocked: a.blocked,
+        ));
+    }
+    for (final v in _playlist.values) {
+      if (v.current case final p?) v.emit(list(p));
+    }
+    final l = library.current;
+    _library.emit((
+      playlists: l.playlists.map(list).toList(),
+      folders: l.folders,
+      likedSongs: l.likedSongs,
+      localFiles: l.localFiles.map(swap).toList(),
+      serverLibraries: l.serverLibraries,
+      listenLater: l.listenLater.map(swap).toList(),
+      tags: l.tags,
+    ));
+    _home.emit([
+      for (final s in home.current)
+        (
+          shelfId: s.shelfId,
+          kind: s.kind,
+          title: s.title,
+          items: [
+            for (final i in s.items)
+              if (i.track case final x?)
+                (
+                  kind: i.kind,
+                  id: i.id,
+                  title: i.title,
+                  romanizedTitle: i.romanizedTitle,
+                  subtitle: i.subtitle,
+                  artwork: i.artwork,
+                  track: swap(x),
+                )
+              else
+                i,
+          ],
+          loading: s.loading,
+          error: s.error,
+        ),
+    ]);
+    final s = search.current;
+    _search.emit((
+      query: s.query,
+      kind: s.kind,
+      groups: [
+        for (final g in s.groups)
+          (
+            recordingId: g.recordingId,
+            primary: swap(g.primary),
+            versions: [
+              for (final v in g.versions) (kind: v.kind, track: swap(v.track)),
+            ],
+          ),
+      ],
+      items: s.items,
+      sources: s.sources,
+      loading: s.loading,
+      hasMore: s.hasMore,
+    ));
+  }
+
   Reply _like(TrackView t, bool on) {
     final TrackView changed = (
       trackId: t.trackId,
@@ -1559,6 +1668,7 @@ class FakeAppApi implements AppApi {
       inListenLater: t.inListenLater,
     );
     _catalog[_catalog.indexOf(t)] = changed;
+    _showChanged(changed);
     final v = library.current;
     _library.emit((
       playlists: v.playlists,
@@ -4394,7 +4504,11 @@ class _Commands implements Commands {
     required String trackId,
   }) async {
     if (track(trackId) == null) return invalid;
-    f._blockedTracks.add(trackId);
+    f._blockedTracks.putIfAbsent(
+      trackId,
+      () => DateTime.now().millisecondsSinceEpoch,
+    );
+    f._showBlocks();
     f._unsuggest(trackId);
     return Ack(createdId: 'block-$trackId');
   }
@@ -4404,9 +4518,12 @@ class _Commands implements Commands {
     required String commandId,
     required String blockId,
   }) async {
-    return f._blockedTracks.remove(blockId.replaceFirst('block-', ''))
-        ? ack
-        : const Rejected(ErrorCode.not_found);
+    final id = blockId.replaceFirst('block-', '');
+    if (f._blockedTracks.remove(id) == null) {
+      return const Rejected(ErrorCode.not_found);
+    }
+    f._showBlocks();
+    return ack;
   }
 
   @override
