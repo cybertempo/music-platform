@@ -49,7 +49,9 @@ void _finishedPicker(BuildContext c, String message) {
   final messenger = _appMessenger(c);
   if (ModalRoute.isCurrentOf(c) == true && Navigator.canPop(c))
     Navigator.pop(c);
-  messenger.showSnackBar(SnackBar(content: Text(message)));
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
 }
 
 Widget _playlistPicker(Luma l, TrackView t) => Builder(
@@ -120,7 +122,8 @@ Future<void> _addCollection(
   String? after,
 }) async {
   final messenger = _appMessenger(c);
-  final progress = messenger.showSnackBar(
+  messenger.removeCurrentSnackBar();
+  messenger.showSnackBar(
     const SnackBar(
       duration: Duration(minutes: 1),
       content: Row(
@@ -142,7 +145,7 @@ Future<void> _addCollection(
     afterEntryId: after,
   );
   if (!messenger.mounted) return;
-  progress.close();
+  messenger.hideCurrentSnackBar();
   if (reply is Rejected) {
     if (reply.reason != ErrorCode.cancelled)
       messenger.showSnackBar(SnackBar(content: Text(explain(reply.reason))));

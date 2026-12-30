@@ -1,26 +1,20 @@
 part of '../ui.dart';
 
-Widget _notices(Luma l) => Builder(
-  builder: (c) => watch(l.api.notices, (items) {
-    if (items.isEmpty) return const SizedBox.shrink();
-    return SafeArea(
-      top: false,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: MediaQuery.sizeOf(c).height * .35,
-        ),
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final n in items)
-                _NoticeRow(l, n, key: ValueKey(n.noticeId)),
-            ],
-          ),
+Widget _notices(Luma l, List<Notice> items) => Builder(
+  builder: (c) => SafeArea(
+    top: false,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(c).height * .35),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final n in items) _NoticeRow(l, n, key: ValueKey(n.noticeId)),
+          ],
         ),
       ),
-    );
-  }),
+    ),
+  ),
 );
 
 class _NoticeRow extends StatefulWidget {

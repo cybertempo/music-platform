@@ -220,7 +220,10 @@ Widget _homeShelf(BuildContext c, Luma l, Shelf shelf, {required bool first}) {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (song?.liked == true) _heart(ctx),
+                              if (song?.liked == true) ...[
+                                _heart(ctx),
+                                const SizedBox(width: 4),
+                              ],
                               Flexible(
                                 child: Text(
                                   item.title,

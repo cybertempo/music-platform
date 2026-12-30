@@ -247,69 +247,76 @@ class _ShellState extends State<LumaShell> {
                   ): () =>
                       open(Slot.search),
                 },
-          child: Scaffold(
-            bottomNavigationBar: _notices(l),
-            body: SafeArea(
-              child: _withWarning(
-                l,
-                LayoutBuilder(
-                  builder: (c, d) {
-                    if (setup)
-                      return _SetupKeyboard(
-                        open: keyboardOpen,
-                        child: content(page),
-                      );
-                    if (d.maxWidth >= c.tokens.desktop)
-                      return _desktop(c, l, page, open);
-                    final playing = page == Slot.player;
-                    final under = playing ? history[history.length - 2] : page;
-                    return Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        ExcludeFocus(
-                          excluding: playing,
-                          child: ExcludeSemantics(
+          child: watch(
+            l.api.notices,
+            (items) => Scaffold(
+              bottomNavigationBar: items.isEmpty ? null : _notices(l, items),
+              body: SafeArea(
+                child: _withWarning(
+                  l,
+                  LayoutBuilder(
+                    builder: (c, d) {
+                      if (setup)
+                        return _SetupKeyboard(
+                          open: keyboardOpen,
+                          child: content(page),
+                        );
+                      if (d.maxWidth >= c.tokens.desktop)
+                        return _desktop(c, l, page, open);
+                      final playing = page == Slot.player;
+                      final under = playing
+                          ? history[history.length - 2]
+                          : page;
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ExcludeFocus(
                             excluding: playing,
-                            child: IgnorePointer(
-                              ignoring: playing,
-                              child: Column(
-                                children: [
-                                  Expanded(child: content(under)),
-                                  Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: c.tokens.pageInset,
+                            child: ExcludeSemantics(
+                              excluding: playing,
+                              child: IgnorePointer(
+                                ignoring: playing,
+                                child: Column(
+                                  children: [
+                                    Expanded(child: content(under)),
+                                    Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: c.tokens.pageInset,
+                                      ),
+                                      child: GestureDetector(
+                                        onVerticalDragEnd: (d) {
+                                          if (l.api.playback.current.track !=
+                                                  null &&
+                                              ((d.primaryVelocity ?? 0) <
+                                                      -200 ||
+                                                  miniDrag < -24))
+                                            open(Slot.player);
+                                        },
+                                        onVerticalDragStart: (_) =>
+                                            miniDrag = 0,
+                                        onVerticalDragUpdate: (d) =>
+                                            miniDrag += d.delta.dy,
+                                        child: l.block(Slot.mini),
+                                      ),
                                     ),
-                                    child: GestureDetector(
-                                      onVerticalDragEnd: (d) {
-                                        if (l.api.playback.current.track !=
-                                                null &&
-                                            ((d.primaryVelocity ?? 0) < -200 ||
-                                                miniDrag < -24))
-                                          open(Slot.player);
-                                      },
-                                      onVerticalDragStart: (_) => miniDrag = 0,
-                                      onVerticalDragUpdate: (d) =>
-                                          miniDrag += d.delta.dy,
-                                      child: l.block(Slot.mini),
-                                    ),
-                                  ),
-                                  _phoneNavigation(c),
-                                ],
+                                    _phoneNavigation(c),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        if (playing)
-                          _SlidePlayer(
-                            key: slide,
-                            onClosed: () {
-                              if (page == Slot.player) popPage();
-                            },
-                            child: content(page),
-                          ),
-                      ],
-                    );
-                  },
+                          if (playing)
+                            _SlidePlayer(
+                              key: slide,
+                              onClosed: () {
+                                if (page == Slot.player) popPage();
+                              },
+                              child: content(page),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ),

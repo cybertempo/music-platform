@@ -81,60 +81,53 @@ Widget libraryPage(BuildContext c, Luma l) => watch(
       row: (c, i) {
         final p = s.playlists[i];
         final pin = pins.contains(p.playlistId);
-        return Column(
+        final menu =
+            _playlistActionsEnabled(l) && p.playlistId != offlineLibraryId;
+        final download =
+            p.playlistId != offlineLibraryId &&
+            l.supports(
+              pin ? UiCapability.removePlaylist : UiCapability.savePlaylist,
+            );
+        return ListTile(
           key: ValueKey(p.playlistId),
-          children: [
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: ClipRRect(
-                borderRadius: BorderRadius.circular(c.tokens.radiusS),
-                child: SizedBox.square(
-                  dimension: c.tokens.playlistThumb,
-                  child: l.art(p.artwork),
-                ),
-              ),
-              title: Text(p.title),
-              subtitle: Text('${p.entries.length} tracks · ${p.owner}'),
-              onTap: () => _sheet(c, playlistPane(l, p.playlistId)),
-              trailing:
-                  p.playlistId == offlineLibraryId ||
-                      !l.supports(
-                        pin
-                            ? UiCapability.removePlaylist
-                            : UiCapability.savePlaylist,
-                      )
-                  ? null
-                  : action(
-                      pin ? 'Remove download' : 'Download playlist',
-                      pin ? Icons.check_circle : Icons.download_outlined,
-                      p.entries.isEmpty
-                          ? null
-                          : () => send(
-                              c,
-                              pin
-                                  ? l.cmd.unsavePlaylist(
-                                      commandId: l.id,
-                                      playlistId: p.playlistId,
-                                    )
-                                  : l.cmd.savePlaylist(
-                                      commandId: l.id,
-                                      playlistId: p.playlistId,
-                                    ),
-                            ),
-                    ),
+          contentPadding: EdgeInsets.zero,
+          leading: ClipRRect(
+            borderRadius: BorderRadius.circular(c.tokens.radiusS),
+            child: SizedBox.square(
+              dimension: c.tokens.playlistThumb,
+              child: l.art(p.artwork),
             ),
-            if (_playlistActionsEnabled(l) && p.playlistId != offlineLibraryId)
-              Wrap(
-                children: [
-                  for (final a in _playlistActions(c, l, p.playlistId))
-                    TextButton.icon(
-                      onPressed: a.run,
-                      icon: Icon(a.icon),
-                      label: Text(a.name),
-                    ),
-                ],
-              ),
-          ],
+          ),
+          title: Text(p.title),
+          subtitle: Text('${p.entries.length} tracks · ${p.owner}'),
+          onTap: () => _sheet(c, playlistPane(l, p.playlistId)),
+          trailing: !menu && !download
+              ? null
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (download)
+                      action(
+                        pin ? 'Remove download' : 'Download playlist',
+                        pin ? Icons.check_circle : Icons.download_outlined,
+                        p.entries.isEmpty
+                            ? null
+                            : () => send(
+                                c,
+                                pin
+                                    ? l.cmd.unsavePlaylist(
+                                        commandId: l.id,
+                                        playlistId: p.playlistId,
+                                      )
+                                    : l.cmd.savePlaylist(
+                                        commandId: l.id,
+                                        playlistId: p.playlistId,
+                                      ),
+                              ),
+                      ),
+                    if (menu) _playlistMenu(l, p.playlistId, p.title),
+                  ],
+                ),
         );
       },
     );

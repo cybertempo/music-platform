@@ -1,5 +1,7 @@
 import 'package:app_api/app_api.dart';
 import 'package:app_api/testing/fake_app_api.dart';
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,10 +25,11 @@ void main() {
     WidgetTester t,
     Widget w, {
     double width = 384,
+    double height = 845,
     double scale = 1,
   }) async {
     t.view.devicePixelRatio = 1;
-    t.view.physicalSize = Size(width, 845);
+    t.view.physicalSize = Size(width, height);
     addTearDown(t.view.reset);
     await t.pumpWidget(
       MaterialApp(
@@ -294,6 +297,74 @@ void main() {
     expect(p.entries.length, 2);
     expect(p.title, 'Sky');
     expect(p.description, 'After dusk');
+  });
+  testWidgets('Library playlist actions stay behind the dots', (t) async {
+    await mount(t, l.block(Slot.library));
+    expect(find.text('Play after the queue'), findsNothing);
+    await tap(t, find.byTooltip('More options for Slow mornings'));
+    expect(find.text('Add to queue'), findsOneWidget);
+    await choose(t, 'Play after the queue');
+    expect(f.queue.current.linkedPlaylists.single.playlistId, 'slow');
+  });
+  testWidgets('desktop secondary click anchors to each queue row', (t) async {
+    await mount(
+      t,
+      Center(child: SizedBox(width: 720, child: l.block(Slot.queue))),
+      width: 1280,
+      height: 800,
+    );
+    for (final i in [0, 1, 2]) {
+      final title = find.text(samples[i].title).first;
+      final pointer = t.getCenter(title);
+      await t.tap(
+        title,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(find.text('Song details'), findsOneWidget);
+      final heading = t.getRect(find.text(samples[i].title).last);
+      expect(find.text(samples[i].title), findsNWidgets(2));
+      // Tall menus shift upward to fit the window. The clicked song must
+      // still be alongside the menu, even when the heading moves.
+      final bottom = t.getRect(find.text('Remove from queue'));
+      expect(
+        pointer.dy,
+        inInclusiveRange(heading.top - 32, bottom.bottom + 32),
+      );
+      expect((heading.left - pointer.dx).abs(), lessThan(160));
+      await t.binding.handlePopRoute();
+      await t.pumpAndSettle();
+    }
+  });
+  testWidgets('tabs and Undo stay above the gesture inset', (t) async {
+    t.view.padding = const FakeViewPadding(bottom: 24);
+    t.view.viewPadding = const FakeViewPadding(bottom: 24);
+    await mount(t, LumaShell(l));
+    final tabBar = find
+        .ancestor(
+          of: find.byTooltip('Library'),
+          matching: find.byWidgetPredicate(
+            (w) => w is SizedBox && w.height == 64,
+          ),
+        )
+        .first;
+    expect(t.getBottomLeft(tabBar).dy, 821);
+    await f.commands.deletePlaylist(
+      commandId: 'delete',
+      id: 'slow',
+      expectedRevision: f.playlist('slow').current!.revision,
+    );
+    await t.pumpAndSettle();
+    final undo = find.widgetWithText(TextButton, 'Undo');
+    expect(t.getBottomLeft(undo).dy, lessThanOrEqualTo(821));
+    expect(
+      t.getBottomLeft(tabBar).dy,
+      lessThanOrEqualTo(t.getTopLeft(undo).dy),
+    );
+    await tap(t, undo);
+    expect(t.getBottomLeft(tabBar).dy, 821);
   });
   testWidgets('delete and undo in shell', (t) async {
     await mount(t, LumaShell(l));

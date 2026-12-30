@@ -58,7 +58,7 @@ class _QueuePickerState extends State<_QueuePicker> {
         top(c, 'Add after this'),
         TextField(
           decoration: InputDecoration(
-            hintText: 'Search songs, albums or playlists',
+            hintText: 'Search songs or albums',
             prefixIcon: const Icon(Icons.search),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(c.tokens.searchRadius),
