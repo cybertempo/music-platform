@@ -76,6 +76,11 @@ features! {
     Equalizer = "equalizer": on,
     /// Warns when music has been loud for too long.
     LoudnessWarning = "loudness_warning": on,
+    /// Gets a song that broke going again by itself. Without it the song stops with an
+    /// error, and Play goes on from the same place.
+    AutoRecovery = "auto_recovery": on,
+    /// Remembers problems on this device, for the Diagnostics page.
+    Diagnostics = "diagnostics": on,
     /// Checks GitHub for a newer version.
     AppUpdates = "app_updates": on,
     /// Smaller streams and covers on mobile data. The listener turns it on.

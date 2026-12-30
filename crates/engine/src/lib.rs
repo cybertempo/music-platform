@@ -11,7 +11,9 @@
 
 pub mod bus;
 pub mod cadence;
+mod cause;
 mod commands;
+mod connection;
 mod data_saver;
 mod media;
 pub mod moment;
@@ -32,13 +34,14 @@ use music_core::{
     PlayerReport, PlaylistEntry, PlaylistId, QueueEntryId, Result, StreamLocation, Track, TrackId,
     compose_af,
 };
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 pub use bus::{EventBus, Subscription};
 pub use commands::{
     BROWSE_TIMEOUT, COLLECTION_TIMEOUT, HomeView, MAX_COLLECTION_TRACKS, PERSONAL_SHELF_LEN,
     PlaylistView, RESTART_THRESHOLD_MS, SEARCH_TIMEOUT, SourceResults,
 };
+pub use connection::Connection;
 pub use data_saver::{DataSaver, DataSaverMode, LATE_PRELOAD_MS, SAVER_MAX_KBPS};
 pub use media::HandleRole;
 pub use moment::{ActiveMoment, MomentKind};
@@ -52,6 +55,7 @@ pub use registry::Registry;
 use steps::{Plan, Request, Turn};
 pub use taste::{MAX_SUGGESTED_ARTISTS, MIX_LEN};
 use trouble::{Claim, Outcome};
+pub use trouble::{OFFLINE_WAIT, Trouble, TroubleState};
 
 /// Wall clock in unix ms. One place so tests can reason about it.
 pub fn now_unix_ms() -> u64 {
@@ -64,8 +68,8 @@ pub fn now_unix_ms() -> u64 {
 struct PlayState {
     state: PlaybackState,
     position_ms: u64,
-    /// Tries at getting over the current trouble, see `trouble.rs`.
-    retries: u8,
+    /// The trouble the current song is in, see `trouble.rs`.
+    episode: Option<trouble::Episode>,
     /// What is being done about it.
     recovery: Option<trouble::Recovery>,
     /// Numbers them.
@@ -80,8 +84,6 @@ struct PlayState {
     /// The newest state and position reported about that load.
     last_state: u32,
     last_position: u32,
-    /// Where the music was when the last of those tries began.
-    recovering_from: u64,
     /// The length the player found, once it knows.
     duration_ms: Option<u64>,
     /// How much of the current song was heard. See [`Heard`].
@@ -115,6 +117,8 @@ struct PlayState {
     /// A song that finishes loading starts only if this still holds, so Pause
     /// during a slow lookup (from the lock screen or a headset) isn't lost.
     wants_playing: bool,
+    /// The song followed the one before; the listener didn't just choose it.
+    by_itself: bool,
     /// The filters the player was given last.
     filters: Option<String>,
     /// Position at the last session save, so saves happen every few seconds of
@@ -170,7 +174,9 @@ struct Inner {
     /// Why the library on disk couldn't be opened, if it couldn't (audit M12).
     library_problem: Mutex<Option<String>>,
     media: media::Media,
-    journal: trouble::Journal,
+    /// What the screens say about a song that broke.
+    trouble: watch::Sender<Option<Trouble>>,
+    connection: watch::Sender<Connection>,
     bus: EventBus,
     queue: Mutex<Queue>,
     play: Mutex<PlayState>,
@@ -254,7 +260,8 @@ impl Engine {
         let (player_tx, rx) = mpsc::unbounded_channel();
         let engine = Self {
             inner: Arc::new(Inner {
-                journal: trouble::Journal::new(&env.data_dir),
+                trouble: watch::Sender::new(None),
+                connection: watch::Sender::new(Connection::default()),
                 media: media::Media::new(env.cache_dir.clone()),
                 env,
                 registry: Arc::new(registry),
@@ -265,7 +272,7 @@ impl Engine {
                 play: Mutex::new(PlayState {
                     state: PlaybackState::Idle,
                     position_ms: 0,
-                    retries: 0,
+                    episode: None,
                     filters: None,
                     recovery: None,
                     recoveries: 0,
@@ -275,7 +282,6 @@ impl Engine {
                     loads: 0,
                     last_state: 0,
                     last_position: 0,
-                    recovering_from: 0,
                     duration_ms: None,
                     heard: Heard::default(),
                     generation: 0,
@@ -289,6 +295,7 @@ impl Engine {
                     picked: Request::default(),
                     paused_at: Request::default(),
                     wants_playing: false,
+                    by_itself: false,
                 }),
                 session: Mutex::new(()),
                 pref: Mutex::new(AudioPreference::default()),
@@ -356,6 +363,7 @@ impl Engine {
         let chain: Vec<&dyn AudioFilter> = next.values().map(AsRef::as_ref).collect();
         let af = compose_af(&chain, &FilterContext::default())?;
         *all = next;
+        self.step("sound", "effects changed");
         lock(&self.inner.play).filters = Some(af.clone());
         self.send(PlayerCommand::SetFilters { af });
         Ok(())
@@ -408,7 +416,7 @@ impl Engine {
             let me = self.clone();
             runtime::spawn(async move {
                 if let Err(e) = me.load(turn).await {
-                    tracing::warn!(error = %e, "couldn't play the new current entry");
+                    tracing::warn!(report = "step", error = %e, "couldn't play the new current entry");
                 }
             });
         }
@@ -498,7 +506,7 @@ impl Engine {
             && self.still(token)
         {
             // Bot checks and network blips often clear within a second or two.
-            tracing::info!(track = %track.id, error = %e, "retrying the stream lookup once");
+            tracing::info!(error = %e, "retrying the stream lookup once");
             tokio::time::sleep(RESOLVE_RETRY_DELAY).await;
             if !self.still(token) {
                 return Ok(());
@@ -506,6 +514,11 @@ impl Engine {
             prepared = self.prepare(&track.id).await;
         }
         let claim = Claim::Turn { token, start_ms };
+        if let Err(e) = &prepared
+            && let Some(attempt) = self.follow_up(claim, &track.id, e)
+        {
+            return self.reload(entry, attempt).await;
+        }
         self.commit_load(claim, entry, &track.id, prepared).await
     }
 
@@ -522,6 +535,12 @@ impl Engine {
         if !claim.holds(&lock(&self.inner.play)) {
             return Ok(());
         }
+        let how = match &prepared {
+            Ok(Prepared::Saved(_)) => "from the saved file",
+            Ok(Prepared::Remote(_)) => "straight from the network",
+            Ok(Prepared::Cached(..)) => "through the cache",
+            Err(_) => "",
+        };
         let location = match prepared {
             Ok(p) => self.serve(HandleRole::Current, p).await,
             Err(e) => Err(e),
@@ -537,7 +556,7 @@ impl Engine {
             let location = match location {
                 Ok(l) => l,
                 Err(error) => {
-                    self.fail(&mut p, track, error.clone());
+                    self.fail(&mut p, track, cause::Failure::lookup(&error));
                     return Err(error);
                 }
             };
@@ -548,6 +567,8 @@ impl Engine {
             if !p.wants_playing {
                 p.state = PlaybackState::Paused;
             }
+            let start = trouble::clock(claim.start_ms(&p));
+            self.step("playback", &format!("to the player {how}, at {start}"));
             p.loads += 1;
             p.load = p.loads;
             (p.last_state, p.last_position) = (0, 0);
@@ -562,25 +583,6 @@ impl Engine {
         drop(_commit);
         self.after_queue_change();
         Ok(())
-    }
-
-    /// The song can't be played, so playback ends in `Error`. Playing it again goes on
-    /// from the same place.
-    fn fail(&self, p: &mut PlayState, track: &TrackId, error: Error) {
-        self.note(track, &format!("gave up: {error}"));
-        p.resume_at = Some(p.position_ms);
-        self.settle(p, Outcome::GaveUp);
-        if self.unload(p) {
-            self.send(PlayerCommand::Pause);
-        }
-        p.state = PlaybackState::Error;
-        self.emit(EngineEvent::PlaybackStateChanged {
-            state: PlaybackState::Error,
-        });
-        self.emit(EngineEvent::PlaybackFailed {
-            track: track.clone(),
-            error,
-        });
     }
 
     /// Resolves `id` without touching any live handle. Chunked streams go through the
@@ -682,7 +684,7 @@ impl Engine {
         asset: &music_cache::Asset,
     ) -> Result<(std::path::PathBuf, u64)> {
         for _ in 0..3 {
-            let cached = asset.save().await.map_err(media::cache_error)?;
+            let cached = asset.save().await.map_err(|e| media::cache_error(&e))?;
             let Some(sha) = asset.sha256().await else {
                 continue; // Found damaged just now.
             };
@@ -690,7 +692,11 @@ impl Engine {
             if let Some(bytes) = copy_whole(&cached, &dest, sha).await? {
                 return Ok((dest, bytes));
             }
-            tracing::warn!("a cached song changed while it was copied");
+            tracing::warn!(
+                report = "recovered",
+                code = "cache_damaged",
+                "a cached song changed while it was copied"
+            );
         }
         Err(Error::internal("the cached song keeps changing on disk"))
     }
@@ -765,6 +771,7 @@ impl Engine {
     fn pause_with(&self, p: &mut PlayState) {
         p.wants_playing = false;
         p.paused_at = p.request();
+        self.step("playback", "pause");
         self.pause_recovery(p);
         self.send(PlayerCommand::Pause);
     }
@@ -774,10 +781,11 @@ impl Engine {
         self.end_old_moment();
         let decision = self.decide(|q, p| {
             p.wants_playing = true;
+            p.by_itself = false;
             p.paused_at = Request::default();
             match q.current().map(|e| e.id) {
                 // The song broke and waits for its next try: that is now.
-                Some(entry) if p.loaded && p.loading && p.recovery.is_some() => {
+                Some(entry) if p.loading && p.recovery.is_some() => {
                     Some(Plan::Follow(Advance::RestorePrevious {
                         entry: Some(entry),
                         position_ms: p.position_ms,
@@ -803,14 +811,18 @@ impl Engine {
         let me = self.clone();
         runtime::spawn(async move {
             if let Err(e) = me.carry_out(decision).await {
-                tracing::warn!(error = %e, "couldn't go on with the queue");
+                tracing::warn!(report = "step", error = %e, "couldn't go on with the queue");
             }
         });
     }
     pub fn seek(&self, position_ms: u64) {
         let mut p = lock(&self.inner.play);
         p.heard.interrupted();
-        if p.loaded && p.loading {
+        self.step(
+            "playback",
+            &format!("moved to {}", trouble::clock(position_ms)),
+        );
+        if p.loading && (p.loaded || p.recovery.is_some()) {
             // The stream broke and is being loaded again; it starts there. Where the
             // player was, or that it ended, says nothing any more.
             p.position_ms = position_ms;
@@ -1149,6 +1161,9 @@ impl Engine {
                     {
                         return Ok(()); // A broken stream winding down says nothing new.
                     }
+                    if p.state != state {
+                        self.step("player", &format!("{state:?}").to_lowercase());
+                    }
                     p.state = state;
                     if state != PlaybackState::Playing {
                         p.heard.interrupted();
@@ -1260,6 +1275,7 @@ impl Engine {
     fn after_end(&self, q: &mut Queue, p: &mut PlayState) -> Plan {
         // Nothing is audible, so moving on needs no Pause.
         p.loaded = false;
+        p.by_itself = true;
         let ended = q.current().map(|e| e.id);
         let stops = q.stops_here();
         let step = q.advance(Trigger::Ended);
@@ -1291,7 +1307,6 @@ impl Engine {
         self.settle(p, Outcome::Superseded);
         p.loading = false;
         p.position_ms = 0;
-        p.retries = 0;
         p.duration_ms = None;
         p.heard = Heard::default();
         {
@@ -1413,9 +1428,7 @@ impl Engine {
             return None;
         }
         let before = std::mem::replace(&mut p.position_ms, position_ms);
-        if p.retries > 0 && position_ms >= p.recovering_from + trouble::RECOVERED_AFTER_MS {
-            p.retries = 0;
-        }
+        self.music_moves(&mut p, position_ms);
         let save = position_ms.abs_diff(p.saved_position_ms) >= SESSION_SAVE_EVERY_MS;
         let playing = p.state == PlaybackState::Playing;
         let heard_ms = p.heard.sample(playing, position_ms, sampled_at_unix_ms);
@@ -1451,12 +1464,10 @@ impl Engine {
 /// Wait before the one automatic retry of a failed stream lookup.
 pub const RESOLVE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1_500);
 
-/// Failures that often clear on their own within seconds.
+/// Failures that often clear on their own within seconds. A rate limit doesn't: asking
+/// again too soon makes it longer.
 fn worth_retrying(e: &Error) -> bool {
-    matches!(
-        e,
-        Error::Network { .. } | Error::RateLimited { .. } | Error::BlockedByProvider { .. }
-    )
+    matches!(e, Error::Network { .. } | Error::BlockedByProvider { .. })
 }
 
 /// What a player failure means to the listener.

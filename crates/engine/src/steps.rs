@@ -18,7 +18,7 @@ use music_core::{
 
 use crate::media::HandleRole;
 use crate::queue::{Advance, Queue, Trigger};
-use crate::trouble::{Outcome, Pace};
+use crate::trouble::{Outcome, Pace, clock};
 use crate::{Engine, Heard, MAX_AUTO_SKIPS, PlayState, lock, worth_retrying};
 
 /// Proof of a decision, checked before acting on it later.
@@ -158,6 +158,7 @@ impl PlayState {
     pub(crate) fn land(&mut self, r: Request) {
         self.landed = self.landed.max(r);
         self.wants_playing = self.paused_at < r;
+        self.by_itself = false;
     }
 }
 
@@ -205,11 +206,18 @@ impl Engine {
             .map(|e| e.track.clone())
             .ok_or_else(|| Error::not_found("entry"))?;
         p.generation += 1;
+        self.step(
+            "playback",
+            &format!(
+                "loading a song from {} at {}",
+                track.id.source(),
+                clock(start_ms)
+            ),
+        );
         p.state = PlaybackState::Loading;
         p.position_ms = start_ms;
         p.resume_at = None;
         p.finished = None;
-        p.retries = 0;
         p.duration_ms = None;
         p.heard = Heard::default();
         p.loading = true;
@@ -425,7 +433,7 @@ impl Engine {
     /// a row.
     pub(crate) async fn play(&self, mut turn: Turn) -> Result<()> {
         for _ in 0..MAX_AUTO_SKIPS {
-            let (token, entry) = (turn.token, turn.entry);
+            let (token, entry, skipped) = (turn.token, turn.entry, turn.track.id.clone());
             let error = match self.load(turn).await {
                 Err(e @ (Error::Unavailable { .. } | Error::NotFound { .. })) => e,
                 other => return other,
@@ -445,8 +453,9 @@ impl Engine {
             let Some(next) = next else {
                 return Err(error);
             };
-            self.emit(EngineEvent::Warning {
-                message: format!("Skipped a song that can't be played: {error}"),
+            self.emit(EngineEvent::SongSkipped {
+                track: skipped,
+                error,
             });
             match next {
                 Decision::Play(t) => turn = t,

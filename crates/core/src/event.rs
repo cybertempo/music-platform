@@ -63,6 +63,12 @@ pub enum EngineEvent {
         track: TrackId,
         error: Error,
     },
+    /// A song that can't be played was passed over for the one after it. Why is also in
+    /// the `PlaybackFailed` just before.
+    SongSkipped {
+        track: TrackId,
+        error: Error,
+    },
     LibraryChanged,
     /// A non-fatal problem to surface in the UI.
     Warning {
