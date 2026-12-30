@@ -104,6 +104,9 @@ void main() {
     }
   });
   final parts = <String, Block>{
+    'saverMobile': dataSaverSettings,
+    'saverAlways': dataSaverSettings,
+    'saverPlayer': player,
     'momentStarting': momentPage,
     'momentLoose': momentPage,
     'momentSongs': momentPage,
@@ -156,6 +159,15 @@ void main() {
         ) async {
           final api = FakeAppApi();
           addTearDown(api.dispose);
+          if (name.startsWith('saver')) {
+            await api.commands.setDataSaver(
+              commandId: 'mode',
+              mode: name == 'saverAlways'
+                  ? DataSaverMode.always
+                  : DataSaverMode.mobileData,
+            );
+            api.setOnMobileData(true);
+          }
           if (name == 'momentSongs') {
             await api.commands.startMomentFromSongs(
               commandId: 'picked',

@@ -17,7 +17,7 @@ void main() {
     if (slot == Slot.settings &&
         f.features.current.any((x) => x.id == 'lyrics'))
       await t.scrollUntilVisible(
-        find.text('Show the words while a song plays'),
+        find.widgetWithText(SwitchListTile, 'Lyrics'),
         180,
         scrollable: find.byType(Scrollable).first,
       );
