@@ -15,6 +15,12 @@ around it in Flutter.
 
 *Pictures from `main`, with sample songs. Some of it isn't in the released version yet.*
 
+## Permitted use
+
+Use only music you have permission to access and save. Follow each provider's terms.
+The [GPLv3 licence](LICENSE) covers the software. Rights to music remain with its owners.
+See [publishing safeguards and provider switches](docs/public-repository.md).
+
 ## What it does
 
 - **Plays:** YouTube Music and local files, with a queue you can reorder, radio, and background
@@ -49,8 +55,8 @@ in [docs/](docs/README.md).
 
 ## Licence and credits
 
-GPL-3.0-only, because [rustypipe](https://crates.io/crates/rustypipe) and
-[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) are.
+Xendale is licensed under GPL-3.0-only. It uses [rustypipe](https://crates.io/crates/rustypipe) and
+[NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor). See the [component credits](packages/ui/assets/Xendale-NOTICES.txt).
 
 Headphone measurements come from [AutoEq](https://github.com/jaakkopasanen/AutoEq) and the people who
 measured them. They are downloaded when a listener uses headphone tuning; none are stored in this

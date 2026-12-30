@@ -5,7 +5,7 @@ requests.
 
 ## Unreleased
 
-Nothing yet. Changes for the next version are added here.
+A like now applies to other uploads that Xendale identifies as the same recording.
 
 ## 0.1.3 (30 December 2026)
 

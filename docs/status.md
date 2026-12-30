@@ -47,6 +47,8 @@
 | Feature | Status |
 |---|---|
 | Likes | Released |
+| Likes shared across uploads of the same recording | Next update |
+| Banned songs and milder dislikes | Engine ready. Library and menu changes are pending. |
 | Saving single songs for offline | Released. Fixed in 0.1.1 for new saves. |
 | Your own music folders | Released |
 | Lyrics and song credits | Released |
@@ -66,8 +68,8 @@
 | Headphone tuning and blind listening test | Released |
 | Loud-volume warning | Released |
 | Hearing check | Released, with known faults: it can close early, and it doesn't stop for calls |
-| [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69) | In review |
-| [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) | In review. Planned after 0.1.3. |
+| [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69) | Engine ready. The volume setup screen is pending. |
+| [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) | Engine ready. Controls are pending. |
 | Waves (working name): slowly raises and lowers the music, never above your own volume | Planned. The contract calls it `pulse`. |
 | Matching songs to your step pace | Planned |
 | Interval training | Planned |
@@ -96,15 +98,21 @@ Not released yet:
 In review, not released:
 
 - [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/music-platform/pull/75).
-- [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69). The new hearing check
-  also limits how loud its beeps can be, and both headphone tests stop for calls, alarms and unplugged
-  headphones until the listener continues.
 
 Also planned: an audit of the app on Android, on an emulator and with a short manual checklist on a phone.
 
-## Planned next
+## UI work for 0.1.4
 
-Agreed for after 0.1.3, in this order:
+The following screens are under development and absent from the published APK.
+
+- Player actions, the Moment mode guide and Downloads inside Library
+- Hearing setup and interruption handling
+- Queue gestures and Undo
+- Banned songs and lighter feedback through Dislike
+
+## Longer-term plans
+
+The proposed order for Waves and song highlights is
 
 1. **Find a song's best part**, mainly from YouTube's "most replayed" data.
 2. **Use it for Waves**, and possibly for the seek bar, crossfades and a short preview.
