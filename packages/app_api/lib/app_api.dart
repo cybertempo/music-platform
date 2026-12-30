@@ -453,7 +453,13 @@ typedef Tuning = ({
 enum HearingProblem { tooLoud, tooQuiet, guessing }
 
 /// The hearing check. Not a medical test. `step` is null when none is running;
-/// `rightEar` is the ear being tested. `helps`: how the last one ended: whether the
+/// `rightEar` is the ear being tested. One step takes several beeps: `beep` is which one
+/// is asked about, from 1 (0 when none is), and `progress` (0 to 1) covers the whole check
+/// and grows with every answer. It starts with `settingVolume`: the listener changes the
+/// phone's own volume, not the app's, until the test beep is soft but clear.
+/// `answerHearingCheck(heard: true)` then means "it's right", `false` plays it again.
+/// `volumeChanged`: it is back there because the volume changed during the check.
+/// `phoneVolume` is that volume, 0 to 1, or null if unknown. `playing`: its sound is playing now. `helps`: how the last one ended: whether the
 /// ears differ enough to change the sound. `largeDifference`: suggest checking the
 /// fit, repeating it, and an audiologist if it stays.
 typedef HearingCheck = ({
@@ -461,6 +467,12 @@ typedef HearingCheck = ({
   bool enabled,
   int? step,
   int steps,
+  int beep,
+  double progress,
+  bool playing,
+  bool settingVolume,
+  bool volumeChanged,
+  double? phoneVolume,
   bool rightEar,
   bool? helps,
   bool largeDifference,
@@ -959,6 +971,12 @@ abstract interface class AppApi {
   Read<Tuning> get tuning;
   Read<TuningChoices> get tuningChoices;
   Read<HearingCheck> get hearing;
+
+  /// A call, an alarm, another app or unplugged headphones stopped the running listening
+  /// test or hearing check. It keeps its place and goes on only when the listener says so:
+  /// `resume` for the listening test, `replayHearingBeep` for the hearing check. Until then
+  /// answers are rejected. Going on is rejected with `unavailable` during a call.
+  Read<bool> get testInterrupted;
   Read<Loudness> get loudness;
   Read<List<SourceStatus>> get sources;
   Read<Session> get session;

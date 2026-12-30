@@ -24,6 +24,7 @@ import 'platform/beep_player.dart';
 import 'platform/media_session.dart';
 import 'platform/crash_log.dart';
 import 'platform/newpipe_resolver.dart';
+import 'platform/phone_volume.dart';
 import 'platform/system_back.dart';
 import 'update/updater.dart';
 import 'player/leftover_players.dart';
@@ -63,6 +64,10 @@ Future<void> main() async {
     crashEntries: crashes.entries,
     exportText: exportText,
     beeps: MediaKitBeepPlayer(await getTemporaryDirectory()),
+    phoneVolume: Platform.isAndroid ? const SystemPhoneVolume() : null,
+    checkVolumeFile: File(
+      '${(await getApplicationSupportDirectory()).path}/hearing-check-volume.json',
+    ),
     // The engine's own version isn't the release's.
     appVersion: releaseVersion.isEmpty ? 'test build' : releaseVersion,
     osLabel: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
@@ -82,12 +87,13 @@ Future<void> main() async {
   // Pause on unplugged headphones, calls and other players (Android).
   if (Platform.isAndroid) {
     try {
-      AudioFocus(
+      api.focus = AudioFocus(
         await SystemFocusEvents.open(),
         api.playback,
         api.commands,
         volume,
         listenerPauses: api.listenerPauses.stream,
+        onTest: api.onTest,
       );
     } on Object catch (e) {
       debugPrint('audio focus not set up: $e');

@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:app_api/app_api.dart';
 
+import '../platform/audio_focus.dart';
 import '../platform/beep_player.dart';
+import '../platform/phone_volume.dart';
 import '../platform/crash_log.dart';
 import '../player/master_volume.dart';
 import '../player/player_backend.dart';
 import '../update/updater.dart';
+import 'check_volume.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
 import 'data_saver.dart';
@@ -33,6 +37,8 @@ class EngineAppApi implements AppApi {
     this.crashEntries,
     this.exportText,
     this.beeps,
+    this.phoneVolume,
+    this.checkVolumeFile,
     this.appVersion = '',
     this.osLabel = '',
     MasterVolume? volume,
@@ -73,10 +79,14 @@ class EngineAppApi implements AppApi {
 
   /// Plays the hearing check's beeps. Null: the check is unsupported.
   final BeepPlayer? beeps;
+
+  /// The phone's own volume. Null: not known (desktop).
+  final PhoneVolume? phoneVolume;
+  final File? checkVolumeFile;
   final String appVersion;
   final String osLabel;
   @override
-  late final Commands commands;
+  late final EngineCommands commands;
 
   final _subs = <StreamSubscription<Object?>>[];
 
@@ -310,6 +320,7 @@ class EngineAppApi implements AppApi {
   }
 
   Future<void> dispose() async {
+    unawaited(checkVolume.end());
     dataSaverControl.dispose();
     for (final s in _subs) {
       // FRB stream cancels complete only when Rust drops the sink; don't await.
@@ -332,7 +343,9 @@ class EngineAppApi implements AppApi {
         final now = _now();
         if (status == Status.playing) positionMs += now - sampledAt;
         sampledAt = now;
+        final before = status;
         status = statusOf(state);
+        _endCheckForMusic(before);
         if (status != Status.error) errorCode = null;
         if (status == Status.loading || status == Status.idle) {
           _readPosition(); // Not always the beginning.
@@ -1304,6 +1317,7 @@ class EngineAppApi implements AppApi {
       ],
       selected: o.id,
     ));
+    unawaited(checkVolume.outputChanged());
     publishPlayback(); // The player names the output too.
   }
 
@@ -1360,6 +1374,12 @@ class EngineAppApi implements AppApi {
     enabled: false,
     step: null,
     steps: 0,
+    beep: 0,
+    progress: 0,
+    playing: false,
+    settingVolume: false,
+    volumeChanged: false,
+    phoneVolume: null,
     rightEar: false,
     helps: null,
     largeDifference: false,
@@ -1378,8 +1398,20 @@ class EngineAppApi implements AppApi {
   Read<Loudness> get loudness => loudnessValue;
 
   void onTuning(TuningDto t) {
+    final checked = _hearing?.step != null;
+    final tested = testing;
     tuningValue.set(tuningView(t));
-    hearingValue.set(hearingView(t.hearing));
+    _hearing = t.hearing;
+    _showHearing();
+    // However it ended: finished, closed, or the headphones were taken off.
+    if (checked && t.hearing.step == null) {
+      setBeepPlaying(false);
+      unawaited(beeps?.stop());
+      unawaited(checkVolume.end());
+    }
+    if (tested && !testing) {
+      unawaited(focus?.endTest());
+    }
     loudnessValue.set((
       on: t.loudness.on_,
       limitDb: t.loudness.limitDb,
@@ -1402,11 +1434,88 @@ class EngineAppApi implements AppApi {
     }
   }
 
-  static HearingCheck hearingView(HearingDto h) => (
+  /// What the engine last said about the hearing check, and what the app adds to it.
+  HearingDto? _hearing;
+  bool _beepPlaying = false;
+  double? _phoneVolume;
+
+  void _showHearing() {
+    if (_hearing case final h?) {
+      hearingValue.set(
+        hearingView(h, playing: _beepPlaying, phoneVolume: _phoneVolume),
+      );
+    }
+  }
+
+  /// Asks the phone for quiet during a headphone test, and hears of calls and alarms.
+  /// Null: not needed (desktop).
+  AudioFocus? focus;
+
+  /// A listening test or a hearing check is running.
+  bool get testing =>
+      hearing.current.step != null || tuning.current.test != null;
+
+  final _testInterrupted = Value<bool>(false);
+  @override
+  Read<bool> get testInterrupted => _testInterrupted;
+
+  void onTest({required bool interrupted}) {
+    _testInterrupted.set(interrupted);
+    if (interrupted) unawaited(commands.silenceBeep());
+  }
+
+  void setBeepPlaying(bool playing) {
+    if (_beepPlaying == playing) return;
+    _beepPlaying = playing;
+    _showHearing();
+  }
+
+  late final checkVolume = CheckVolume(
+    phoneVolume,
+    file: checkVolumeFile,
+    mute: () => masterVolume.setShare(Quieter.hearingCheck, 0),
+    unmute: () => masterVolume.setShare(Quieter.hearingCheck, 1),
+    onRead: (volume, {required moved}) {
+      if (_phoneVolume != volume) {
+        _phoneVolume = volume;
+        _showHearing();
+      }
+      // Nothing found so far holds at another volume. While it is being set, the
+      // engine takes no notice.
+      if (moved && !hearing.current.settingVolume) {
+        unawaited(commands.hearingVolumeChanged());
+      }
+    },
+    onFailed: () => noticeWarning(
+      "Couldn't put your phone's volume back. Check it before you play music.",
+    ),
+  );
+
+  /// Music that starts during a hearing check ends it, and is heard once the phone's
+  /// volume is back.
+  void _endCheckForMusic(Status before) {
+    if (checkVolume.running &&
+        status == Status.playing &&
+        before != Status.playing) {
+      unawaited(commands.cancelHearingCheck(commandId: 'music'));
+    }
+  }
+
+  static HearingCheck hearingView(
+    HearingDto h, {
+    bool playing = false,
+    double? phoneVolume,
+  }) => (
     saved: h.saved,
     enabled: h.enabled,
     step: h.step,
     steps: h.steps,
+    beep: h.beep,
+    progress: h.progress,
+    playing: playing && h.step != null,
+    settingVolume: h.settingVolume,
+    volumeChanged: h.volumeChanged,
+    phoneVolume: h.step == null ? null : phoneVolume,
     rightEar: h.rightEar,
     helps: h.lastHelps,
     largeDifference: h.largeDifference,

@@ -94,6 +94,14 @@ pub struct TestView {
 pub struct CheckView {
     /// Pitches done, of [`HearingCheck::STEPS`].
     pub step: usize,
+    /// Which beep of this pitch, from 1; 0 while the volume is set.
+    pub number: usize,
+    /// Of the whole check, from 0 to 1.
+    pub progress: f64,
+    /// Still setting the volume. An answer of "heard" means that it is right.
+    pub setting_volume: bool,
+    /// It is set again because it changed during the check.
+    pub volume_changed: bool,
     pub beep: Beep,
 }
 
@@ -159,6 +167,7 @@ struct State {
     test: Option<Test>,
     last_test: Option<TestResult>,
     check: Option<HearingCheck>,
+    volume_changed: bool,
     last_check: Option<CheckResult>,
     safety: Safety,
     warning: Option<Warning>,
@@ -315,6 +324,10 @@ impl<H: Host> Service<H> {
             check: s.check.as_ref().and_then(|c| {
                 Some(CheckView {
                     step: c.step(),
+                    number: c.number(),
+                    progress: c.progress(),
+                    setting_volume: c.setting_volume(),
+                    volume_changed: c.setting_volume() && s.volume_changed,
                     beep: c.beep()?,
                 })
             }),
@@ -723,6 +736,20 @@ impl<H: Host> Service<H> {
             s.stop_all();
             s.last_check = None;
             s.check = Some(HearingCheck::new(seed));
+            s.volume_changed = false;
+            Ok(())
+        })
+    }
+
+    /// The phone's volume changed during the check. What was found so far is worth
+    /// nothing at another volume, so it starts over at setting it.
+    pub fn check_volume_changed(&self, seed: u64) -> Result<()> {
+        self.change(|s| {
+            let c = s.check.as_mut().ok_or(Error::NoTest)?;
+            if !c.setting_volume() {
+                *c = HearingCheck::new(seed);
+                s.volume_changed = true;
+            }
             Ok(())
         })
     }
