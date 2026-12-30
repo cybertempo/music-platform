@@ -350,3 +350,69 @@ fn background_info_remembers_hits_and_misses() {
         None
     );
 }
+
+#[test]
+fn a_library_from_before_dislikes_is_upgraded_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    Library::open(&path, "mac")
+        .unwrap()
+        .like(&track("a"))
+        .unwrap();
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        c.execute_batch(
+            "DROP TABLE dislikes; DROP TABLE followed_playlists; PRAGMA user_version = 2;",
+        )
+        .unwrap();
+    }
+    let l = Library::open(&path, "mac").unwrap();
+    assert_eq!(l.schema_version().unwrap(), SCHEMA_VERSION);
+    assert_eq!(l.liked().unwrap(), [id("a")]);
+    assert!(l.disliked().unwrap().is_empty());
+    assert!(l.followed_playlists().unwrap().is_empty());
+}
+
+#[test]
+fn a_song_is_liked_or_disliked_never_both() {
+    let l = lib();
+    l.like(&track("a")).unwrap();
+    l.dislike(&track("a")).unwrap();
+    l.dislike(&track("a")).unwrap();
+    assert!(!l.is_liked(&id("a")).unwrap());
+    assert_eq!(l.disliked().unwrap(), [id("a")]);
+    let hidden = |t: &str| l.block_and_dislike_filter().unwrap().blocks(&track(t));
+    assert!(hidden("a"));
+    assert!(!l.block_filter().unwrap().blocks(&track("a")));
+    l.like(&track("a")).unwrap();
+    assert!(l.disliked().unwrap().is_empty());
+    l.dislike(&track("b")).unwrap();
+    l.undislike(&id("b")).unwrap();
+    assert!(!hidden("b"));
+}
+
+#[test]
+fn a_kept_playlist_holds_its_songs_in_order_with_repeats() {
+    let l = lib();
+    let mut p = Playlist {
+        id: "yt:PL1".parse().unwrap(),
+        title: "Hits".into(),
+        owner: Some("Someone".into()),
+        description: None,
+        track_count: None,
+        artwork: vec![],
+        revision: None,
+    };
+    l.follow_playlist(&p, &[track("b"), track("a"), track("b")])
+        .unwrap();
+    p.title = "Hits 2".into();
+    l.follow_playlist(&p, &[track("b"), track("a"), track("b")])
+        .unwrap();
+    assert_eq!(l.followed_playlists().unwrap().len(), 1, "updated in place");
+    let kept = l.followed_playlist(&p.id).unwrap().unwrap();
+    assert_eq!(kept.playlist.title, "Hits 2");
+    let ids: Vec<_> = kept.tracks.into_iter().map(|t| t.id).collect();
+    assert_eq!(ids, [id("b"), id("a"), id("b")]);
+    l.unfollow_playlist(&p.id).unwrap();
+    assert!(l.followed_playlist(&p.id).unwrap().is_none());
+}

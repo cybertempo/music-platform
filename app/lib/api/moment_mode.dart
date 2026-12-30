@@ -22,6 +22,9 @@ class MomentMode {
   int _turn = 0;
   bool _starting = false;
 
+  bool get isOn => _playing;
+  bool _playing = false;
+
   void start({required bool on}) {
     if (!on) return;
     try {
@@ -42,6 +45,10 @@ class MomentMode {
       m = _e.moment();
     } on Object {
       return; // Keep showing the last known state.
+    }
+    if (_playing != (m != null)) {
+      _playing = m != null;
+      _loadDisliked();
     }
     value.set(
       _view(
@@ -66,6 +73,15 @@ class MomentMode {
     return api.view(t);
   }
 
+  /// A dislike in a moment is gone after it, also when another one takes its place.
+  void _loadDisliked() {
+    try {
+      api.playlists.loadDisliked();
+    } on Object {
+      return; // Keep showing the last known ones.
+    }
+  }
+
   void preview(String text) {
     _preview = List.unmodifiable(_e.understandMoment(text));
     refresh();
@@ -84,6 +100,7 @@ class MomentMode {
     refresh();
     try {
       await begin();
+      _loadDisliked();
     } on Object catch (e) {
       if (turn == _turn) {
         _error = e is BridgeError ? EngineAppApi.codeOf(e) : ErrorCode.internal;

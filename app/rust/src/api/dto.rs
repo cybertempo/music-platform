@@ -142,6 +142,10 @@ pub struct QueueDto {
     pub end: super::commands::EndBehaviourDto,
     /// Playing a temporary queue; the previous one comes back afterwards.
     pub temporary: bool,
+    /// Where the queue stops or loops, if anywhere.
+    pub point: Option<super::playlists::QueuePointDto>,
+    /// Playlists that play after the queue, in order.
+    pub linked: Vec<super::playlists::LinkedPlaylistDto>,
 }
 
 /// Where the player should read from. `headers` only apply to `url`.
