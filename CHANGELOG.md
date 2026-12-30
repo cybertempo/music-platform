@@ -7,6 +7,32 @@ requests.
 
 Nothing yet. Changes for the next version are added here.
 
+## 0.1.3 (30 December 2026)
+
+Song menus everywhere, playlists, Moment mode, and first-launch setup.
+
+### Added
+
+- First launch asks which languages you listen to and which artists you like, and Home has rows picked from your answers. You can edit your taste later. (#81)
+- Moment mode plays for a mood or from a few songs you pick, apart from your general taste. (#66, #87)
+- Song menus on every song in Search, Home, collections, Library, Downloads and the queue. (#91)
+- Queue rows have one dot to drag and three dots for a menu. A queue entry can be stopped or looped, and playlists can be linked into the queue. (#85, #88, #91)
+- Create and edit playlists, copy online playlists, and undo deletions. (#91)
+- A data saver, off by default. (#84, #89)
+- Right-to-left lyrics and titles follow their own writing direction. (#86)
+
+### Changed
+
+- Covers are sharper. (#84)
+- A like shows straight away on every open page. (#90)
+- The player shows the real name of your output instead of "This device". (#83)
+
+### Fixed
+
+- After the app is swiped away while playing and reopened, the song keeps its place and plays, instead of showing 0:00 and "Coming later". (#82)
+
+[Release and files](https://github.com/cybertempo/music-platform/releases/tag/v0.1.3)
+
 ## 0.1.2 (29 December 2026)
 
 The phone's new layout, and fixes for playback, the Settings screen and crashes.

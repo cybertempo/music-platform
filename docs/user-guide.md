@@ -1,7 +1,7 @@
 # Xendale user guide
 
 Xendale plays music from YouTube Music and from the files on your phone, with no ads and no
-account. This guide is for the Android app, version 0.1.2.
+account. This guide is for the Android app, version 0.1.3.
 
 The [changelog](../CHANGELOG.md) lists what each version adds, and [Feature status](status.md) shows what is still to come.
 
@@ -56,7 +56,7 @@ Your likes, history, saved songs and settings stay.
 The bar at the bottom has five tabs: **Home**, **Search**, **Queue**, **Library** and **Downloads**.
 **Settings** is the gear at the top right of each page, and **Back** is at the top left. The small player sits just above the tabs.
 
-**(next update)** The first time you open Xendale, it asks which languages you listen to and which artists you like. Home then has rows picked from your answers. You can change them later under **Settings**, in **Your music taste**.
+The first time you open Xendale, it asks which languages you listen to and which artists you like. Home then has rows picked from your answers. You can change them later under **Settings**, in **Your music taste**.
 
 **Home** shows what you played recently, the songs you liked, and charts and new releases from
 YouTube Music. Pull down to refresh.
@@ -66,9 +66,9 @@ Home also has rows picked for you: *Made for you*, *New from your artists*,
 A slider in **Settings** sets how much of *Made for you* is familiar and how much is new. It starts
 at 69% familiar.
 
-**(next update)** The three dots beside a song, in Search, Home, albums, playlists, Library, Downloads and the queue, open its actions: like it, play it next or add it to the queue, add it to a playlist, and more. You can do these without playing the song.
+The three dots beside a song, in Search, Home, albums, playlists, Library, Downloads and the queue, open its actions: like it, play it next or add it to the queue, add it to a playlist, and more. You can do these without playing the song.
 
-**(next update)** **Moment mode** plays for a mood or from a few songs you pick. Describe the moment in a few words, or turn it on and play a song or two, and it keeps going in that style. What you play in a moment doesn't change your general taste.
+**Moment mode** plays for a mood or from a few songs you pick. Describe the moment in a few words, or turn it on and play a song or two, and it keeps going in that style. What you play in a moment doesn't change your general taste.
 
 **Search** finds songs, albums, artists and playlists, as well as songs in the music folders you
 added. The buttons under the box narrow the results to one kind. Tapping a song plays it and
@@ -94,7 +94,7 @@ app, it shows the queue and song you left, paused.
 Open **Queue** to see what plays next. The menu beside each song can pin it, move it up or down, or
 remove it. A pinned song is protected when automatic songs are refreshed.
 
-**(next update)** Each queue row has one dot on the left to drag it, and three dots on the right for a menu. The menu can add a song or playlist after it, stop or loop the queue up to it without deleting the rest, add it to a playlist, like it, dislike it, or leave it out of automatic songs. A message after an action can cover the bottom tabs for a few seconds.
+Each queue row has one dot on the left to drag it, and three dots on the right for a menu. The menu can add a song or playlist after it, stop or loop the queue up to it without deleting the rest, add it to a playlist, like it, dislike it, or leave it out of automatic songs. A message after an action can cover the bottom tabs for a few seconds.
 
 Tap **Shuffle** to change between off, songs, and whole albums kept in order. Tap **Repeat** to
 change between off, all, and one song.
@@ -107,7 +107,7 @@ At the bottom, **When the queue ends** decides what happens next:
 
 ## Playlists
 
-**(next update)** Create and edit your own playlists, and reorder or remove songs in them. Deleted playlists and songs can be put back with **Undo**. You can also copy an online playlist to your own. A playlist can be linked into the queue, so it plays in place.
+Create and edit your own playlists, and reorder or remove songs in them. Deleted playlists and songs can be put back with **Undo**. You can also copy an online playlist to your own. A playlist can be linked into the queue, so it plays in place.
 
 ## Save songs for offline
 
@@ -127,6 +127,8 @@ In this version:
 Songs you stream are kept for a while as well, so playing them again starts faster. That space never
 goes over about 2 GB, and the oldest go first. Saved songs don't count towards it.
 
+**Data saver** is in **Settings**. It is off by default. When you turn it on, you choose whether it applies on mobile data only or always.
+
 ## Your own music files
 
 1. Open **Library**, then **Local files**, then **Add folder**.
@@ -139,7 +141,7 @@ changes, moves or deletes them. Removing a folder only takes it off the list.
 ## Lyrics and credits
 
 Tap **Lyrics** on the song screen. When the timing is known, the current line is highlighted, and
-tapping a line jumps to it. **(next update)** Lyrics and titles in right-to-left scripts, such as Arabic and Hebrew, read in the right direction. Lyrics come from LRCLIB, a free community database, so some songs have
+tapping a line jumps to it. Lyrics and titles in right-to-left scripts, such as Arabic and Hebrew, read in the right direction. Lyrics come from LRCLIB, a free community database, so some songs have
 none. **Settings** has a switch to turn lyrics off.
 
 **Song details** shows the album, year, singers, composers and lyricists when MusicBrainz knows them.

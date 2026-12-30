@@ -1,6 +1,6 @@
 # Feature status
 
-*Last updated 29 December 2026.* The latest release is **0.1.2** (29 December 2026), for Android. It has not been tried on a real phone yet. Before it came **0.1.1** and **0.1.0**.
+*Last updated 30 December 2026.* The latest release is **0.1.3** (30 December 2026), for Android. It has not been tried on a real phone yet. Before it came **0.1.2**, **0.1.1** and **0.1.0**.
 
 - **Released:** in the version you can download.
 - **Next update:** merged into `main`, not released yet.
@@ -23,8 +23,8 @@
 | Swipe to open and close the song screen, song menu | Released |
 | Recovery when a stream breaks: up to four tries, from the same place in the song | Released |
 | Volume that never goes up by itself, and is remembered after a restart | Released |
-| Queue song menu, linked playlists, stop and loop points | Next update ([PR 88](https://github.com/cybertempo/music-platform/pull/88), [PR 91](https://github.com/cybertempo/music-platform/pull/91)). It upgrades the library one way, so older versions can't open it afterwards. |
-| Queue rows: one dot to drag, three dots for a menu | Next update |
+| Queue song menu, linked playlists, stop and loop points | Released |
+| Queue rows: one dot to drag, three dots for a menu | Released |
 | Sleep timer | Being built |
 | Playing without a gap between songs | Planned. The engine already looks up the next song early. |
 | Crossfade | Planned |
@@ -35,8 +35,8 @@
 |---|---|
 | Home with recent songs, likes and charts | Released |
 | Home rows picked for the listener, familiar and new slider | Released |
-| First-launch setup: languages and favourite artists | Next update |
-| Moment mode: play for a mood or from a few songs | Next update |
+| First-launch setup: languages and favourite artists | Released |
+| Moment mode: play for a mood or from a few songs | Released |
 | Learning from skips, reasons for each pick | Planned |
 | Finding a song's best part, mainly from YouTube's "most replayed" data | Planned |
 | "More like this part": songs like the part you love, and why you love it | Planned |
@@ -50,12 +50,12 @@
 | Saving single songs for offline | Released. Fixed in 0.1.1 for new saves. |
 | Your own music folders | Released |
 | Lyrics and song credits | Released |
-| Right-to-left lyrics and titles | Next update |
+| Right-to-left lyrics and titles | Released |
 | Saved songs as normal files in `Music/Xendale`, with cover, info and lyrics inside | Being built. On hold until the faults found by the reviews are fixed. |
 | Removing saved songs | Being built |
-| Sharper covers | Next update |
-| Data saver: off by default, mobile data only or always | Next update |
-| Making and editing playlists | Next update |
+| Sharper covers | Released |
+| Data saver: off by default, mobile data only or always | Released |
+| Making and editing playlists | Released |
 | Private mode, viewing and clearing history | Planned |
 | Backup and restore | Planned |
 
@@ -91,15 +91,7 @@
 
 Not released yet:
 
-- [First-launch setup](https://github.com/cybertempo/music-platform/pull/81): choose languages and favourite artists, edit your taste, and play Home rows picked from it. Merged on main.
 - Saved songs as normal files in `Music/Xendale`. Downloads wait for their turn after this.
-
-Merged on main, for 0.1.3:
-
-- [A like shows straight away on every open page](https://github.com/cybertempo/music-platform/pull/90).
-- [Play after Android restarts the app](https://github.com/cybertempo/music-platform/pull/82): the song keeps its place and plays after the app is swiped away and reopened, instead of showing 0:00 and "Coming later".
-- [Song menus on every song, queue menu, linked playlists and playlist editing](https://github.com/cybertempo/music-platform/pull/91). Released on main for 0.1.3, not yet tested on a phone.
-- [Real playback device name](https://github.com/cybertempo/music-platform/pull/83), [sharp covers](https://github.com/cybertempo/music-platform/pull/84) and the [data saver's settings](https://github.com/cybertempo/music-platform/pull/89), off by default, [queue rows](https://github.com/cybertempo/music-platform/pull/85), [right-to-left lyrics](https://github.com/cybertempo/music-platform/pull/86), and [Moment mode's screens](https://github.com/cybertempo/music-platform/pull/87).
 
 In review, not released:
 
@@ -112,7 +104,7 @@ Also planned: an audit of the app on Android, on an emulator and with a short ma
 
 ## Planned next
 
-Agreed for after 0.1.2, in this order:
+Agreed for after 0.1.3, in this order:
 
 1. **Find a song's best part**, mainly from YouTube's "most replayed" data.
 2. **Use it for Waves**, and possibly for the seek bar, crossfades and a short preview.
@@ -122,14 +114,10 @@ Before Waves is built, a limiter has to be tested on Android, so that the swells
 candidates are tried in this order: Android's own DynamicsProcessing with the current player, then
 Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 
-## Known problems in 0.1.2
+## Known problems in 0.1.3
 
-- After a menu action, the message covers the bottom tabs for about 4 seconds. Known small issue, planned for 0.1.3.
-- After the app is swiped away while playing and reopened, the song can show 0:00 and Play can say "Coming later".
-  Workaround: force stop the app, then open it from its icon. Fixed in [PR 82](https://github.com/cybertempo/music-platform/pull/82), for 0.1.3.
-- The top of the player can say "This device" instead of the real output name. Fixed in [PR 83](https://github.com/cybertempo/music-platform/pull/83), for 0.1.3.
-- The app has closed by itself at least once, in native code, on 0.1.0. 0.1.2 fixes the likely cause, but
-  that fix hasn't been tried on a phone.
+- The app has closed by itself at least once, in native code, on 0.1.0. 0.1.2 and 0.1.3 include a fix for the
+  likely cause, which hasn't been tried on a phone.
 - When the app skips a song that can't be played, it doesn't say so on the screen.
 - The hearing check can seem stuck on "Step 1 of 8" and then close. A fix is in review.
 - The hearing check doesn't stop for calls, alarms or unplugged headphones, so a beep can still play.
