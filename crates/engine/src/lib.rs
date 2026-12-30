@@ -15,6 +15,7 @@ mod cause;
 mod commands;
 mod connection;
 mod data_saver;
+mod links;
 mod media;
 pub mod moment;
 mod playlists;
@@ -134,6 +135,8 @@ const CACHE_LIMIT_KEY: &str = "cache.limit_bytes";
 enum Prepared {
     /// A saved copy on this device: plays with no network at all.
     Saved(std::path::PathBuf),
+    /// A complete copy in the cache, which plays without one too.
+    Copy(std::path::PathBuf),
     Remote(music_core::ResolvedStream),
     Cached(Arc<music_cache::Asset>, music_core::ResolvedStream),
 }
@@ -538,6 +541,7 @@ impl Engine {
         }
         let how = match &prepared {
             Ok(Prepared::Saved(_)) => "from the saved file",
+            Ok(Prepared::Copy(_)) => "from the cache",
             Ok(Prepared::Remote(_)) => "straight from the network",
             Ok(Prepared::Cached(..)) => "through the cache",
             Err(_) => "",
@@ -592,11 +596,11 @@ impl Engine {
         if let Some(path) = self.saved_file(id) {
             return Ok(Prepared::Saved(path));
         }
-        if let Some(path) = self.copy_without_network(id).await {
-            return Ok(Prepared::Saved(path));
-        }
         let pref = self.streaming_preference();
-        let stream = match self.inner.registry.resolve(id, &pref).await {
+        if let Some(path) = self.copy_without_network(id, &pref).await {
+            return Ok(Prepared::Copy(path));
+        }
+        let stream = match self.inner.registry.link(id, &pref).await {
             // Playing isn't a missing feature: something that finds songs is out of order.
             Err(Error::Unsupported { operation }) => Err(Error::internal(operation)),
             other => other,
@@ -620,8 +624,18 @@ impl Engine {
     /// Hands a prepared stream to `role`, revoking what that role served before.
     async fn serve(&self, role: HandleRole, p: Prepared) -> Result<StreamLocation> {
         Ok(match p {
-            Prepared::Saved(path) => StreamLocation::File { path },
-            Prepared::Remote(stream) => StreamLocation::Remote { stream },
+            Prepared::Saved(path) => {
+                self.inner.media.serve_file(role, None);
+                StreamLocation::File { path }
+            }
+            Prepared::Copy(path) => {
+                self.inner.media.serve_file(role, Some(path.clone()));
+                StreamLocation::File { path }
+            }
+            Prepared::Remote(stream) => {
+                self.inner.media.serve_file(role, None);
+                StreamLocation::Remote { stream }
+            }
             Prepared::Cached(asset, stream) => StreamLocation::Proxied {
                 url: self.inner.media.serve(role, asset).await?,
                 stream,

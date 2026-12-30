@@ -9,6 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Mutex;
 
 use crate::fetch::{AssetIdentity, ChunkFetcher, FetchError, Source};
+use crate::live::{Live, Receiving};
 use crate::open_files::Reservation;
 
 #[derive(Debug, thiserror::Error)]
@@ -39,17 +40,12 @@ pub struct AssetConfig {
     pub extension: String,
     /// Chunk size; 1 MiB is the YouTube default.
     pub chunk_bytes: u64,
-    /// Size of the small first piece fetched alongside chunk 0 when playback starts,
-    /// so the player gets its first bytes without waiting for the whole chunk. 0 turns
-    /// it off; it is also off when not smaller than `chunk_bytes`. See [`HEAD_BYTES`].
-    pub head_bytes: u64,
     /// MIME type the proxy reports.
     pub mime: String,
+    /// The wish this file was chosen for, in the caller's words. It is noted with the file,
+    /// so [`crate::complete_copy`] can find one that answers the same wish.
+    pub chosen_for: String,
 }
-
-/// Default [`AssetConfig::head_bytes`]: 256 KiB. On a phone over mobile data a 1 MiB
-/// YouTube chunk took about 2.5 s; a quarter of it arrives in well under a second.
-pub const HEAD_BYTES: u64 = 256 * 1024;
 
 /// Ready chunks out of total, for "38 of 40 ready" style status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,6 +67,9 @@ pub(crate) struct Meta {
     first_chunk_sha256: Option<String>,
     sha256: Option<String>,
     published: bool,
+    /// Every [`AssetConfig::chosen_for`] this was opened with.
+    #[serde(default)]
+    pub(crate) chosen_for: Vec<String>,
 }
 
 /// The most chunks a file may have. Far more than any song needs (64 GiB at 1 MiB each);
@@ -105,6 +104,7 @@ impl Meta {
             first_chunk_sha256: None,
             sha256: None,
             published: false,
+            chosen_for: Vec::new(),
         }
     }
 
@@ -149,7 +149,9 @@ struct State {
 impl State {
     /// Starts the partial file over for `identity`, dropping chunks still in flight.
     fn restart(&mut self, identity: AssetIdentity) {
+        let chosen_for = std::mem::take(&mut self.meta.chosen_for);
         self.meta = Meta::fresh(identity, self.meta.chunk_bytes);
+        self.meta.chosen_for = chosen_for;
         self.intact.clear();
         self.epoch += 1;
     }
@@ -162,12 +164,8 @@ pub struct Asset {
     state: Mutex<State>,
     /// One lock per chunk, grown when the source changes to a longer file.
     chunk_locks: std::sync::Mutex<Vec<Arc<Mutex<()>>>>,
-    /// The first `head_bytes`, fetched once while chunk 0 is still on its way. The lock
-    /// is held during the fetch, so concurrent starts share one request.
-    head: Mutex<Option<Bytes>>,
-    /// Bumped when chunk 0 turns out not to match the head, so a stream that already
-    /// sent the head can tell and stop instead of splicing two files together.
-    head_epoch: std::sync::atomic::AtomicU64,
+    /// The chunks on their way, for [`crate::live::Reader`].
+    live: Live,
     /// Keeps the files from being pruned while this is open.
     _files: Reservation,
     /// The chunk read last, checked against its checksum. A player reads a chunk in small
@@ -276,6 +274,9 @@ impl Asset {
                 }
             }
         }
+        if !meta.chosen_for.contains(&cfg.chosen_for) {
+            meta.chosen_for.push(cfg.chosen_for.clone());
+        }
         write_meta(&cfg, &meta).await?;
         let chunk_locks = std::sync::Mutex::new(
             (0..meta.done.len())
@@ -292,8 +293,7 @@ impl Asset {
                 epoch: 0,
             }),
             chunk_locks,
-            head: Mutex::new(None),
-            head_epoch: std::sync::atomic::AtomicU64::new(0),
+            live: Live::default(),
             _files: files,
             last: std::sync::Mutex::new(None),
         }))
@@ -400,7 +400,9 @@ impl Asset {
                 return Ok(());
             }
             tracing::warn!(asset = %self.cfg.id, "the cached file is gone; fetching it again");
+            let chosen_for = std::mem::take(&mut s.meta.chosen_for);
             s.meta = Meta::fresh(s.meta.identity.clone(), s.meta.chunk_bytes);
+            s.meta.chosen_for = chosen_for;
         }
         self.forget_last();
         s.intact.clear();
@@ -515,71 +517,14 @@ impl Asset {
         Ok(Ok(bytes))
     }
 
-    /// The size of the early first piece, or 0 when there is none for this asset.
-    pub async fn head_len(&self) -> u64 {
-        let (total, chunk) = {
-            let s = self.state.lock().await;
-            (s.meta.identity.content_length, s.meta.chunk_bytes)
-        };
-        let head = self.cfg.head_bytes;
-        if head == 0 || head >= chunk || head >= total {
-            0
-        } else {
-            head
-        }
+    pub(crate) fn live(&self) -> &Live {
+        &self.live
     }
 
-    /// Changes whenever early bytes already handed out turned out to be wrong. A stream
-    /// that served [`Asset::read_head`] bytes must stop if this differs from the value
-    /// it read before them.
-    pub fn head_epoch(&self) -> u64 {
-        self.head_epoch.load(std::sync::atomic::Ordering::SeqCst)
-    }
-
-    /// Like [`Asset::read`] for a range inside the first [`Asset::head_len`] bytes, but
-    /// when chunk 0 isn't cached yet it answers from a small separate request instead
-    /// of waiting for the whole chunk. Chunk 0 is fetched in the background at the same
-    /// time, and checked against the early bytes when it lands.
-    pub async fn read_head(self: &Arc<Self>, offset: u64, len: u64) -> Result<Bytes, CacheError> {
-        let head = self.head_len().await;
-        let end = offset.checked_add(len).ok_or(CacheError::OutOfRange)?;
-        let chunk0_done = self
-            .state
-            .lock()
-            .await
-            .meta
-            .done
-            .first()
-            .copied()
-            .unwrap_or(true);
-        if head == 0 || end > head || chunk0_done {
-            return self.read(offset, len).await;
-        }
-        if len == 0 {
-            return Ok(Bytes::new());
-        }
-        let this = Arc::clone(self);
-        tokio::spawn(async move {
-            if let Err(e) = this.ensure_chunk(0).await {
-                tracing::debug!(error = %e, "background chunk 0 failed; the next read retries");
-            }
-        });
-        let mut early = self.head.lock().await;
-        if early.is_none() {
-            let fetcher = self.state.lock().await.fetcher.clone();
-            match fetcher.fetch(0, head - 1).await {
-                Ok(b) if b.len() as u64 == head => *early = Some(b),
-                // Expired, failed or short: chunk 0's own path refreshes and retries.
-                _ => {
-                    drop(early);
-                    return self.read(offset, len).await;
-                }
-            }
-        }
-        match early.as_ref() {
-            Some(b) => Ok(b.slice(offset as usize..end as usize)),
-            None => Err(CacheError::OutOfRange),
-        }
+    /// Which version of the file this is, and whether chunk `i` of it is complete.
+    pub(crate) async fn version(&self, i: usize) -> (u64, bool) {
+        let s = self.state.lock().await;
+        (s.epoch, s.meta.done.get(i).copied().unwrap_or(false))
     }
 
     /// Fills every missing chunk, checks each one on disk and publishes the file
@@ -663,7 +608,7 @@ impl Asset {
     pub async fn start_over(&self) -> Result<(), CacheError> {
         let mut s = self.state.lock().await;
         let identity = s.meta.identity.clone();
-        s.restart(identity);
+        self.restart(&mut s, identity);
         self.forget_last();
         // First, so that a stop halfway leaves no finished file to trust.
         let _ = tokio::fs::remove_file(final_path(&self.cfg)).await;
@@ -676,14 +621,10 @@ impl Asset {
             .open(part_path(&self.cfg))
             .await?;
         part.set_len(s.meta.identity.content_length).await?;
-        drop(s);
-        *self.head.lock().await = None;
-        self.head_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
 
-    async fn ensure_chunk(&self, i: usize) -> Result<(), CacheError> {
+    pub(crate) async fn ensure_chunk(&self, i: usize) -> Result<(), CacheError> {
         let lock = {
             let n = self.state.lock().await.meta.done.len();
             if i >= n {
@@ -715,9 +656,10 @@ impl Asset {
             }
             (start, end, s.fetcher.clone(), s.epoch)
         };
-        let bytes = match fetcher.fetch(start, end).await {
+        let mut live = self.live.receive(i);
+        let bytes = match fetcher.fetch_live(start, end, &mut |b| live.push(b)).await {
             Ok(b) => b,
-            Err(FetchError::Expired) => self.refresh_and_fetch(start, end).await?,
+            Err(FetchError::Expired) => self.refresh_and_fetch(start, end, &mut live).await?,
             Err(e) => return Err(e.into()),
         };
         if bytes.len() as u64 != end - start + 1 {
@@ -729,23 +671,17 @@ impl Asset {
         }
         let written = hex(&Sha256::digest(&bytes));
         let digest = (i == 0).then(|| written.clone());
-        if i == 0 {
-            let mut early = self.head.lock().await;
-            if early.as_ref().is_some_and(|e| !bytes.starts_with(e)) {
-                // A player may already have the early bytes; serving a different file
-                // now would splice two files together. Invalidate those streams (see
-                // `head_epoch`), forget the head and keep nothing, so the next attempt
-                // starts clean.
-                *early = None;
-                self.head_epoch
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                drop(early);
-                let mut s = self.state.lock().await;
+        if !live.agrees() {
+            // A player may already have what an earlier try brought. Going on with a
+            // different file would join two files, so nothing is kept and the next try
+            // starts clean.
+            let mut s = self.state.lock().await;
+            if s.epoch == epoch {
                 let identity = s.meta.identity.clone();
-                s.restart(identity);
+                self.restart(&mut s, identity);
                 write_meta(&self.cfg, &s.meta).await?;
-                return Err(CacheError::IdentityChanged);
             }
+            return Err(CacheError::IdentityChanged);
         }
         if let Some(d) = &digest {
             let mut s = self.state.lock().await;
@@ -758,7 +694,7 @@ impl Asset {
                 .is_some_and(|known| known != d)
             {
                 let identity = s.meta.identity.clone();
-                s.restart(identity);
+                self.restart(&mut s, identity);
                 write_meta(&self.cfg, &s.meta).await?;
                 return Err(CacheError::IdentityChanged);
             }
@@ -788,8 +724,15 @@ impl Asset {
         s.meta.done[i] = true;
         s.meta.chunk_sha256[i] = Some(written);
         s.intact.insert(i);
+        self.live.landed(i);
         write_meta(&self.cfg, &s.meta).await?;
         Ok(())
+    }
+
+    /// The partial file starts over, with what is on its way.
+    fn restart(&self, s: &mut State, identity: AssetIdentity) {
+        s.restart(identity);
+        self.live.clear();
     }
 
     /// Whether chunk `i`, kept from an earlier run, is still what was written.
@@ -813,7 +756,12 @@ impl Asset {
 
     /// Refreshes the source once. A different identity restarts the partial file;
     /// a second refusal stops.
-    async fn refresh_and_fetch(&self, start: u64, end: u64) -> Result<Bytes, CacheError> {
+    async fn refresh_and_fetch(
+        &self,
+        start: u64,
+        end: u64,
+        live: &mut Receiving,
+    ) -> Result<Bytes, CacheError> {
         let (identity, fetcher) = self.source.open().await?;
         {
             let mut s = self.state.lock().await;
@@ -828,18 +776,15 @@ impl Asset {
                     .open(part_path(&self.cfg))
                     .await?;
                 part.set_len(identity.content_length).await?;
-                s.restart(identity);
+                self.restart(&mut s, identity);
                 s.fetcher = fetcher;
                 write_meta(&self.cfg, &s.meta).await?;
-                drop(s);
-                *self.head.lock().await = None;
-                self.head_epoch
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 return Err(CacheError::IdentityChanged);
             }
             s.fetcher = fetcher.clone();
         }
-        match fetcher.fetch(start, end).await {
+        live.again();
+        match fetcher.fetch_live(start, end, &mut |b| live.push(b)).await {
             Ok(b) => Ok(b),
             Err(FetchError::Expired) | Err(FetchError::Denied(_)) => Err(CacheError::Denied),
             Err(e) => Err(e.into()),

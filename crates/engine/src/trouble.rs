@@ -6,10 +6,8 @@
 //! engine does that by itself, and goes on from where the music stopped. How long it
 //! waits, and whether trying again makes sense at all, depends on the [`Cause`].
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use music_cache::Asset;
 use music_core::{
     EngineEvent, Error, Feature, PlaybackState, PlayerCommand, PlayerErrorKind, QueueEntryId,
     Result, SourceId, TrackId,
@@ -19,7 +17,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::cause::{Cause, Failure};
-use crate::media::HandleRole;
+use crate::media::{HandleRole, Kept};
 use crate::steps::Token;
 use crate::{About, Engine, PlayState, lock, now_unix_ms};
 
@@ -260,7 +258,7 @@ pub(crate) struct Attempt {
     track: TrackId,
     wait: Wait,
     /// Kept bytes to throw away first.
-    refetch: Option<Arc<Asset>>,
+    refetch: Option<Kept>,
 }
 
 impl Engine {
@@ -402,8 +400,9 @@ impl Engine {
             if !self.its_time(&mut attempt).await? {
                 return Ok(());
             }
-            if let Some(asset) = attempt.refetch.take() {
-                match asset.start_over().await {
+            self.inner.registry.links().forget(&attempt.track);
+            if let Some(kept) = attempt.refetch.take() {
+                match self.inner.media.throw_away(kept).await {
                     Ok(()) => self.step("cache", "threw the kept copy away"),
                     Err(e) => self.step("cache", &format!("couldn't drop the kept copy: {e}")),
                 }
@@ -459,7 +458,7 @@ impl Engine {
                     tokio::time::sleep(NETWORK_SETTLES).await;
                 }
             }
-            if !self.streams(&attempt.track) || !self.connection().is_offline() {
+            if !self.needs_network(&attempt.track) || !self.connection().is_offline() {
                 return Ok(self.in_hand(attempt.recovery));
             }
             // It would fail for certain, so it isn't spent.
@@ -576,6 +575,7 @@ impl Engine {
     /// from the same place.
     pub(crate) fn fail(&self, p: &mut PlayState, track: &TrackId, f: Failure) {
         self.note(track, &format!("gave up: {}", f.error));
+        self.inner.registry.links().forget(track);
         p.resume_at = Some(p.position_ms);
         self.failed_again(p, track, &f);
         let attempt = p.episode.as_ref().map_or(0, |ep| ep.tries as u32);
@@ -803,7 +803,9 @@ impl Engine {
         let suspect = f.cause == Cause::Unreadable || (f.cause == Cause::Unknown && nowhere);
         let refetch = (suspect && !ep.refetched)
             .then(|| self.inner.media.served(HandleRole::Current))
-            .flatten();
+            .flatten()
+            // Without a network a copy can't be replaced.
+            .filter(|k| !matches!(k, Kept::Copy(_)) || !self.connection().is_offline());
         let wait = if !self.streams(track) {
             // A file on this device doesn't get better by waiting.
             let once = ep.tries == 0 && !matches!(f.cause, Cause::Unreadable | Cause::Gone);
@@ -847,13 +849,18 @@ impl Engine {
         })
     }
 
-    /// Whether playing `track` needs a network.
+    /// Whether playing `track` as it is loaded now needs a network.
+    fn needs_network(&self, track: &TrackId) -> bool {
+        self.streams(track) && !self.inner.media.plays_copy_of(track)
+    }
+
+    /// Whether `track` comes from the network, though the cache may hold it.
     fn streams(&self, track: &TrackId) -> bool {
         track.source().as_str() != "local" && self.saved_file(track).is_none()
     }
 
     fn why(&self, track: &TrackId, kind: PlayerErrorKind, message: &str) -> Failure {
-        if !self.streams(track) {
+        if !self.needs_network(track) {
             return Failure::player(kind, message, None);
         }
         if kind != PlayerErrorKind::Decode && self.connection().is_offline() {

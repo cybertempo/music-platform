@@ -30,6 +30,21 @@ pub enum HandleRole {
     Preview,
 }
 
+/// What a role plays from the cache.
+#[derive(Clone)]
+enum Held {
+    /// A proxy handle, by its token.
+    Handle(String),
+    /// A complete copy the player reads by itself.
+    Copy(PathBuf),
+}
+
+/// Kept bytes behind a song that plays.
+pub(crate) enum Kept {
+    Asset(Arc<Asset>),
+    Copy(PathBuf),
+}
+
 pub(crate) struct Media {
     dir: PathBuf,
     proxy: OnceCell<Proxy>,
@@ -37,7 +52,7 @@ pub(crate) struct Media {
     /// One open at a time per asset, so playback and a preload of the same track
     /// share one asset instead of racing over its files.
     opening: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    handles: Mutex<HashMap<HandleRole, String>>,
+    held: Mutex<HashMap<HandleRole, Held>>,
     /// Most bytes the stream cache may hold (audit M9).
     limit: std::sync::atomic::AtomicU64,
     /// Set while a prune runs, so opens don't stack them up.
@@ -87,7 +102,7 @@ impl Media {
             proxy: OnceCell::new(),
             assets: Mutex::new(HashMap::new()),
             opening: Mutex::new(HashMap::new()),
-            handles: Mutex::new(HashMap::new()),
+            held: Mutex::new(HashMap::new()),
             limit: std::sync::atomic::AtomicU64::new(DEFAULT_CACHE_LIMIT),
             pruning: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
@@ -154,13 +169,21 @@ impl Media {
         stream.content_length.is_some() && stream.fetch != FetchStrategy::Whole
     }
 
-    /// A copy of `track` the cache holds in full, in any format.
-    pub(crate) async fn complete_copy(&self, track: &TrackId) -> Option<PathBuf> {
+    /// A copy of `track` the cache holds in full: the one a lookup with `pref` chose, or
+    /// without it one in any format.
+    pub(crate) async fn complete_copy(
+        &self,
+        track: &TrackId,
+        pref: Option<&AudioPreference>,
+    ) -> Option<PathBuf> {
         let (dir, prefix) = (self.dir.clone(), hex(&format!("{track}|")));
-        tokio::task::spawn_blocking(move || music_cache::complete_copy(&dir, &prefix))
-            .await
-            .ok()
-            .flatten()
+        let wish = pref.map(wish);
+        tokio::task::spawn_blocking(move || {
+            music_cache::complete_copy(&dir, &prefix, wish.as_deref())
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// Opens (or reuses) the asset for `track` in this format.
@@ -191,8 +214,8 @@ impl Media {
             id: id.clone(),
             extension: extension(stream.container).into(),
             chunk_bytes,
-            head_bytes: music_cache::HEAD_BYTES,
             mime: mime(stream.container, stream.codec).into(),
+            chosen_for: wish(pref),
         };
         let source = Arc::new(ResolverSource {
             registry,
@@ -221,10 +244,56 @@ impl Media {
             .recent_problem(std::time::Duration::from_secs(60))
     }
 
-    /// The file behind what `role` plays, if it comes from the cache.
-    pub(crate) fn served(&self, role: HandleRole) -> Option<Arc<Asset>> {
-        let token = lock(&self.handles).get(&role).cloned()?;
-        self.proxy.get()?.asset(&token)
+    /// The kept bytes behind what `role` plays, if it comes from the cache.
+    pub(crate) fn served(&self, role: HandleRole) -> Option<Kept> {
+        let held = lock(&self.held).get(&role).cloned()?;
+        Some(match held {
+            Held::Handle(token) => Kept::Asset(self.proxy.get()?.asset(&token)?),
+            Held::Copy(path) => Kept::Copy(path),
+        })
+    }
+
+    /// Whether the current song is `track` and plays from a complete copy that is still
+    /// there, so without a network.
+    pub(crate) fn plays_copy_of(&self, track: &TrackId) -> bool {
+        let Some(Kept::Copy(path)) = self.served(HandleRole::Current) else {
+            return false;
+        };
+        path.file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with(&hex(&format!("{track}|"))))
+            && path.is_file()
+    }
+
+    /// Drops kept bytes the player can't make sense of, so they are fetched again.
+    pub(crate) async fn throw_away(&self, kept: Kept) -> Result<()> {
+        let asset = match kept {
+            Kept::Asset(a) => a,
+            Kept::Copy(path) => {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let id = name.split('.').next().unwrap_or_default().to_owned();
+                let gate = Gate::new(&self.opening, &id);
+                let _open = gate.lock.lock().await;
+                // Something else, such as Save, may have it open.
+                let open = lock(&self.assets).get(&id).and_then(Weak::upgrade);
+                match open {
+                    Some(a) => a,
+                    None => {
+                        let (dir, id) = (self.dir.clone(), id.clone());
+                        let gone =
+                            tokio::task::spawn_blocking(move || music_cache::discard(&dir, &id))
+                                .await
+                                .map_err(|e| Error::internal(e.to_string()))?
+                                .map_err(|e| Error::internal(e.to_string()))?;
+                        return if gone {
+                            Ok(())
+                        } else {
+                            Err(Error::internal("the file is in use"))
+                        };
+                    }
+                }
+            }
+        };
+        asset.start_over().await.map_err(|e| cache_error(&e))
     }
 
     /// Registers `asset` for `role`, revoking whatever held that role before.
@@ -241,33 +310,52 @@ impl Media {
             // What broke the stream before says nothing about this one.
             proxy.forget_problem();
         }
-        if let Some(old) = lock(&self.handles).insert(role, handle.token) {
-            proxy.revoke(&old);
-        }
+        let old = lock(&self.held).insert(role, Held::Handle(handle.token));
+        self.revoke(old);
         Ok(handle.url)
     }
 
-    /// Moves the handle held for `from` to `to` (the player moved on to the
+    /// `role` plays a complete copy at `path` from now on, or without one something that
+    /// isn't in the cache.
+    pub(crate) fn serve_file(&self, role: HandleRole, path: Option<PathBuf>) {
+        if role == HandleRole::Current
+            && let Some(proxy) = self.proxy.get()
+        {
+            proxy.forget_problem();
+        }
+        let old = {
+            let mut h = lock(&self.held);
+            match path {
+                Some(p) => h.insert(role, Held::Copy(p)),
+                None => h.remove(&role),
+            }
+        };
+        self.revoke(old);
+    }
+
+    fn revoke(&self, held: Option<Held>) {
+        if let (Some(Held::Handle(token)), Some(proxy)) = (held, self.proxy.get()) {
+            proxy.revoke(&token);
+        }
+    }
+
+    /// Moves what is held for `from` to `to` (the player moved on to the
     /// preloaded track by itself), revoking whatever `to` held.
     pub(crate) fn promote(&self, from: HandleRole, to: HandleRole) {
         let old = {
-            let mut h = lock(&self.handles);
+            let mut h = lock(&self.held);
             match h.remove(&from) {
                 Some(t) => h.insert(to, t),
                 None => h.remove(&to),
             }
         };
-        if let (Some(t), Some(p)) = (old, self.proxy.get()) {
-            p.revoke(&t);
-        }
+        self.revoke(old);
     }
 
-    /// Revokes the handle held for `role`, if any.
+    /// Revokes what is held for `role`, if anything.
     pub(crate) fn release(&self, role: HandleRole) {
-        let token = lock(&self.handles).remove(&role);
-        if let (Some(t), Some(p)) = (token, self.proxy.get()) {
-            p.revoke(&t);
-        }
+        let old = lock(&self.held).remove(&role);
+        self.revoke(old);
     }
 }
 
@@ -326,6 +414,11 @@ impl Source for ResolverSource {
 /// Stable, filesystem-safe asset ID for a track in one format.
 fn asset_id(track: &TrackId, stream: &ResolvedStream) -> String {
     hex(&format!("{track}|{}", format_key(stream)))
+}
+
+/// What a song was asked for with, for [`AssetConfig::chosen_for`].
+fn wish(pref: &AudioPreference) -> String {
+    format!("{:?} up to {:?} kbps", pref.codecs, pref.max_bitrate_kbps)
 }
 
 fn hex(raw: &str) -> String {

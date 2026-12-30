@@ -23,7 +23,6 @@ import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentExcepti
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
-import org.schabi.newpipe.extractor.stream.StreamInfo
 
 /**
  * Resolves YouTube video IDs to an audio stream with NewPipeExtractor, for the
@@ -37,8 +36,9 @@ internal object NewPipeChannel {
     private const val CHUNK_BYTES = 1L shl 20
     private val VIDEO_ID = Regex("^[A-Za-z0-9_-]{11}$")
 
-    // A few lookups at once (current track + preload); never on the UI thread.
-    private val pool = Executors.newFixedThreadPool(2)
+    // Never on the UI thread. Enough for the next song and a few quick taps, so the song
+    // tapped last doesn't wait for the ones before it.
+    private val pool = Executors.newFixedThreadPool(4)
     private val main = Handler(Looper.getMainLooper())
 
     @Volatile private var initialised = false
@@ -74,8 +74,9 @@ internal object NewPipeChannel {
         if (!VIDEO_ID.matches(id)) return failure("not_found", "not a YouTube video id")
         return try {
             ensureInit()
-            val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$id")
-            val stream = pick(info.audioStreams, codecs, maxKbps)
+            val page = SoundOnly(ServiceList.YouTube.streamLHFactory.fromId(id))
+            page.fetchPage()
+            val stream = pick(page.audioStreams, codecs, maxKbps)
                 ?: return failure("no_audio", "no progressive audio stream")
             describe(stream)
         } catch (e: SignInConfirmNotBotException) {

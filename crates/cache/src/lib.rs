@@ -6,7 +6,8 @@
 //!
 //! Rules (design v2.1, "Shared cache" and "Byte identity"):
 //! - progress (which chunks are done) is saved to disk, so a killed transfer resumes;
-//! - concurrent reads of the same chunk share one request;
+//! - concurrent reads of the same chunk share one request, and the player gets a chunk's
+//!   bytes as they arrive;
 //! - an expired link is refreshed once; the refreshed source must have the same identity
 //!   (source key, content length) and the same first-chunk digest, otherwise the partial
 //!   file restarts; a second denial stops;
@@ -17,14 +18,15 @@
 mod asset;
 mod complete;
 mod fetch;
+mod live;
 mod open_files;
 mod proxy;
 mod prune;
 
-pub use asset::{Asset, AssetConfig, CacheError, HEAD_BYTES, Progress, file_sha256};
+pub use asset::{Asset, AssetConfig, CacheError, Progress, file_sha256};
 pub use complete::complete_copy;
 pub use fetch::{
     AssetIdentity, ChunkFetcher, FetchError, HttpFetcher, RangeMode, Source, http_client,
 };
 pub use proxy::{Handle, Proxy, ProxyError};
-pub use prune::{PruneReport, prune, touch};
+pub use prune::{PruneReport, discard, prune, touch};

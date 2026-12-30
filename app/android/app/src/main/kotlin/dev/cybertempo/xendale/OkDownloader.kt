@@ -16,6 +16,7 @@ internal class OkDownloader : Downloader() {
         .build()
 
     override fun execute(request: Request): Response {
+        SoundOnly.beforeRequest()
         val body = request.dataToSend()?.toRequestBody()
         val builder = okhttp3.Request.Builder()
             .method(request.httpMethod(), body)
@@ -30,10 +31,12 @@ internal class OkDownloader : Downloader() {
                 // NewPipe's signal for "rate limited / bot check"; mapped by the channel.
                 throw ReCaptchaException("rate limited (429)", request.url())
             }
-            return Response(
+            val response = Response(
                 r.code, r.message, r.headers.toMultimap(), r.body?.string(),
                 r.request.url.toString(),
             )
+            SoundOnly.answered(request.url())
+            return response
         }
     }
 

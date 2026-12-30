@@ -2,7 +2,7 @@
 //!
 //! Binds to 127.0.0.1 on a random port and serves only registered handles
 //! (`/a/<random token>`). A handle maps to an [`Asset`], never to a remote URL, and can
-//! be revoked at any time. Range requests are served chunk by chunk, so a seek fetches
+//! be revoked at any time. Range requests are served as the bytes arrive, and a seek fetches
 //! its chunk first.
 
 use std::collections::{HashMap, VecDeque};
@@ -15,10 +15,10 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use bytes::Bytes;
 use tokio::task::JoinHandle;
 
 use crate::asset::{Asset, CacheError};
+use crate::live::{Fills, Reader};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProxyError {
@@ -38,6 +38,8 @@ pub struct Handle {
 struct Registry {
     max: usize,
     assets: HashMap<String, Arc<Asset>>,
+    /// What is being fetched for each handle.
+    fills: HashMap<String, Arc<Fills>>,
     order: VecDeque<String>,
     /// Why the last stream was cut off, and when.
     problem: Option<(std::time::Instant, Arc<CacheError>)>,
@@ -57,6 +59,7 @@ impl Proxy {
         let registry: Shared = Arc::new(Mutex::new(Registry {
             max: max_handles,
             assets: HashMap::new(),
+            fills: HashMap::new(),
             order: VecDeque::new(),
             problem: None,
         }));
@@ -91,6 +94,7 @@ impl Proxy {
             return Err(ProxyError::Full(reg.max));
         }
         reg.assets.insert(token.clone(), asset);
+        reg.fills.insert(token.clone(), Arc::default());
         reg.order.push_back(token.clone());
         let url = format!("http://{}/a/{token}", self.addr);
         Ok(Handle { token, url })
@@ -100,6 +104,9 @@ impl Proxy {
     pub fn revoke(&self, token: &str) -> bool {
         let mut reg = lock(&self.registry);
         reg.order.retain(|t| t != token);
+        if let Some(fills) = reg.fills.remove(token) {
+            fills.revoke();
+        }
         reg.assets.remove(token).is_some()
     }
 
@@ -175,8 +182,14 @@ async fn serve(
     Path(token): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let asset = lock(&reg).assets.get(&token).cloned();
-    let Some(asset) = asset else {
+    let found = {
+        let reg = lock(&reg);
+        reg.assets
+            .get(&token)
+            .cloned()
+            .zip(reg.fills.get(&token).cloned())
+    };
+    let Some((asset, fills)) = found else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let len = asset.len().await;
@@ -193,53 +206,19 @@ async fn serve(
         }
     };
     let body_len = if len == 0 { 0 } else { end - start + 1 };
-    let chunk = asset.config().chunk_bytes;
-    let head = asset.head_len().await;
     let mime = HeaderValue::from_str(&asset.config().mime)
         .unwrap_or(HeaderValue::from_static("application/octet-stream"));
 
-    // Stream one chunk-aligned piece at a time; the first piece is the seek target.
-    // A read from the very start first sends the small head piece, so playback can
-    // begin before chunk 0 has fully arrived.
-    // `epoch` is set once head bytes were sent; if it changes, those bytes were wrong.
-    let stream = futures_util::stream::unfold(
-        (asset, start, end + 1, None::<u64>, reg),
-        move |(asset, pos, stop, epoch, reg)| async move {
-            if pos >= stop || body_len == 0 {
-                return None;
-            }
-            let next = if pos < head {
-                head
-            } else {
-                ((pos / chunk) + 1) * chunk
-            };
-            let piece_end = next.min(stop);
-            let (read, epoch) = if piece_end <= head {
-                let before = asset.head_epoch();
-                (asset.read_head(pos, piece_end - pos).await, Some(before))
-            } else {
-                let r = asset.read(pos, piece_end - pos).await;
-                let r = match (r, epoch) {
-                    (Ok(_), Some(e)) if asset.head_epoch() != e => Err(CacheError::IdentityChanged),
-                    (r, _) => r,
-                };
-                (r, epoch)
-            };
-            match read {
-                Ok(bytes) => Some((
-                    Ok::<Bytes, Arc<CacheError>>(bytes),
-                    (asset, piece_end, stop, epoch, reg),
-                )),
-                Err(e) => {
-                    // What it means for the song is decided, and reported, by the engine.
-                    tracing::warn!(report = "step", error = %e, "reading the stream failed");
-                    let e = Arc::new(e);
-                    lock(&reg).problem = Some((std::time::Instant::now(), e.clone()));
-                    Some((Err(e), (asset, stop, stop, epoch, reg)))
-                }
-            }
-        },
-    );
+    let reader = Reader::new(asset, fills, start, start + body_len);
+    let stream = futures_util::stream::unfold((reader, reg), |(mut reader, reg)| async move {
+        let piece = reader.next().await?.map_err(Arc::new);
+        if let Err(e) = &piece {
+            // What it means for the song is decided, and reported, by the engine.
+            tracing::warn!(report = "step", error = %e, "reading the stream failed");
+            lock(&reg).problem = Some((std::time::Instant::now(), e.clone()));
+        }
+        Some((piece, (reader, reg)))
+    });
 
     let mut resp = Response::new(Body::from_stream(stream));
     *resp.status_mut() = status;
