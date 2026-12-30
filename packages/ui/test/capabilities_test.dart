@@ -4,6 +4,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ui/ui.dart';
 
 void main() {
+  testWidgets('unsupported modes stay hidden on desktop', (t) async {
+    await t.binding.setSurfaceSize(const Size(1280, 1200));
+    addTearDown(() => t.binding.setSurfaceSize(null));
+    final f = FakeAppApi();
+    addTearDown(f.dispose);
+    final l = Luma(f, (_) => const SizedBox());
+    for (final slot in [Slot.settings, Slot.player]) {
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: l.block(slot))));
+      await t.pumpAndSettle();
+      expect(find.text('Passages & Waves'), findsNothing);
+      expect(t.takeException(), isNull);
+    }
+  });
+
   testWidgets('release controls are hidden until supported', (t) async {
     final f = FakeAppApi(eqSupported: false);
     addTearDown(f.dispose);

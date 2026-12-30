@@ -53,8 +53,7 @@ Widget futureModes(BuildContext c, Luma l) => watch(
         top(c, 'Passages & Waves', back: true),
         c.gap,
         for (final row in rows.entries)
-          if (row.value != null ||
-              MediaQuery.sizeOf(c).width >= c.tokens.desktop)
+          if (row.value != null)
             Card(
               child: ListTile(
                 contentPadding: EdgeInsets.symmetric(
@@ -62,12 +61,7 @@ Widget futureModes(BuildContext c, Luma l) => watch(
                 ),
                 leading: const Icon(Icons.graphic_eq),
                 title: Text(row.key),
-                subtitle: Text(
-                  row.value ??
-                      (p.track == null && row.key == 'Mark a passage'
-                          ? 'Choose a recording'
-                          : 'Coming later'),
-                ),
+                subtitle: Text(row.value!),
               ),
             ),
       ],
@@ -79,9 +73,7 @@ Widget _wavesLink(BuildContext c, Luma l, String? id, Widget link) =>
     _modeStatuses(
       l,
       id,
-      (states) =>
-          MediaQuery.sizeOf(c).width >= c.tokens.desktop ||
-              states.values.any((value) => value != null)
+      (states) => states.values.any((value) => value != null)
           ? link
           : const SizedBox.shrink(),
     );
