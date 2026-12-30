@@ -23,7 +23,7 @@
 | Swipe to open and close the song screen, song menu | Released |
 | Recovery when a stream breaks: up to four tries, from the same place in the song | Released |
 | Volume that never goes up by itself, and is remembered after a restart | Released |
-| Queue song menu, linked playlists, stop and loop points | Engine ready ([PR 88](https://github.com/cybertempo/music-platform/pull/88)). Merged, but its buttons aren't built yet. It upgrades the library one way, so older versions can't open it afterwards. |
+| Queue song menu, linked playlists, stop and loop points | Next update ([PR 88](https://github.com/cybertempo/music-platform/pull/88), [PR 91](https://github.com/cybertempo/music-platform/pull/91)). It upgrades the library one way, so older versions can't open it afterwards. |
 | Queue rows: one dot to drag, three dots for a menu | Next update |
 | Sleep timer | Being built |
 | Playing without a gap between songs | Planned. The engine already looks up the next song early. |
@@ -55,7 +55,7 @@
 | Removing saved songs | Being built |
 | Sharper covers | Next update |
 | Data saver: off by default, mobile data only or always | Next update |
-| Making and editing playlists | Being built |
+| Making and editing playlists | Next update |
 | Private mode, viewing and clearing history | Planned |
 | Backup and restore | Planned |
 
@@ -98,6 +98,7 @@ Merged on main, for 0.1.3:
 
 - [A like shows straight away on every open page](https://github.com/cybertempo/music-platform/pull/90).
 - [Play after Android restarts the app](https://github.com/cybertempo/music-platform/pull/82): the song keeps its place and plays after the app is swiped away and reopened, instead of showing 0:00 and "Coming later".
+- [Song menus on every song, queue menu, linked playlists and playlist editing](https://github.com/cybertempo/music-platform/pull/91). Released on main for 0.1.3, not yet tested on a phone.
 - [Real playback device name](https://github.com/cybertempo/music-platform/pull/83), [sharp covers](https://github.com/cybertempo/music-platform/pull/84) and the [data saver's settings](https://github.com/cybertempo/music-platform/pull/89), off by default, [queue rows](https://github.com/cybertempo/music-platform/pull/85), [right-to-left lyrics](https://github.com/cybertempo/music-platform/pull/86), and [Moment mode's screens](https://github.com/cybertempo/music-platform/pull/87).
 
 In review, not released:
@@ -123,6 +124,7 @@ Media3 ExoPlayer, then mpv_audio_kit. Changing the player hasn't been decided.
 
 ## Known problems in 0.1.2
 
+- After a menu action, the message covers the bottom tabs for about 4 seconds. Known small issue, planned for 0.1.3.
 - After the app is swiped away while playing and reopened, the song can show 0:00 and Play can say "Coming later".
   Workaround: force stop the app, then open it from its icon. Fixed in [PR 82](https://github.com/cybertempo/music-platform/pull/82), for 0.1.3.
 - The top of the player can say "This device" instead of the real output name. Fixed in [PR 83](https://github.com/cybertempo/music-platform/pull/83), for 0.1.3.

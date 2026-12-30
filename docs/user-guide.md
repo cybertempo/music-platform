@@ -12,6 +12,7 @@ The [changelog](../CHANGELOG.md) lists what each version adds, and [Feature stat
 - [Save songs for offline](#save-songs-for-offline)
 - [Your own music files](#your-own-music-files)
 - [Lyrics and credits](#lyrics-and-credits)
+- [Playlists](#playlists)
 - [Headphone tuning](#headphone-tuning)
 - [Loud-volume warning](#loud-volume-warning)
 - [Colours](#colours)
@@ -65,6 +66,10 @@ Home also has rows picked for you: *Made for you*, *New from your artists*,
 A slider in **Settings** sets how much of *Made for you* is familiar and how much is new. It starts
 at 69% familiar.
 
+**(next update)** The three dots beside a song, in Search, Home, albums, playlists, Library, Downloads and the queue, open its actions: like it, play it next or add it to the queue, add it to a playlist, and more. You can do these without playing the song.
+
+**(next update)** **Moment mode** plays for a mood or from a few songs you pick. Describe the moment in a few words, or turn it on and play a song or two, and it keeps going in that style. What you play in a moment doesn't change your general taste.
+
 **Search** finds songs, albums, artists and playlists, as well as songs in the music folders you
 added. The buttons under the box narrow the results to one kind. Tapping a song plays it and
 queues the other results after it.
@@ -89,6 +94,8 @@ app, it shows the queue and song you left, paused.
 Open **Queue** to see what plays next. The menu beside each song can pin it, move it up or down, or
 remove it. A pinned song is protected when automatic songs are refreshed.
 
+**(next update)** Each queue row has one dot on the left to drag it, and three dots on the right for a menu. The menu can add a song or playlist after it, stop or loop the queue up to it without deleting the rest, add it to a playlist, like it, dislike it, or leave it out of automatic songs. A message after an action can cover the bottom tabs for a few seconds.
+
 Tap **Shuffle** to change between off, songs, and whole albums kept in order. Tap **Repeat** to
 change between off, all, and one song.
 
@@ -97,6 +104,10 @@ At the bottom, **When the queue ends** decides what happens next:
 - **Stop** ends the music. This is how it starts.
 - **Continue radio** goes on with similar songs from YouTube Music.
 - **Play fallback playlist** needs a playlist of your own, which the app can't make yet.
+
+## Playlists
+
+**(next update)** Create and edit your own playlists, and reorder or remove songs in them. Deleted playlists and songs can be put back with **Undo**. You can also copy an online playlist to your own. A playlist can be linked into the queue, so it plays in place.
 
 ## Save songs for offline
 
@@ -128,7 +139,7 @@ changes, moves or deletes them. Removing a folder only takes it off the list.
 ## Lyrics and credits
 
 Tap **Lyrics** on the song screen. When the timing is known, the current line is highlighted, and
-tapping a line jumps to it. Lyrics come from LRCLIB, a free community database, so some songs have
+tapping a line jumps to it. **(next update)** Lyrics and titles in right-to-left scripts, such as Arabic and Hebrew, read in the right direction. Lyrics come from LRCLIB, a free community database, so some songs have
 none. **Settings** has a switch to turn lyrics off.
 
 **Song details** shows the album, year, singers, composers and lyricists when MusicBrainz knows them.
@@ -200,7 +211,7 @@ report before posting it there. The app never sends it by itself.
 
 ## What it can't do yet
 
-- Make your own playlists, or save whole playlists and albums.
+- Save whole playlists and albums for offline. Single songs can be saved.
 - Remove a saved song.
 - Play without the short gap between songs.
 - Set an equalizer by hand. The **Equalizer** button leads to headphone tuning for now.
