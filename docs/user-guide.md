@@ -103,7 +103,7 @@ At the bottom, **When the queue ends** decides what happens next:
 
 - **Stop** ends the music. This is how it starts.
 - **Continue radio** goes on with similar songs from YouTube Music.
-- **Play fallback playlist** needs a playlist of your own, which the app can't make yet.
+- **Play fallback playlist** lets you choose a playlist from your Library. If the list is empty, create a playlist first.
 
 ## Playlists
 
