@@ -896,6 +896,26 @@ class UnsupportedCommands implements Commands {
   Future<Reply> saveCustomEq({required String commandId}) async => unsupported;
 
   @override
+  Future<Reply> saveEqAs({
+    required String commandId,
+    required String name,
+    bool replace = false,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> renameSavedEq({
+    required String commandId,
+    required String name,
+    required String newName,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> deleteSavedEq({
+    required String commandId,
+    required String name,
+  }) async => unsupported;
+
+  @override
   Future<Reply> setPreamp({
     required String commandId,
     required double db,

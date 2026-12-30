@@ -46,26 +46,146 @@ fn moving_a_band_plays_it_and_starts_a_custom_curve() {
     }
 }
 
-#[test]
-fn a_saved_curve_comes_back() {
-    let mut eq = Equalizer::default();
-    assert!(!eq.view().presets.contains(&CUSTOM.to_owned()));
-    assert_eq!(eq.select(CUSTOM), Err(Error::UnknownProfile(CUSTOM.into())));
-    eq.set_band(0, 4.0).unwrap();
-    eq.save();
-    assert!(!eq.view().unsaved);
-    eq.select(FLAT).unwrap();
-    // Trying something else on a preset doesn't replace what was saved.
-    eq.set_band(9, -2.0).unwrap();
-    assert!(eq.view().unsaved);
-    eq.select(CUSTOM).unwrap();
-    assert_eq!(eq.view().gains[0], 4.0);
-    assert_eq!(eq.view().gains[9], 0.0);
-
+fn reopened(eq: &Equalizer) -> Equalizer {
     let json = serde_json::to_string(eq.settings()).unwrap();
-    let again = Equalizer::new(serde_json::from_str(&json).unwrap());
+    Equalizer::new(serde_json::from_str(&json).unwrap())
+}
+
+#[test]
+fn several_tunings_can_be_kept() {
+    let mut eq = Equalizer::default();
+    assert_eq!(eq.select("Gym"), Err(Error::UnknownProfile("Gym".into())));
+    eq.set_band(0, 4.0).unwrap();
+    eq.save_as("  Gym ", false).unwrap();
+    assert!(!eq.view().unsaved);
+    eq.select("Rock").unwrap();
+    eq.set_band(9, -2.0).unwrap();
+    assert_eq!(eq.view().profile, CUSTOM, "built-in ones aren't changed");
+    eq.save_as("Night drive", false).unwrap();
+    assert_eq!(eq.view().own, ["Gym", "Night drive"]);
+    eq.select("Gym").unwrap();
+    assert_eq!((eq.view().gains[0], eq.view().gains[9]), (4.0, 0.0));
+
+    let again = reopened(&eq);
     assert_eq!(again.view(), eq.view());
     assert_eq!(af(&again), af(&eq));
+}
+
+#[test]
+fn an_edited_tuning_keeps_its_name_until_saved_or_dropped() {
+    let mut eq = Equalizer::default();
+    eq.set_band(0, 4.0).unwrap();
+    eq.save_as("Gym", false).unwrap();
+    eq.set_band(0, 6.0).unwrap();
+    assert!(eq.view().unsaved && eq.view().profile == "Gym");
+    assert!(reopened(&eq).view().unsaved, "changes outlive a restart");
+    // Choosing it again drops the changes.
+    eq.select("Gym").unwrap();
+    assert!(eq.view().gains[0] == 4.0 && !eq.view().unsaved);
+    eq.set_band(0, 6.0).unwrap();
+    eq.save();
+    eq.select(FLAT).unwrap();
+    eq.select("Gym").unwrap();
+    assert_eq!(eq.view().gains[0], 6.0);
+    assert_eq!(eq.view().own, ["Gym"]);
+}
+
+#[test]
+fn names_are_checked() {
+    let mut eq = Equalizer::default();
+    eq.set_band(0, 4.0).unwrap();
+    for bad in ["", "  ", "a\u{7}b", &"x".repeat(41)] {
+        assert_eq!(eq.save_as(bad, true), Err(Error::BadName), "{bad:?}");
+    }
+    for taken in ["rock", CUSTOM, FLAT] {
+        let e = Err(Error::NameTaken(taken.into()));
+        assert_eq!(eq.save_as(taken, true), e, "even when asked to replace");
+    }
+    eq.save_as("Gym", false).unwrap();
+    eq.set_band(0, 5.0).unwrap();
+    assert!(eq.save_as("gym", false).is_err());
+    eq.save_as("gym", true).unwrap();
+    assert_eq!(eq.view().own, ["Gym"]);
+    // Kept without a name.
+    for want in ["My tuning", "My tuning 2"] {
+        eq.select(FLAT).unwrap();
+        eq.set_band(1, 1.0).unwrap();
+        eq.save();
+        assert_eq!(eq.view().profile, want);
+    }
+}
+
+#[test]
+fn renaming_and_deleting_dont_change_the_sound() {
+    let mut eq = Equalizer::default();
+    eq.set_output("buds");
+    eq.set_band(0, 4.0).unwrap();
+    eq.save_as("Gym", false).unwrap();
+    eq.assign("buds", "Gym").unwrap();
+    let playing = af(&eq);
+    assert!(eq.rename("Rock", "Mine").is_err() && eq.rename("Gym", "Jazz").is_err());
+    eq.rename("Gym", "GYM").unwrap();
+    eq.rename("GYM", "Run").unwrap();
+    assert_eq!(eq.view().output_profile.as_deref(), Some("Run"));
+    assert_eq!(eq.view().own, ["Run"]);
+    assert!(!eq.view().unsaved);
+
+    assert!(eq.delete("Rock").is_err());
+    eq.delete("Run").unwrap();
+    let v = eq.view();
+    assert!(v.own.is_empty() && v.unsaved && v.profile == CUSTOM);
+    assert_eq!(af(&eq), playing);
+    // So a mistake can be undone by saving it again.
+    eq.save_as("Run", false).unwrap();
+    assert_eq!(af(&eq), playing);
+    eq.set_output("speaker");
+    assert_eq!(eq.view().profile, CUSTOM, "also where it isn't playing");
+}
+
+#[test]
+fn a_saved_change_reaches_every_output_using_the_tuning() {
+    let mut eq = Equalizer::default();
+    eq.set_output("buds");
+    eq.set_band(0, 4.0).unwrap();
+    eq.save_as("Gym", false).unwrap();
+    eq.assign("buds", "Gym").unwrap();
+    eq.set_band(0, 6.0).unwrap();
+    eq.set_output("speaker");
+    assert_eq!(eq.view().gains[0], 4.0, "not before it is saved");
+    eq.set_output("buds");
+    eq.save();
+    eq.set_output("speaker");
+    assert!(eq.view().gains[0] == 6.0 && !eq.view().unsaved);
+}
+
+#[test]
+fn the_one_curve_of_the_first_version_is_kept() {
+    let old = r#"{"enabled": true, "auto_headroom": true, "preamp_db": 0.0,
+        "shared": {"profile": "Custom", "gains": [3,0,0,0,0,0,0,0,0,0]},
+        "outputs": {"buds": {"profile": "Custom", "gains": [9,0,0,0,0,0,0,0,0,0]}},
+        "saved": [3,0,0,0,0,0,0,0,0,0]}"#;
+    let mut eq = Equalizer::new(serde_json::from_str(old).unwrap());
+    let v = eq.view();
+    assert_eq!((v.profile.as_str(), v.unsaved), ("My tuning", false));
+    assert_eq!(reopened(&eq).view(), v, "once only");
+    eq.set_output("buds");
+    let v = eq.view();
+    assert!(v.profile == CUSTOM && v.unsaved && v.gains[0] == 9.0);
+}
+
+#[test]
+fn every_built_in_tuning_plays_without_distorting() {
+    let mut eq = Equalizer::default();
+    let names = eq.view().presets;
+    assert!(names.iter().any(|n| n == "Rock") && names.iter().any(|n| n == "Pop"));
+    for name in &names {
+        eq.select(name).unwrap();
+        let v = eq.view();
+        assert!(!v.may_distort && !v.unsaved, "{name}");
+        // Turned down enough even if only the highest band played.
+        let top = v.gains.iter().copied().fold(0.0, f64::max);
+        assert!(v.applied_preamp_db <= -top, "{name}");
+    }
 }
 
 #[test]
@@ -123,7 +243,7 @@ fn each_output_can_have_its_own_curve() {
     // Assigning what plays keeps changes that aren't saved.
     eq.save();
     eq.set_band(0, 7.0).unwrap();
-    eq.assign("buds", CUSTOM).unwrap();
+    eq.assign("buds", "My tuning").unwrap();
     assert_eq!(eq.view().gains[0], 7.0);
     eq.assign("buds", "").unwrap();
     assert_eq!(eq.view().profile, "Vocals");

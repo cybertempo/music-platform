@@ -73,7 +73,29 @@ void main() {
     await f.commands.saveCustomEq(commandId: 'u3');
     e = f.eq.current;
     expect((e.appliedPreampDb, e.mayDistort, e.unsaved), (0.0, true, false));
-    expect(e.presetNames.last, 'Custom');
+    expect(e.activeProfile, 'My tuning');
+    expect(e.savedNames, ['My tuning']);
+  });
+  test('EQ keeps several own tunings', () async {
+    final c = f.commands;
+    await c.selectEqPreset(commandId: 'o1', name: 'Rock');
+    await c.setEqBand(commandId: 'o2', index: 0, gainDb: 6);
+    expect(f.eq.current.activeProfile, 'Custom');
+    expect(await c.saveEqAs(commandId: 'o3', name: 'rock'), isA<Rejected>());
+    await c.saveEqAs(commandId: 'o4', name: 'Gym');
+    await c.setEqBand(commandId: 'o5', index: 0, gainDb: 3);
+    expect((f.eq.current.activeProfile, f.eq.current.unsaved), ('Gym', true));
+    expect(await c.saveEqAs(commandId: 'o6', name: 'gym'), isA<Rejected>());
+    await c.saveEqAs(commandId: 'o7', name: 'gym', replace: true);
+    expect(f.eq.current.savedNames, ['Gym']);
+    expect(f.eq.current.unsaved, isFalse);
+    await c.renameSavedEq(commandId: 'o8', name: 'Gym', newName: 'Run');
+    expect(f.eq.current.activeProfile, 'Run');
+    await c.deleteSavedEq(commandId: 'o9', name: 'Run');
+    final e = f.eq.current;
+    expect(e.savedNames, isEmpty);
+    expect((e.activeProfile, e.unsaved), ('Custom', true));
+    expect(e.bandGains[0], 3);
   });
   test('EQ edits survive bypass and reject invalid bands', () async {
     await f.commands.selectEqPreset(commandId: 'e1', name: 'Bass boost');

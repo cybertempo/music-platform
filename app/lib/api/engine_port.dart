@@ -271,6 +271,9 @@ abstract interface class EnginePort {
   void eqSelect(String name);
   void eqSetBand(int index, double gainDb);
   void eqSave();
+  void eqSaveAs(String name, {required bool replace});
+  void eqRename(String name, String to);
+  void eqDelete(String name);
   void eqSetPreamp(double db);
   void eqSetAutoHeadroom(bool on);
   void eqSetBypass(bool on);
@@ -673,6 +676,13 @@ class FrbEnginePort implements EnginePort {
       rust_eq.eqSetBand(index: index, gainDb: gainDb);
   @override
   void eqSave() => rust_eq.eqSave();
+  @override
+  void eqSaveAs(String name, {required bool replace}) =>
+      rust_eq.eqSaveAs(name: name, replace: replace);
+  @override
+  void eqRename(String name, String to) => rust_eq.eqRename(name: name, to: to);
+  @override
+  void eqDelete(String name) => rust_eq.eqDelete(name: name);
   @override
   void eqSetPreamp(double db) => rust_eq.eqSetPreamp(db: db);
   @override

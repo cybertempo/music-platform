@@ -266,8 +266,15 @@ typedef Pulse = ({
 });
 typedef Eq = ({
   bool enabled,
+
+  /// One of `presetNames` or `savedNames`, or `Custom`: a curve without a name yet.
   String activeProfile,
+
+  /// The built-in tunings.
   List<String> presetNames,
+
+  /// The listener's own tunings, oldest first.
+  List<String> savedNames,
   List<double> bandGains,
   double preampDb,
   bool autoHeadroom,
@@ -283,7 +290,7 @@ typedef Eq = ({
   /// Auto headroom is off and the preamp isn't low enough: loud songs can distort.
   bool mayDistort,
 
-  /// The Custom curve has changes that `saveCustomEq` would keep.
+  /// The curve isn't saved: it is `Custom`, or an own tuning with changes.
   bool unsaved,
 
   /// What the ten bands do together, from 20 Hz to 20 kHz, evenly spaced on a
@@ -1604,7 +1611,30 @@ abstract interface class Commands {
     required int index,
     required double gainDb,
   });
+
+  /// Keeps the changes to the own tuning that plays. A curve without a name is kept as
+  /// "My tuning" ("My tuning 2" and so on).
   Future<Reply> saveCustomEq({required String commandId});
+
+  /// Keeps the current curve as an own tuning, 1 to 40 characters. `invalid` if the name
+  /// is taken, unless `replace` is set and the tuning is the listener's own. Capitals
+  /// don't make a name different.
+  Future<Reply> saveEqAs({
+    required String commandId,
+    required String name,
+    bool replace = false,
+  });
+  Future<Reply> renameSavedEq({
+    required String commandId,
+    required String name,
+    required String newName,
+  });
+
+  /// The sound stays as it is: if this tuning plays, it becomes `Custom`.
+  Future<Reply> deleteSavedEq({
+    required String commandId,
+    required String name,
+  });
   Future<Reply> setPreamp({required String commandId, required double db});
   Future<Reply> setAutoHeadroom({required String commandId, required bool on});
   Future<Reply> setEqBypass({required String commandId, required bool on});
