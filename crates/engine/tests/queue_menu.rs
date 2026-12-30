@@ -383,6 +383,8 @@ impl StreamResolver for Resolver {
 struct Source {
     id: SourceId,
     offline: Arc<AtomicBool>,
+    /// While set, a playlist's songs are on their way.
+    slow: Arc<AtomicBool>,
 }
 
 impl Source {
@@ -431,6 +433,9 @@ impl MusicSource for Source {
         id: &PlaylistId,
         _: Option<&Continuation>,
     ) -> Result<Page<Track>> {
+        while self.slow.load(SeqCst) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         self.check(id)?;
         let n = id.local();
         Ok(Page::last(if n == "empty" {
@@ -445,11 +450,13 @@ struct App {
     e: Engine,
     cmds: PlayerCommands,
     offline: Arc<AtomicBool>,
+    slow: Arc<AtomicBool>,
 }
 
 fn open(dir: &Path, off: Option<Feature>) -> App {
     let features = Feature::ALL.iter().copied().filter(|f| Some(*f) != off);
     let offline = Arc::new(AtomicBool::new(false));
+    let slow = Arc::new(AtomicBool::new(false));
     let reg = Registry::new()
         .with_features(features.collect())
         .with_resolver(Arc::new(Resolver))
@@ -457,6 +464,7 @@ fn open(dir: &Path, off: Option<Feature>) -> App {
         .with_source(Arc::new(Source {
             id: SourceId::new("fake").unwrap(),
             offline: offline.clone(),
+            slow: slow.clone(),
         }))
         .unwrap();
     std::fs::create_dir_all(dir.join("data")).unwrap();
@@ -470,7 +478,12 @@ fn open(dir: &Path, off: Option<Feature>) -> App {
         library_dirs: vec![],
     };
     let (e, cmds) = Engine::new(env, reg);
-    App { e, cmds, offline }
+    App {
+        e,
+        cmds,
+        offline,
+        slow,
+    }
 }
 
 fn pid(n: &str) -> PlaylistId {
@@ -921,10 +934,11 @@ async fn a_playlist_being_fetched_when_the_moment_ends_belongs_to_it() {
     a.e.start_moment_from_songs(&[track("m1").id])
         .await
         .unwrap();
+    a.slow.store(true, SeqCst);
     a.e.link_playlist(&pid("C")).await.unwrap();
-    // The fetch was spawned and has not run yet.
     assert_eq!(a.e.queue_snapshot().linked.len(), 1);
     a.e.stop_moment().unwrap();
+    a.slow.store(false, SeqCst);
     a.until("C loads", |a| a.titles().contains(&"C1".into()))
         .await;
     let q = a.e.queue_snapshot();
