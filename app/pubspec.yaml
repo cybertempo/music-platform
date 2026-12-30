@@ -37,6 +37,9 @@ dependencies:
   cupertino_icons: ^1.0.8
   rust_lib_music_app:
     path: rust_builder
+  # Sets up the Android side for every Flutter engine, also one without a window.
+  engine_hook:
+    path: engine_hook
   flutter_rust_bridge: 2.13.0
   freezed_annotation: ^3.1.0
   media_kit: 1.2.6

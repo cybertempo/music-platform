@@ -45,4 +45,11 @@ Future<void> reportPlayerEvent({
   event: event,
 );
 
+/// Where the current song is, or where Play will start it, in milliseconds.
+BigInt playbackPosition() =>
+    RustLib.instance.api.crateApiEnginePlaybackPosition();
+
+/// Keeps the queue and the place in the song, in case the app is closed now.
+void saveSession() => RustLib.instance.api.crateApiEngineSaveSession();
+
 QueueDto queueSnapshot() => RustLib.instance.api.crateApiEngineQueueSnapshot();

@@ -218,6 +218,7 @@ class EngineAppApi implements AppApi {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
     _restoreVolume(settingsRead: settingsRead);
+    _readPosition(); // Play goes on from where the last session was.
     refreshQueue();
     unawaited(loadTrackDetails([...liked, ...saved]));
     unawaited(
@@ -326,9 +327,8 @@ class EngineAppApi implements AppApi {
         sampledAt = now;
         status = statusOf(state);
         if (status != Status.error) errorCode = null;
-        if (status == Status.loading) {
-          positionMs = 0;
-          sampledAt = _now();
+        if (status == Status.loading || status == Status.idle) {
+          _readPosition(); // Not always the beginning.
           playerDurationMs = null;
         }
         publishPlayback();
@@ -345,11 +345,48 @@ class EngineAppApi implements AppApi {
     }
   }
 
+  void _readPosition() {
+    try {
+      positionMs = port.playbackPosition();
+    } on Object {
+      positionMs = 0; // Engine not started.
+    }
+    sampledAt = _now();
+  }
+
+  /// The listener moved to [ms]. A player that has no song loaded says nothing about it.
+  void soughtTo(int ms) {
+    if (currentEntry == null || !_still) return;
+    positionMs = ms;
+    sampledAt = _now();
+    publishPlayback();
+  }
+
+  bool get _still => switch (status) {
+    Status.idle || Status.paused || Status.error => true,
+    _ => false,
+  };
+
+  /// Before Android may close the app without a word: its window goes out of sight.
+  void onHidden() {
+    try {
+      port.saveSession();
+    } on Object catch (e) {
+      noticeWarning('Couldn\'t keep your place in the song: $e');
+    }
+  }
+
   void onPlayerEvent(BackendEvent e) {
     // While the next song loads, the player still reports the previous one's
     // position and length; showing them would put the old timeline under the
     // new title.
     if (status == Status.loading) return;
+    // An empty player is at 0, which isn't where Play will start.
+    if (status == Status.idle &&
+        e is BackendPosition &&
+        e.position == Duration.zero) {
+      return;
+    }
     switch (e) {
       case BackendPosition(:final position):
         // The screens move the position on by the clock between samples, so a

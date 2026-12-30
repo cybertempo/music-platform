@@ -172,6 +172,19 @@ pub async fn report_player_event(
         .map_err(Into::into)
 }
 
+/// Where the current song is, or where Play will start it, in milliseconds.
+#[flutter_rust_bridge::frb(sync)]
+pub fn playback_position() -> Result<u64, BridgeError> {
+    Ok(engine()?.playback_position_ms())
+}
+
+/// Keeps the queue and the place in the song, in case the app is closed now.
+#[flutter_rust_bridge::frb(sync)]
+pub fn save_session() -> Result<(), BridgeError> {
+    engine()?.save_session();
+    Ok(())
+}
+
 #[flutter_rust_bridge::frb(sync)]
 pub fn queue_snapshot() -> Result<QueueDto, BridgeError> {
     let s = engine()?.queue_snapshot();
