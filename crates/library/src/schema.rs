@@ -102,6 +102,21 @@ pub(crate) const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (kind, key)
     );
     "#,
+    // 3: dislikes, and online playlists kept in the library. `tracks` is a JSON list of
+    // track IDs as last seen, so the playlist still opens offline.
+    r#"
+    CREATE TABLE dislikes (
+        track_id     TEXT PRIMARY KEY,
+        disliked_at  INTEGER NOT NULL
+    );
+
+    CREATE TABLE followed_playlists (
+        id           TEXT PRIMARY KEY,
+        json         TEXT NOT NULL,
+        tracks       TEXT NOT NULL,
+        followed_at  INTEGER NOT NULL
+    );
+    "#,
 ];
 
 pub const LATEST: u32 = MIGRATIONS.len() as u32;

@@ -1,5 +1,6 @@
 pub mod browse;
 pub mod commands;
+pub mod data_saver;
 pub mod dto;
 pub mod engine;
 pub mod equalizer;
@@ -8,5 +9,6 @@ pub mod info;
 pub mod local;
 pub mod moment;
 pub mod players;
+pub mod playlists;
 pub mod taste;
 pub mod tuning;

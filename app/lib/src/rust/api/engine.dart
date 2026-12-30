@@ -9,6 +9,8 @@ import 'dto.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
+import 'playlists.dart';
+
 // These functions are ignored because they are not marked as `pub`: `add`, `engine`, `forward_player_commands`, `registry`
 
 String engineVersion() => RustLib.instance.api.crateApiEngineEngineVersion();
@@ -42,5 +44,12 @@ Future<void> reportPlayerEvent({
   seq: seq,
   event: event,
 );
+
+/// Where the current song is, or where Play will start it, in milliseconds.
+BigInt playbackPosition() =>
+    RustLib.instance.api.crateApiEnginePlaybackPosition();
+
+/// Keeps the queue and the place in the song, in case the app is closed now.
+void saveSession() => RustLib.instance.api.crateApiEngineSaveSession();
 
 QueueDto queueSnapshot() => RustLib.instance.api.crateApiEngineQueueSnapshot();

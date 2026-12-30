@@ -88,6 +88,8 @@ struct Active {
     replaced: bool,
     /// While it waits for the first pick: the [`Queue::mark`] when that began.
     since: u64,
+    /// Songs disliked in it.
+    disliked: Vec<TrackId>,
 }
 
 /// The moment that is on.
@@ -174,7 +176,9 @@ impl Engine {
                     }
                     add_picks(picks, songs);
                     if waiting {
+                        let linked = q.linked_in_moment();
                         self.replace_queue(q, a, false)?;
+                        q.relink(linked);
                     } else {
                         self.change_moment(|now| *now = Some(a))?;
                         q.clear(None)?;
@@ -266,6 +270,43 @@ impl Engine {
         }
     }
 
+    // ---- dislikes ----
+
+    /// Songs disliked in the moment that is on.
+    pub(crate) fn moment_dislikes(&self) -> Vec<TrackId> {
+        if self.moment().is_none() {
+            return Vec::new();
+        }
+        self.stored_moment().map_or(Vec::new(), |a| a.disliked)
+    }
+
+    /// False when no moment is on, so the dislike is a general one.
+    pub(crate) fn dislike_in_moment(&self, id: &TrackId) -> Result<bool> {
+        if self.moment().is_none() {
+            return Ok(false);
+        }
+        self.change_moment(|a| match a {
+            Some(a) => {
+                if !a.disliked.contains(id) {
+                    a.disliked.push(id.clone());
+                }
+                true
+            }
+            None => false,
+        })
+    }
+
+    pub(crate) fn undislike_in_moment(&self, id: &TrackId) -> Result<()> {
+        if !self.moment_dislikes().contains(id) {
+            return Ok(());
+        }
+        self.change_moment(|a| {
+            if let Some(a) = a {
+                a.disliked.retain(|d| d != id);
+            }
+        })
+    }
+
     // ---- ending by itself ----
 
     /// At start-up, once the queue is restored.
@@ -318,6 +359,7 @@ impl Active {
             loose,
             replaced: false,
             since: 0,
+            disliked: Vec::new(),
         }
     }
 }
@@ -611,6 +653,12 @@ impl Engine {
                     .map(|e| e.track)
                     .collect();
                 add_picks(&mut picks, &added);
+                // One they turned down since doesn't decide what follows, unless it is all
+                // there is to go by.
+                let disliked = self.moment_dislikes();
+                if picks.iter().any(|p| !disliked.contains(&p.id)) {
+                    picks.retain(|p| !disliked.contains(&p.id));
+                }
                 let songs = self.similar_songs(&picks, &queued, SIMILAR_LEN).await?;
                 with_reason("the songs you picked", songs)
             }
@@ -621,7 +669,7 @@ impl Engine {
         if self.inner.moment.turn.load(SeqCst) != turn || self.moment() != Some(started_with) {
             return Ok(None);
         }
-        // Blocked while these were looked up.
+        // Turned down while these were looked up.
         let blocked = self.blocked();
         picks.retain(|(t, _)| !blocked.blocks(t));
         let n = picks.len();
@@ -904,7 +952,7 @@ mod tests {
     use music_core::{DeviceId, HostEnv, Os, PlaybackState};
 
     use super::*;
-    use crate::{About, Listen, Registry};
+    use crate::{Listen, Registry};
 
     fn track(n: &str) -> Track {
         serde_json::from_value(serde_json::json!({
@@ -936,9 +984,16 @@ mod tests {
     /// The current song plays until it counts as heard, and that isn't stored yet.
     fn hear(e: &Engine) -> Listen {
         let entry = lock(&e.inner.queue).current().unwrap().id;
-        let at = |ms| e.listen(About(None), entry, ms, 1_000_000 + ms).unwrap();
-        assert!(at(0).heard.is_none());
-        at(40_000).heard.unwrap()
+        assert!(
+            e.listen(crate::About(None), entry, 0, 1_000_000)
+                .unwrap()
+                .heard
+                .is_none()
+        );
+        e.listen(crate::About(None), entry, 40_000, 1_040_000)
+            .unwrap()
+            .heard
+            .unwrap()
     }
 
     fn history(e: &Engine) -> Vec<String> {

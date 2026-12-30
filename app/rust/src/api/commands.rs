@@ -137,12 +137,7 @@ pub async fn search(
         .collect())
 }
 
-/// The artwork closest to 544 px wide (the UI's largest tile).
-pub(crate) fn art(a: &[music_core::Artwork]) -> Option<String> {
-    a.iter()
-        .min_by_key(|x| x.width.unwrap_or(0).abs_diff(544))
-        .map(|x| x.url.clone())
-}
+pub(crate) use music_core::artwork::cover_url as art;
 
 pub(crate) fn item_dto(i: &SearchItem) -> SearchItemDto {
     match i {
@@ -359,11 +354,7 @@ pub fn queue_set_end_behaviour(
 
 pub async fn like(track_id: String) -> Result<(), BridgeError> {
     let id = self::track_id(&track_id)?;
-    on_engine(move |e| async move {
-        let t = e.track(&id).await?;
-        e.library().like(&t)
-    })
-    .await
+    on_engine(move |e| async move { e.like(&id).await }).await
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -385,7 +376,7 @@ pub fn liked_track_ids() -> Result<Vec<String>, BridgeError> {
 #[flutter_rust_bridge::frb(sync)]
 pub fn block_track(track_id: String) -> Result<i64, BridgeError> {
     let id = self::track_id(&track_id)?;
-    Ok(engine()?.library().block(BlockTarget::Track(id))?.0)
+    Ok(engine()?.block_track(&id)?.0)
 }
 
 /// The blocked songs, oldest first, so the library can list them after a restart.

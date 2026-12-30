@@ -155,10 +155,10 @@ Widget settingsPage(BuildContext c, Luma l) => watch(l.api.appUpdate, (u) {
           ),
         ),
       ),
+      l.block(Slot.dataSaver),
       if ([
         UiCapability.offlineExtras,
         UiCapability.wifiOnly,
-        UiCapability.downloadQuality,
         UiCapability.storageLimit,
       ].any(l.supports))
         heading('Downloads'),
@@ -186,19 +186,6 @@ Widget settingsPage(BuildContext c, Luma l) => watch(l.api.appUpdate, (u) {
                 value: d.wifiOnly,
                 onChanged: (v) =>
                     send(c, l.cmd.setWifiOnly(commandId: l.id, on: v)),
-              ),
-            if (l.supports(UiCapability.downloadQuality))
-              SwitchListTile(
-                secondary: const Icon(Icons.data_saver_on),
-                title: const Text('Data saver'),
-                value: d.quality == Quality.dataSaver,
-                onChanged: (v) => send(
-                  c,
-                  l.cmd.setDownloadQuality(
-                    commandId: l.id,
-                    quality: v ? Quality.dataSaver : Quality.best,
-                  ),
-                ),
               ),
             if (l.supports(UiCapability.storageLimit))
               ListTile(

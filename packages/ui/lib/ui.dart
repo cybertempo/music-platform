@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:app_api/app_api.dart';
 import 'package:app_api/brand.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
@@ -12,6 +13,8 @@ part 'components/artwork.dart';
 part 'components/meta.dart';
 part 'components/song_row.dart';
 part 'blocks/play_button.dart';
+part 'blocks/data_saver.dart';
+part 'blocks/moment.dart';
 part 'blocks/mini.dart';
 part 'blocks/player.dart';
 part 'blocks/phone_player.dart';
@@ -72,6 +75,8 @@ part 'components/draft_slider.dart';
 typedef ArtBuilder = Widget Function(ArtworkHandle? handle);
 
 enum Slot {
+  dataSaver,
+  moment,
   tasteSetup,
   home,
   lyrics,
@@ -106,7 +111,6 @@ enum UiCapability {
   loudnessWarning,
   offlineExtras,
   wifiOnly,
-  downloadQuality,
   storageLimit,
   privateMode,
   mixRatio,
@@ -148,6 +152,8 @@ final class Luma {
          Slot.library: libraryPage,
          Slot.localFiles: localFilesPage,
          Slot.importLink: importPage,
+         Slot.dataSaver: dataSaverSettings,
+         Slot.moment: momentPage,
          Slot.mini: mini,
          Slot.player: player,
          Slot.home: homePage,

@@ -13,8 +13,9 @@ pub fn player_closing(handle: i64) {
 }
 
 /// Closes what an earlier Flutter engine in this process left behind. Call it at start,
-/// before making a player.
+/// before making a player. They can't call into Dart any more when this returns. Closing
+/// them waits for their threads and connections, so the app's start doesn't wait for that.
 pub fn close_leftover_players() {
     crate::players::silence();
-    crate::players::close();
+    std::thread::spawn(crate::players::close);
 }

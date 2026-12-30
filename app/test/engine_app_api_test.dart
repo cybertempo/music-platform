@@ -8,6 +8,7 @@ import 'package:music_app/api/engine_app_api.dart';
 import 'package:music_app/api/engine_port.dart';
 import 'package:music_app/api/value.dart';
 import 'package:music_app/platform/beep_player.dart';
+import 'package:music_app/platform/connection.dart';
 import 'package:music_app/platform/crash_log.dart';
 import 'package:music_app/player/master_volume.dart';
 import 'package:music_app/player/player_backend.dart';
@@ -33,9 +34,40 @@ TrackDto t(String id, {String source = 'ytmusic'}) => TrackDto(
   source: source,
 );
 
+class FakeConnection implements ConnectionEvents {
+  final changes$ = StreamController<bool>.broadcast();
+  Completer<bool> now = Completer();
+  @override
+  Stream<bool> get changes => changes$.stream;
+  @override
+  Future<bool> onMobileData() => now.future;
+}
+
 class FakePort implements EnginePort {
   Completer<void>? albumDelay, likeDelay, playDelay;
   Completer<HomeDto>? homeDelay;
+  var saverMode = DataSaverModeDto.off;
+  var wifiOnly = false;
+  var mobile = false;
+  @override
+  DataSaverDto dataSaver() => DataSaverDto(
+    mode: saverMode,
+    wifiOnlySaves: wifiOnly,
+    active:
+        saverMode == DataSaverModeDto.always ||
+        saverMode == DataSaverModeDto.mobileData && mobile,
+  );
+  @override
+  Future<void> setDataSaver(DataSaverModeDto mode) async {
+    check('setDataSaver');
+    saverMode = mode;
+  }
+
+  @override
+  Future<void> setWifiOnlySaves(bool on) async => wifiOnly = on;
+  @override
+  Future<void> setOnMobileData(bool on) async => mobile = on;
+
   var features = {'lyrics', 'downloads', 'equalizer'};
   var lyricsOn = true;
   @override
@@ -217,12 +249,152 @@ class FakePort implements EnginePort {
     repeat: const RepeatDto.off(),
     end: const EndBehaviourDto.stop(),
     temporary: false,
+    linked: const [],
   );
   Map<SearchKindDto, List<SourceResultsDto>> results = {};
   Completer<void>? searchGate;
   BridgeError? fail;
   String prefs = '{}';
   final likedIds = <String>[];
+
+  @override
+  Future<void> queueInsertAfter(
+    BigInt entryId,
+    List<String> trackIds,
+    int expectedRevision,
+  ) async => check('insertAfter $entryId $trackIds $expectedRevision');
+  @override
+  Future<void> queueAddCollection(
+    String id, {
+    required bool isAlbum,
+    BigInt? after,
+  }) async => check('addCollection $id album:$isAlbum $after');
+  @override
+  void queueSetPoint(QueuePointDto? point, int expectedRevision) => check(
+    'point ${switch (point) {
+      null => 'none',
+      QueuePointDto_StopAfter(:final field0) => 'stop $field0',
+      QueuePointDto_LoopTo(:final field0) => 'loop $field0',
+    }} $expectedRevision',
+  );
+  @override
+  Future<BigInt> linkPlaylist(String id) async {
+    check('link $id');
+    return BigInt.from(7);
+  }
+
+  @override
+  void unlinkPlaylist(BigInt linkId, int expectedRevision) =>
+      check('unlink $linkId $expectedRevision');
+  @override
+  void moveLinkedPlaylist(BigInt linkId, int to, int expectedRevision) =>
+      check('moveLink $linkId $to $expectedRevision');
+
+  /// Like the engine: an edit shows only once the list is read again.
+  final lists = <String, LibraryPlaylistDto>{};
+  final deleted = <String, LibraryPlaylistDto>{};
+  void putList(
+    String id, {
+    bool own = true,
+    int revision = 0,
+    String title = 'Mine',
+    List<LibraryEntryDto> entries = const [],
+  }) => lists[id] = LibraryPlaylistDto(
+    id: id,
+    title: title,
+    description: '',
+    own: own,
+    revision: BigInt.from(revision),
+    entries: entries,
+  );
+  @override
+  Future<List<LibraryPlaylistDto>> libraryPlaylists() async =>
+      lists.values.toList();
+  @override
+  String createPlaylist(String name) {
+    check('create $name');
+    putList('library:1', title: name);
+    return 'library:1';
+  }
+
+  @override
+  void renamePlaylist(String id, String name) {
+    check('rename $id $name');
+    putList(id, title: name, revision: 1);
+  }
+
+  @override
+  void setPlaylistDescription(String id, String text) =>
+      check('describe $id $text');
+  @override
+  void deletePlaylist(String id) {
+    check('delete $id');
+    deleted[id] = lists.remove(id)!;
+  }
+
+  @override
+  void undoDeletePlaylist(String id) {
+    check('undoDelete $id');
+    lists[id] = deleted.remove(id)!;
+  }
+
+  @override
+  Future<void> addToPlaylist(
+    String id,
+    List<String> trackIds,
+    int expectedRevision,
+  ) async {
+    check('addTo $id $trackIds $expectedRevision');
+    putList(
+      id,
+      revision: 1,
+      entries: [
+        for (final (i, x) in trackIds.indexed)
+          LibraryEntryDto(entryId: 10 + i, track: t(x.split(':').last)),
+      ],
+    );
+  }
+
+  @override
+  void removeFromPlaylist(String id, List<int> entryIds, int revision) =>
+      check('removeFrom $id $entryIds $revision');
+  @override
+  void movePlaylistEntry(String id, int entryId, int to, int revision) =>
+      check('moveIn $id $entryId $to $revision');
+  @override
+  Future<String> duplicatePlaylist(String id) async {
+    check('duplicate $id');
+    putList('library:2', title: 'Copy');
+    return 'library:2';
+  }
+
+  @override
+  Future<void> followPlaylist(String id) async {
+    check('follow $id');
+    putList(
+      id,
+      own: false,
+      title: 'Online',
+      entries: [
+        LibraryEntryDto(track: t('p1')),
+        LibraryEntryDto(track: t('p1')),
+      ],
+    );
+  }
+
+  @override
+  void unfollowPlaylist(String id) {
+    check('unfollow $id');
+    lists.remove(id);
+  }
+
+  final dislikedIds = <String>[];
+  @override
+  Future<void> dislike(String trackId) async => check('dislike $trackId');
+  @override
+  void undislike(String trackId) => check('undislike $trackId');
+  @override
+  List<String> dislikedTrackIds() => dislikedIds;
 
   void check(String call) {
     calls.add(call);
@@ -233,6 +405,11 @@ class FakePort implements EnginePort {
   Stream<EngineEventDto> events() => events$.stream;
   @override
   QueueDto queueSnapshot() => queue;
+  int position = 0;
+  @override
+  int playbackPosition() => position;
+  @override
+  void saveSession() => check('saveSession');
   @override
   Future<List<SourceResultsDto>> search(
     String text,
@@ -818,6 +995,7 @@ void main() {
       repeat: const RepeatDto.all(),
       end: const EndBehaviourDto.radio(),
       temporary: false,
+      linked: const [],
     );
     port.events$.add(
       EngineEventDto.queueUpdated(seq: BigInt.one, revision: BigInt.from(4)),
@@ -886,6 +1064,75 @@ void main() {
     await settle();
     expect(timed.playback.current.positionMs, 62000);
     await timed.dispose();
+  });
+
+  group('after the app was closed', () {
+    late EngineAppApi again;
+
+    setUp(() async {
+      port.queue = QueueDto(
+        revision: BigInt.one,
+        entries: [
+          QueueEntryDto(
+            entryId: BigInt.from(7),
+            track: t('a'),
+            origin: EntryOriginDto.manual,
+            pinned: false,
+          ),
+        ],
+        current: BigInt.from(7),
+        shuffled: false,
+        repeat: const RepeatDto.off(),
+        end: const EndBehaviourDto.stop(),
+        temporary: false,
+        linked: const [],
+      );
+      port.position = 47000;
+      again = EngineAppApi(port, player: backend, now: () => 1000)..start();
+    });
+    tearDown(() => again.dispose());
+
+    Future<void> state(PlaybackStateDto s) async {
+      port.events$.add(
+        EngineEventDto.playbackStateChanged(seq: BigInt.one, state: s),
+      );
+      await settle();
+    }
+
+    test(
+      'the song shows the place it was left at, also while it loads',
+      () async {
+        expect(again.playback.current.track!.title, 'Song a');
+        expect(again.playback.current.positionMs, 47000);
+        // The new player has nothing loaded.
+        backend.events$.add(const BackendPosition(Duration.zero));
+        await settle();
+        expect(again.playback.current.positionMs, 47000);
+        await state(PlaybackStateDto.loading);
+        expect(again.playback.current.positionMs, 47000);
+      },
+    );
+
+    test('a failed song keeps its place', () async {
+      await state(PlaybackStateDto.loading);
+      await state(PlaybackStateDto.error);
+      expect(again.playback.current.positionMs, 47000);
+    });
+
+    test('moving in the song shows before it is loaded', () async {
+      await again.commands.seek(commandId: 'c', ms: 90000);
+      expect(again.playback.current.positionMs, 90000);
+      await again.commands.seekBy(commandId: 'd', ms: -10000);
+      expect(again.playback.current.positionMs, 80000);
+      expect(port.calls, containsAll(['seek 90000', 'seek 80000']));
+    });
+
+    test('the place is saved when the window goes out of sight', () {
+      again.onHidden();
+      expect(port.calls, contains('saveSession'));
+      port.fail = blocked;
+      again.onHidden(); // Doesn't throw.
+    });
   });
 
   test('a failed track shows the typed reason', () async {
@@ -1500,7 +1747,7 @@ void main() {
     late Commands c;
     Moment m() => api.moment.current;
     setUp(() {
-      port.features = {'moment_mode'};
+      port.features = {'moment_mode', 'dislikes'};
       api.start();
       c = api.commands;
     });
@@ -1546,6 +1793,16 @@ void main() {
       port.events$.add(EngineEventDto.trackChanged(seq: BigInt.one));
       await settle();
       expect(m().picks.single.trackId, 'ytmusic:a');
+    });
+
+    test('a dislike in it is gone after it, and a like stays', () async {
+      await c.like(commandId: '1', trackId: 'ytmusic:a');
+      await c.startMoment(commandId: '2', text: 'party');
+      await c.dislike(commandId: '3', trackId: 'ytmusic:a');
+      expect(api.dislikedTracks.current, {'ytmusic:a'});
+      expect(api.liked, contains('ytmusic:a'));
+      await c.stopMoment(commandId: '4');
+      expect(api.dislikedTracks.current, isEmpty);
     });
   });
 
@@ -1844,6 +2101,22 @@ void main() {
     expect(api.tuningChoices.current.loading, isFalse);
   });
 
+  test('the player and the output list name the same device', () async {
+    void expectOutput(String name) {
+      expect(api.outputs.current.available.single.name, name);
+      expect(api.playback.current.outputRouteName, name);
+    }
+
+    api.setOutput((id: 'bluetooth:Buds', name: 'Buds', kind: 'bluetooth'));
+    expectOutput('Buds');
+    // Later playback updates keep the name.
+    await api.commands.setVolume(commandId: '1', volume: 40);
+    expectOutput('Buds');
+    api.setOutput((id: 'speaker', name: 'Phone speaker', kind: 'speaker'));
+    expectOutput('Phone speaker');
+    expect(port.calls, contains('tuningSetOutput bluetooth:Buds'));
+  });
+
   test('a lookup for the previous device is dropped', () async {
     port.tuningGate = Completer();
     final slow = api.commands.searchHeadphones(commandId: '1', query: 'old');
@@ -1962,6 +2235,262 @@ void main() {
     final without = FakePort()..features = {};
     final bare = EngineAppApi(without, player: backend)..start();
     expect(bare.features.current, isEmpty);
+  });
+
+  group('data saver', () {
+    late FakeConnection connection;
+    DataSaver saver() => api.dataSaver.current;
+    Future<void> choose(DataSaverMode mode) =>
+        api.commands.setDataSaver(commandId: '1', mode: mode);
+    setUp(() {
+      port.features = {'data_saver'};
+      api.start();
+      connection = FakeConnection();
+    });
+
+    test('is off until chosen, then follows the connection', () async {
+      final following = api.dataSaverControl.follow(connection);
+      connection.now.complete(true);
+      await following;
+      expect(saver(), (
+        available: true,
+        mode: DataSaverMode.off,
+        active: false,
+        knowsConnection: true,
+      ));
+      await choose(DataSaverMode.mobileData);
+      expect(saver().active, isTrue);
+      connection.changes$.add(false);
+      await pumpEventQueue();
+      expect(saver().active, isFalse);
+    });
+
+    test('a slow first answer does not undo a newer change', () async {
+      await choose(DataSaverMode.mobileData);
+      final following = api.dataSaverControl.follow(connection);
+      connection.changes$.add(true);
+      await pumpEventQueue();
+      connection.now.complete(false);
+      await following;
+      expect(port.mobile, isTrue);
+      expect(saver().active, isTrue);
+    });
+
+    test('without connection news only "always" is worth offering', () async {
+      expect(saver().knowsConnection, isFalse);
+      final following = api.dataSaverControl.follow(connection);
+      connection.now.completeError(StateError('no'));
+      await following;
+      expect(saver().knowsConnection, isFalse);
+      await choose(DataSaverMode.always);
+      expect(saver().active, isTrue);
+    });
+
+    test('Wi-Fi only downloads are a separate choice', () async {
+      expect(api.downloadSettings.current.wifiOnly, isFalse);
+      final r = await api.commands.setWifiOnly(commandId: '1', on: true);
+      expect(r, isA<Ack>());
+      expect(api.downloadSettings.current.wifiOnly, isTrue);
+      expect(saver().mode, DataSaverMode.off);
+    });
+
+    test('a setting that could not be kept is reported', () async {
+      port.fail = const BridgeError(
+        kind: 'io',
+        message: 'disk',
+        retryable: false,
+      );
+      final r = await api.commands.setDataSaver(
+        commandId: '1',
+        mode: DataSaverMode.always,
+      );
+      expect((r as Rejected).reason, ErrorCode.internal);
+      expect(saver().mode, DataSaverMode.off);
+    });
+  });
+
+  test('without data saver in the build, it is unavailable', () async {
+    expect(api.dataSaver.current.available, isFalse);
+    final r = await api.commands.setDataSaver(
+      commandId: '1',
+      mode: DataSaverMode.always,
+    );
+    expect((r as Rejected).reason, ErrorCode.unsupported);
+  });
+
+  group('playlists and the queue menu', () {
+    late Commands c;
+    setUp(() async {
+      port.features = {'playlists', 'dislikes'};
+      port.dislikedIds.add('ytmusic:d');
+      port.putList('library:0', revision: 3);
+      api.start();
+      await settle();
+      c = api.commands;
+    });
+    List<String> titles() => [
+      for (final p in api.library.current.playlists) p.title,
+    ];
+
+    test('a playlist is made, filled, deleted and brought back', () async {
+      expect(titles(), ['Mine']);
+      final made = await c.createPlaylist(commandId: '1', name: 'Road');
+      final id = (made as Ack).createdId!;
+      expect(titles(), ['Mine', 'Road']);
+      await c.addToPlaylist(
+        commandId: '2',
+        id: id,
+        trackIds: ['ytmusic:a', 'ytmusic:b'],
+        expectedRevision: 0,
+      );
+      final open = api.playlist(id).current!;
+      expect(open.entries.map((e) => e.entryId), ['10', '11']);
+      expect((open.editable, open.revision, open.owner), (true, 1, 'you'));
+      expect(open.totalDuration, 400000);
+      await c.playCollection(
+        commandId: '3',
+        kind: 'playlist',
+        id: id,
+        startIndex: 1,
+        shuffle: false,
+      );
+      expect(port.calls.last, contains('ytmusic:b'));
+
+      final stale = await c.deletePlaylist(
+        commandId: '4',
+        id: id,
+        expectedRevision: 0,
+      );
+      expect((stale as Rejected).reason, ErrorCode.stale_revision);
+      expect(port.calls, isNot(contains('delete $id')));
+      await c.deletePlaylist(commandId: '5', id: id, expectedRevision: 1);
+      expect(titles(), ['Mine']);
+      expect(api.playlist(id).current, isNull);
+      final n = api.notices.current.single;
+      expect(n.kind, 'undo');
+      expect(n.relatedIds, [id]);
+      expect(await c.undo(commandId: '6', noticeId: n.noticeId), isA<Ack>());
+      expect(titles(), contains('Mine'));
+      expect(api.playlist(id).current, isNotNull);
+      expect(api.notices.current, isEmpty);
+      final twice = await c.undo(commandId: '7', noticeId: n.noticeId);
+      expect((twice as Rejected).reason, ErrorCode.not_found);
+    });
+
+    test('an online playlist is kept, and shown as not editable', () async {
+      const id = 'ytmusic:PLx';
+      await c.openPlaylist(commandId: '1', playlistId: id);
+      expect(api.playlist(id).current!.editable, isFalse);
+      await c.addPlaylistToLibrary(commandId: '2', playlistId: id);
+      final kept = api.library.current.playlists.last;
+      expect((kept.title, kept.editable), ('Online', false));
+      expect(kept.entries.map((e) => e.entryId).toSet().length, 2);
+      await c.removePlaylistFromLibrary(commandId: '3', playlistId: id);
+      expect(titles(), ['Mine']);
+    });
+
+    test('the Offline Library can be queued but not edited', () async {
+      final r = await c.renamePlaylist(
+        commandId: '1',
+        id: offlineLibraryId,
+        name: 'x',
+        expectedRevision: 0,
+      );
+      expect((r as Rejected).reason, ErrorCode.invalid);
+      api.saved.add('ytmusic:s');
+      await c.addCollectionToQueue(
+        commandId: '2',
+        kind: 'playlist',
+        id: offlineLibraryId,
+        afterEntryId: '4',
+      );
+      expect(port.calls.last, 'insertAfter 4 [ytmusic:s] 0');
+    });
+
+    test('a queue song stops, loops and takes music after it', () async {
+      await c.insertAfter(
+        commandId: '1',
+        expectedRevision: 5,
+        entryId: '10',
+        trackIds: ['ytmusic:a'],
+      );
+      await c.addCollectionToQueue(
+        commandId: '2',
+        kind: 'album',
+        id: 'ytmusic:al',
+        afterEntryId: '10',
+      );
+      await c.addCollectionToQueue(
+        commandId: '3',
+        kind: 'playlist',
+        id: 'library:0',
+      );
+      for (final kind in QueuePointKind.values) {
+        await c.setQueuePoint(
+          commandId: '4',
+          expectedRevision: 5,
+          point: (entryId: '10', kind: kind),
+        );
+      }
+      await c.setQueuePoint(commandId: '5', expectedRevision: 5, point: null);
+      final link = await c.linkPlaylist(
+        commandId: '6',
+        playlistId: 'library:0',
+      );
+      expect((link as Ack).createdId, '7');
+      await c.moveLinkedPlaylist(
+        commandId: '7',
+        expectedRevision: 5,
+        linkId: '7',
+        toIndex: 1,
+      );
+      await c.unlinkPlaylist(commandId: '8', expectedRevision: 5, linkId: '7');
+      expect(port.calls.skip(port.calls.length - 9), [
+        'insertAfter 10 [ytmusic:a] 5',
+        'addCollection ytmusic:al album:true 10',
+        'addCollection library:0 album:false null',
+        'point stop 10 5',
+        'point loop 10 5',
+        'point none 5',
+        'link library:0',
+        'moveLink 7 1 5',
+        'unlink 7 5',
+      ]);
+
+      port.queue = QueueDto(
+        revision: BigInt.from(6),
+        entries: const [],
+        shuffled: false,
+        repeat: const RepeatDto.off(),
+        end: const EndBehaviourDto.stop(),
+        temporary: false,
+        point: QueuePointDto.loopTo(BigInt.from(10)),
+        linked: [
+          LinkedPlaylistDto(
+            linkId: BigInt.from(7),
+            playlistId: 'library:0',
+            title: 'Mine',
+            trackCount: 2,
+          ),
+        ],
+      );
+      api.refreshQueue();
+      final q = api.queue.current;
+      expect(q.point, (entryId: '10', kind: QueuePointKind.loopTo));
+      expect(q.linkedPlaylists.single.linkId, '7');
+      expect(q.linkedPlaylists.single.title, 'Mine');
+    });
+
+    test('a dislike takes back a like, and a like a dislike', () async {
+      expect(api.dislikedTracks.current, {'ytmusic:d'});
+      await c.like(commandId: '1', trackId: 'ytmusic:a');
+      await c.dislike(commandId: '2', trackId: 'ytmusic:a');
+      expect(api.dislikedTracks.current, {'ytmusic:d', 'ytmusic:a'});
+      expect(api.library.current.likedSongs, isEmpty);
+      await c.like(commandId: '3', trackId: 'ytmusic:a');
+      await c.undislike(commandId: '4', trackId: 'ytmusic:d');
+      expect(api.dislikedTracks.current, isEmpty);
+    });
   });
 
   test('features not built yet say so', () async {

@@ -10,7 +10,9 @@ import '../player/player_backend.dart';
 import '../update/updater.dart';
 import 'engine_commands.dart';
 import 'engine_port.dart';
+import 'data_saver.dart';
 import 'moment_mode.dart';
+import 'playlists.dart';
 import 'taste_setup.dart';
 import 'value.dart';
 
@@ -182,6 +184,7 @@ class EngineAppApi implements AppApi {
     }
     tasteSetup.start(on: has('taste_setup'));
     momentMode.start(on: has('moment_mode'));
+    dataSaverControl.start(on: has('data_saver'));
     try {
       libraryProblem = port.libraryProblem();
       if (libraryProblem case final p?) {
@@ -222,8 +225,14 @@ class EngineAppApi implements AppApi {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
     _restoreVolume(settingsRead: settingsRead);
+    _readPosition(); // Play goes on from where the last session was.
     refreshQueue();
     unawaited(loadTrackDetails([...liked, ...saved]));
+    unawaited(
+      playlists.start().catchError(
+        (Object e) => noticeWarning('Couldn\'t load your playlists: $e'),
+      ),
+    );
   }
 
   /// The UI preference that remembers the volume.
@@ -301,6 +310,7 @@ class EngineAppApi implements AppApi {
   }
 
   Future<void> dispose() async {
+    dataSaverControl.dispose();
     for (final s in _subs) {
       // FRB stream cancels complete only when Rust drops the sink; don't await.
       unawaited(s.cancel());
@@ -324,9 +334,8 @@ class EngineAppApi implements AppApi {
         sampledAt = now;
         status = statusOf(state);
         if (status != Status.error) errorCode = null;
-        if (status == Status.loading) {
-          positionMs = 0;
-          sampledAt = _now();
+        if (status == Status.loading || status == Status.idle) {
+          _readPosition(); // Not always the beginning.
           playerDurationMs = null;
         }
         publishPlayback();
@@ -343,11 +352,48 @@ class EngineAppApi implements AppApi {
     }
   }
 
+  void _readPosition() {
+    try {
+      positionMs = port.playbackPosition();
+    } on Object {
+      positionMs = 0; // Engine not started.
+    }
+    sampledAt = _now();
+  }
+
+  /// The listener moved to [ms]. A player that has no song loaded says nothing about it.
+  void soughtTo(int ms) {
+    if (currentEntry == null || !_still) return;
+    positionMs = ms;
+    sampledAt = _now();
+    publishPlayback();
+  }
+
+  bool get _still => switch (status) {
+    Status.idle || Status.paused || Status.error => true,
+    _ => false,
+  };
+
+  /// Before Android may close the app without a word: its window goes out of sight.
+  void onHidden() {
+    try {
+      port.saveSession();
+    } on Object catch (e) {
+      noticeWarning('Couldn\'t keep your place in the song: $e');
+    }
+  }
+
   void onPlayerEvent(BackendEvent e) {
     // While the next song loads, the player still reports the previous one's
     // position and length; showing them would put the old timeline under the
     // new title.
     if (status == Status.loading) return;
+    // An empty player is at 0, which isn't where Play will start.
+    if (status == Status.idle &&
+        e is BackendPosition &&
+        e.position == Duration.zero) {
+      return;
+    }
     switch (e) {
       case BackendPosition(:final position):
         // The screens move the position on by the clock between samples, so a
@@ -375,6 +421,15 @@ class EngineAppApi implements AppApi {
   void refreshQueue() {
     try {
       final q = port.queueSnapshot();
+      // While stopped, removing the current song can leave another one current: the
+      // old song's place and length aren't its.
+      if (status != Status.playing &&
+          queueDto != null &&
+          queueDto!.current != q.current) {
+        positionMs = 0;
+        sampledAt = _now();
+        playerDurationMs = null;
+      }
       queueDto = q;
       remember([for (final e in q.entries) e.track]);
       _forgetTracks();
@@ -393,19 +448,31 @@ class EngineAppApi implements AppApi {
     publishSearch(searchValue.current);
   }
 
-  void noticeWarning(String message) {
+  void noticeWarning(String message) => addNotice('warning', message, const []);
+
+  void dismissNotice(String noticeId) => noticesValue.set([
+    for (final n in noticesValue.current)
+      if (n.noticeId != noticeId) n,
+  ]);
+
+  /// Shows a notice for ten seconds and returns its ID.
+  String addNotice(String kind, String message, List<String> relatedIds) {
     final n = noticesValue.current;
+    final id = '$kind-${_now()}-${_notices++}';
     noticesValue.set([
       ...n.where((x) => x.expiresAt > _now()),
       (
-        noticeId: 'warning-${_now()}-${n.length}',
-        kind: 'warning',
+        noticeId: id,
+        kind: kind,
         textCode: message,
-        relatedIds: const [],
+        relatedIds: relatedIds,
         expiresAt: _now() + 10000,
       ),
     ]);
+    return id;
   }
+
+  int _notices = 0;
 
   // ---- mapping -------------------------------------------------------------------
 
@@ -540,6 +607,18 @@ class EngineAppApi implements AppApi {
     ));
   }
 
+  void showLibraryPlaylist(Playlist p) {
+    _collectionTrackIds['playlist:${p.playlistId}'] = [
+      for (final e in p.entries) e.track.trackId,
+    ];
+    (playlist(p.playlistId) as Value<Playlist?>).set(p);
+  }
+
+  void showPlaylistGone(String id) {
+    _collectionTrackIds.remove('playlist:$id');
+    (playlist(id) as Value<Playlist?>).set(null);
+  }
+
   void applyPlaylist(String requestedId, PlaylistDto p) {
     _collectionTrackIds['playlist:$requestedId'] = [
       for (final t in p.tracks) t.id,
@@ -560,10 +639,14 @@ class EngineAppApi implements AppApi {
       offlineState: null,
       smart: false,
       folderId: null,
+      editable: false,
     ));
   }
 
   // ---- playback and queue ------------------------------------------------------
+
+  /// Shown only until the shell says where the sound comes out.
+  static const _unknownOutput = 'This device';
 
   late final playbackValue = Value<Playback>(_idlePlayback);
   static const Playback _idlePlayback = (
@@ -574,7 +657,7 @@ class EngineAppApi implements AppApi {
     sampledAt: 0,
     durationMs: 0,
     volume: 100,
-    outputRouteName: 'This device',
+    outputRouteName: _unknownOutput,
     errorCode: null,
   );
   @override
@@ -599,7 +682,7 @@ class EngineAppApi implements AppApi {
       sampledAt: sampledAt,
       durationMs: playerDurationMs ?? e?.track.durationMs?.toInt() ?? 0,
       volume: masterVolume.chosen,
-      outputRouteName: 'This device',
+      outputRouteName: outputs.current.available.single.name,
       errorCode: errorCode,
     ));
   }
@@ -614,6 +697,8 @@ class EngineAppApi implements AppApi {
     endBehaviour: EndBehaviour.stop,
     playlistId: null,
     temporary: false,
+    point: null,
+    linkedPlaylists: [],
   );
   @override
   Read<QueueView> get queue => queueValue;
@@ -661,6 +746,27 @@ class EngineAppApi implements AppApi {
         _ => null,
       },
       temporary: q.temporary,
+      point: switch (q.point) {
+        null => null,
+        QueuePointDto_StopAfter(:final field0) => (
+          entryId: '$field0',
+          kind: QueuePointKind.stopAfter,
+        ),
+        QueuePointDto_LoopTo(:final field0) => (
+          entryId: '$field0',
+          kind: QueuePointKind.loopTo,
+        ),
+      },
+      linkedPlaylists: [
+        for (final l in q.linked)
+          (
+            linkId: '${l.linkId}',
+            playlistId: l.playlistId,
+            title: l.title,
+            artwork: l.artworkUrl == null ? null : UrlArt(l.artworkUrl!),
+            trackCount: l.trackCount,
+          ),
+      ],
     ));
   }
 
@@ -917,7 +1023,7 @@ class EngineAppApi implements AppApi {
   void publishLibrary() {
     final l = libraryValue.current;
     libraryValue.set((
-      playlists: l.playlists,
+      playlists: playlists.views,
       folders: l.folders,
       listenLater: l.listenLater,
       tags: l.tags,
@@ -1027,7 +1133,7 @@ class EngineAppApi implements AppApi {
   /// output switcher.
   late final outputsValue = Value<({List<Output> available, String selected})>((
     available: const [
-      (id: 'device', name: 'This device', kind: 'speaker', eqProfile: 'Flat'),
+      (id: 'device', name: _unknownOutput, kind: 'speaker', eqProfile: 'Flat'),
     ],
     selected: 'device',
   ));
@@ -1089,6 +1195,7 @@ class EngineAppApi implements AppApi {
       ],
       selected: o.id,
     ));
+    publishPlayback(); // The player names the output too.
   }
 
   // ---- equalizer -------------------------------------------------------------------
@@ -1312,9 +1419,16 @@ class EngineAppApi implements AppApi {
   @override
   Read<Taste> get taste => tasteSetup.value;
 
+  late final playlists = Playlists(this);
+  @override
+  Read<Set<String>> get dislikedTracks => playlists.dislikedValue;
+
   late final momentMode = MomentMode(this);
   @override
   Read<Moment> get moment => momentMode.value;
+  late final dataSaverControl = DataSaverControl(this);
+  @override
+  Read<DataSaver> get dataSaver => dataSaverControl.value;
   @override
   late final Read<List<Shelf>> explore = fixed(const []);
   @override
@@ -1383,7 +1497,8 @@ class EngineAppApi implements AppApi {
     errors: List.unmodifiable(f.errors),
   );
   @override
-  late final Read<DownloadSettings> downloadSettings = fixed((
+  Read<DownloadSettings> get downloadSettings => downloadSettingsValue;
+  late final downloadSettingsValue = Value<DownloadSettings>((
     quality: Quality.best,
     wifiOnly: false,
     storageLimit: 0,

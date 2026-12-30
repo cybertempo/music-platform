@@ -231,9 +231,11 @@ void main() {
   testWidgets('unavailable feature has no launch or settings row', (t) async {
     await launch(t, _Unavailable());
     await settings(t);
-    await t.drag(find.byType(ListView).first, const Offset(0, -400));
+    final list = find.byType(Scrollable).first;
+    await t.scrollUntilVisible(find.text('Lyrics'), 200, scrollable: list);
     await t.pumpAndSettle();
     expect(find.text('Your music taste'), findsNothing);
+    await t.scrollUntilVisible(find.text('About'), 200, scrollable: list);
     expect(find.text('About'), findsOneWidget);
   });
   testWidgets('offline retry uses the current search and never blocks Done', (

@@ -7,6 +7,8 @@ pub const DEFAULT_FAMILIAR_PERCENT: u8 = 69;
 pub const PICKED_ARTIST: f64 = 3.0;
 pub const LIKED_SONG: f64 = 1.0;
 pub const PLAYED_SONG: f64 = 0.5;
+/// How much a dislike says against its artists.
+pub const DISLIKED_SONG: f64 = 1.0;
 /// A play counts half as much after this many days.
 pub const PLAY_HALF_LIFE_DAYS: f64 = 30.0;
 

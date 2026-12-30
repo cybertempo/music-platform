@@ -76,6 +76,7 @@ Widget mini(BuildContext c, Luma l) => watch(l.api.playback, (p) {
                     ),
                   ),
                 ),
+                _momentControl(c, l, mini: true),
                 l.parts.playButton(c, l, p, compact: true),
                 if (!error)
                   action(
