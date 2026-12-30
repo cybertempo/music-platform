@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 /// The network the device has. [online] is false only when there certainly is none; null
-/// when nobody can tell.
-typedef DeviceConnection = ({bool? online, String kind});
+/// when nobody can tell. [id] tells one Wi-Fi from the next.
+typedef DeviceConnection = ({bool? online, String kind, String id});
 
 /// Tells whether the device is on mobile data, or another connection the system counts
 /// as limited (a phone's hotspot, say).
@@ -57,19 +57,17 @@ class ConnectionWatcher implements ConnectionEvents {
     try {
       _tell(await channel.invokeMethod<Object?>('current'));
     } on Object {
-      report((online: null, kind: 'unknown'));
+      report((online: null, kind: 'unknown', id: ''));
     }
   }
 
   void _tell(Object? v) {
     if (v case {'online': final bool online, 'kind': final String kind}) {
-      report((online: online, kind: kind));
+      report((online: online, kind: kind, id: '${v['id'] ?? ''}'));
     }
     // Losing the network doesn't say: nothing downloads then anyway.
-    if (v case {
-      'online': true,
-      'limited': final bool limited,
-    } when limited != _last) {
+    if (v case {'online': true, 'limited': final bool limited}
+        when limited != _last) {
       _last = limited;
       _limited.add(limited);
     }
@@ -83,10 +81,10 @@ class ConnectionWatcher implements ConnectionEvents {
     try {
       names = await _cards();
     } on Object {
-      return report((online: null, kind: 'unknown'));
+      return report((online: null, kind: 'unknown', id: ''));
     }
     final online = names.isNotEmpty;
-    report((online: online, kind: online ? 'network' : 'none'));
+    report((online: online, kind: online ? 'network' : 'none', id: ''));
     if (!online) _again = Timer(every, check);
   }
 

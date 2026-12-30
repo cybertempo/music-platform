@@ -15,6 +15,7 @@ flutter_rust_bridge = "=2.13.0"
 music-core.workspace = true
 music-diagnostics.workspace = true
 music-engine.workspace = true
+resolver-guard.workspace = true
 resolver-host.workspace = true
 source-ytmusic.workspace = true
 async-trait.workspace = true

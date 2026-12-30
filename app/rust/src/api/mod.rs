@@ -1,3 +1,4 @@
+pub mod blocked;
 pub mod browse;
 pub mod commands;
 pub mod data_saver;

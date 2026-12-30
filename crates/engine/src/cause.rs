@@ -23,7 +23,10 @@ pub(crate) enum Cause {
         after: Option<Duration>,
     },
     /// The provider wants proof that this network isn't a bot.
-    Blocked,
+    Blocked {
+        /// It was refused more than once; asking before that is pointless.
+        after: Option<Duration>,
+    },
     /// The file arrived in full but the player can't make sense of it.
     Unreadable,
     /// Removed, region-locked, file gone: nothing helps.
@@ -54,7 +57,9 @@ impl Cause {
                 .then(|| after.unwrap_or(RATE_LIMIT_WAIT))
                 .filter(|w| *w <= LONGEST_RATE_LIMIT),
             // Often gone a moment later. If not, asking again only makes it worse.
-            Self::Blocked => (before != Some(Self::Blocked)).then_some(BLOCKED_WAIT),
+            Self::Blocked { after } => (after.is_none()
+                && !matches!(before, Some(Self::Blocked { .. })))
+            .then_some(BLOCKED_WAIT),
             Self::Unreadable | Self::Gone => None,
         }
     }
@@ -64,7 +69,7 @@ impl Cause {
         match self {
             Self::NoInternet | Self::Network | Self::Unknown => RECOVERY_DELAYS.len(),
             Self::Refused | Self::Internal | Self::RateLimited { .. } => 2,
-            Self::Blocked | Self::Unreadable => 1,
+            Self::Blocked { .. } | Self::Unreadable => 1,
             Self::Gone => 0,
         }
     }
@@ -76,7 +81,7 @@ impl Cause {
             Self::Network => "network",
             Self::Refused => "refused",
             Self::RateLimited { .. } => "rate_limited",
-            Self::Blocked => "blocked",
+            Self::Blocked { .. } => "blocked",
             Self::Unreadable => "unreadable",
             Self::Gone => "gone",
             Self::Internal => "internal",
@@ -90,7 +95,9 @@ impl Cause {
             Error::RateLimited { retry_after_ms } => Self::RateLimited {
                 after: retry_after_ms.map(Duration::from_millis),
             },
-            Error::BlockedByProvider { .. } => Self::Blocked,
+            Error::BlockedByProvider { retry_after_ms } => Self::Blocked {
+                after: retry_after_ms.map(Duration::from_millis),
+            },
             Error::Io { .. } | Error::Internal { .. } => Self::Internal,
             _ => Self::Gone,
         }
@@ -199,7 +206,11 @@ mod tests {
         };
         assert_eq!(waits(Cause::Network), [250, 2_000, 5_000, 10_000]);
         assert_eq!(waits(Cause::Refused), [250, 2_000]);
-        assert_eq!(waits(Cause::Blocked), [1_500]);
+        assert_eq!(waits(Cause::Blocked { after: None }), [1_500]);
+        let refused = Cause::Blocked {
+            after: Some(Duration::from_secs(120)),
+        };
+        assert_eq!(refused.wait(0, None), None);
         assert!(waits(Cause::Gone).is_empty());
         assert!(waits(Cause::Unreadable).is_empty());
         assert_eq!(waits(limit(40)), [40_000, 40_000]);

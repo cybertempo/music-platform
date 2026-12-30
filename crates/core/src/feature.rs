@@ -42,6 +42,9 @@ features! {
     LocalFiles = "local_files": on,
     /// YouTube audio on Android, through NewPipe.
     NewPipe = "newpipe": on,
+    /// Leaves a network that YouTube refuses alone for a while, and can use mobile data
+    /// instead. The listener has a setting for that, off at first.
+    BlockedNetworks = "blocked_networks": on,
     /// YouTube audio on desktop, through yt-dlp.
     YtDlp = "ytdlp": on,
     /// Keeps playing similar songs when the queue runs low.

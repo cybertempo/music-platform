@@ -314,6 +314,7 @@ PlaybackTrouble troubleView(TroubleDto t) {
     actions: List.unmodifiable([
       if (local && failed && t.code == 'gone') TroubleAction.rescan,
       if (retry) TroubleAction.retry,
+      if (failed && t.code == 'blocked') TroubleAction.openInYouTube,
       TroubleAction.skip,
       if (t.incident != null) TroubleAction.details,
     ]),

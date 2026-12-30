@@ -10,6 +10,7 @@ members = [
     "crates/resolver-ytdlp",
     "crates/library",
     "crates/resolver-host",
+    "crates/resolver-guard",
     "crates/source-ytmusic",
     "crates/enricher",
     "crates/tuning",
@@ -35,6 +36,7 @@ hub-protocol = { path = "crates/hub-protocol" }
 music-cache  = { path = "crates/cache" }
 music-library = { path = "crates/library" }
 resolver-host = { path = "crates/resolver-host" }
+resolver-guard = { path = "crates/resolver-guard" }
 source-ytmusic = { path = "crates/source-ytmusic" }
 source-local = { path = "crates/source-local" }
 resolver-ytdlp = { path = "crates/resolver-ytdlp" }

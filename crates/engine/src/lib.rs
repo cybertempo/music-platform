@@ -30,9 +30,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use music_core::{
     AudioFilter, AudioPreference, Availability, Continuation, EngineEvent, Error, Feature,
-    FilterContext, HostEnv, Origin, PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent,
-    PlayerReport, PlaylistEntry, PlaylistId, QueueEntryId, Result, StreamLocation, Track, TrackId,
-    compose_af,
+    FilterContext, HostEnv, NetworkHint, Origin, PlaybackState, PlayerCommand, PlayerErrorKind,
+    PlayerEvent, PlayerReport, PlaylistEntry, PlaylistId, QueueEntryId, Result, StreamLocation,
+    Track, TrackId, compose_af,
 };
 use tokio::sync::{mpsc, watch};
 
@@ -41,7 +41,7 @@ pub use commands::{
     BROWSE_TIMEOUT, COLLECTION_TIMEOUT, HomeView, MAX_COLLECTION_TRACKS, PERSONAL_SHELF_LEN,
     PlaylistView, RESTART_THRESHOLD_MS, SEARCH_TIMEOUT, SourceResults,
 };
-pub use connection::Connection;
+pub use connection::{BLOCKED_SONG_WAITS, Connection};
 pub use data_saver::{DataSaver, DataSaverMode, LATE_PRELOAD_MS, SAVER_MAX_KBPS};
 pub use media::HandleRole;
 pub use moment::{ActiveMoment, MomentKind};
@@ -117,6 +117,8 @@ struct PlayState {
     /// A song that finishes loading starts only if this still holds, so Pause
     /// during a slow lookup (from the lock screen or a headset) isn't lost.
     wants_playing: bool,
+    /// When the current song stopped because the provider refuses this network (unix ms).
+    blocked_at: Option<u64>,
     /// The song followed the one before; the listener didn't just choose it.
     by_itself: bool,
     /// The filters the player was given last.
@@ -296,6 +298,7 @@ impl Engine {
                     paused_at: Request::default(),
                     wants_playing: false,
                     by_itself: false,
+                    blocked_at: None,
                 }),
                 session: Mutex::new(()),
                 pref: Mutex::new(AudioPreference::default()),
@@ -459,6 +462,9 @@ impl Engine {
         let decision = self.decide(|q, p| {
             let failed =
                 p.state == PlaybackState::Error && q.current().is_some_and(|e| e.id == entry);
+            if failed {
+                self.inner.registry.hint(NetworkHint::AskAgain);
+            }
             let start_ms = match p.resume_at {
                 Some(at) if failed && start_ms == 0 => at,
                 _ => start_ms,
@@ -598,6 +604,13 @@ impl Engine {
         let stream = match self.inner.registry.resolve(id, &pref).await {
             // Playing isn't a missing feature: something that finds songs is out of order.
             Err(Error::Unsupported { operation }) => Err(Error::internal(operation)),
+            // The network is refused, but the song is still here from last time.
+            Err(e @ Error::BlockedByProvider { .. }) if self.has(Feature::BlockedNetworks) => {
+                match self.inner.media.complete_copy(id).await {
+                    Some(path) => return Ok(Prepared::Saved(path)),
+                    None => Err(e),
+                }
+            }
             other => other,
         }?;
         if !media::Media::wants(&stream) {
@@ -780,6 +793,9 @@ impl Engine {
     pub fn resume(&self) {
         self.end_old_moment();
         let decision = self.decide(|q, p| {
+            if p.state == PlaybackState::Error {
+                self.inner.registry.hint(NetworkHint::AskAgain);
+            }
             p.wants_playing = true;
             p.by_itself = false;
             p.paused_at = Request::default();
@@ -1467,7 +1483,14 @@ pub const RESOLVE_RETRY_DELAY: std::time::Duration = std::time::Duration::from_m
 /// Failures that often clear on their own within seconds. A rate limit doesn't: asking
 /// again too soon makes it longer.
 fn worth_retrying(e: &Error) -> bool {
-    matches!(e, Error::Network { .. } | Error::BlockedByProvider { .. })
+    // One with a time was refused more than once already.
+    matches!(
+        e,
+        Error::Network { .. }
+            | Error::BlockedByProvider {
+                retry_after_ms: None
+            }
+    )
 }
 
 /// What a player failure means to the listener.

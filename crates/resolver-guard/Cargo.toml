@@ -1,0 +1,17 @@
+[package]
+name = "resolver-guard"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Goes easy on a provider that refuses this network, and can use mobile data instead"
+
+[dependencies]
+music-core.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 
 import '../platform/audio_focus.dart';
 import '../platform/beep_player.dart';
+import '../platform/blocked_networks.dart';
 import '../diagnostics/diagnostics.dart';
 import '../diagnostics/wording.dart';
 import '../platform/phone_volume.dart';
@@ -36,6 +37,7 @@ class EngineAppApi implements AppApi {
     int Function()? now,
     this.pickFolder,
     this.openSetting,
+    this.blockedNetworks,
     this.searchPause = const Duration(milliseconds: 400),
     this.crashEntries,
     this.exportText,
@@ -66,6 +68,9 @@ class EngineAppApi implements AppApi {
   /// Opens one of the phone's settings pages for the app (`localFiles`,
   /// `notifications`, `batteryOptimisation`). Returns false if it can't.
   final Future<bool> Function(String setting)? openSetting;
+
+  /// What to do on a network YouTube refuses. Null where songs don't come that way.
+  final BlockedNetworks? blockedNetworks;
 
   /// How long typing must pause before a search goes out. The UI sends a search
   /// on every keystroke; without this pause, "gods plan" would ask YouTube nine
@@ -286,6 +291,7 @@ class EngineAppApi implements AppApi {
       publishFeatures();
       reporter?.start(reporting: has('diagnostics'));
       playbackModesValue.set(_modes(equalizer: has('equalizer')));
+      if (has('blocked_networks')) blockedNetworks?.start();
     } on Object catch (e) {
       noticeWarning('Couldn\'t load saved settings: $e');
     }
@@ -2222,6 +2228,10 @@ class EngineAppApi implements AppApi {
   get diagnostics => diagnosticsValue;
 
   @override
+  late final Read<AvailabilityResult<BlockedNetwork>> blockedNetwork =
+      blockedNetworks?.state ??
+      Value<AvailabilityResult<BlockedNetwork>>(const Unsupported());
+  @override
   late final Read<PlaybackTrouble?> playbackTrouble =
       reporter?.trouble ?? fixed(null);
   @override
@@ -2288,6 +2298,7 @@ class EngineAppApi implements AppApi {
     if (state == connectivityValue.current.state) return;
     connectivityValue.set((state: state, lastChange: _now()));
   }
+
   static const noLyrics = (
     plain: null,
     lines: <LyricLine>[],

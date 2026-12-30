@@ -13,7 +13,11 @@ class NewPipeResolver {
   /// Registers with the engine. Safe to call again after a hot restart.
   static Future<void> attach() async {
     if (!Platform.isAndroid) return;
-    await setHostResolver(version: await version(), callback: resolve);
+    await setHostResolver(
+      version: await version(),
+      callback: resolve,
+      fetch: fetchOverMobile,
+    );
   }
 
   /// The version is only for reports. Not knowing it mustn't keep the resolver from the
@@ -34,6 +38,7 @@ class NewPipeResolver {
         'id': req.localId,
         'codecs': [for (final c in req.preferredCodecs) c.name],
         'maxKbps': req.maxBitrateKbps,
+        'overMobile': req.overMobile,
       });
       return replyFromMap(reply);
     } on PlatformException catch (e) {
@@ -41,6 +46,35 @@ class NewPipeResolver {
     } on MissingPluginException {
       return failed(HostFailureDto.other, 'NewPipe channel missing');
     }
+  }
+}
+
+/// Bytes of a stream that was looked up over mobile data.
+Future<HostFetchReplyDto> fetchOverMobile(HostFetchRequestDto req) async {
+  HostFetchReplyDto failed(HostFailureDto f, String message) =>
+      HostFetchReplyDto.failed(failure: f, message: message);
+  try {
+    final m = await NewPipeResolver.channel.invokeMapMethod<String, Object?>(
+      'fetchOverMobile',
+      {
+        'url': req.url,
+        'headers': {for (final (name, value) in req.headers) name: value},
+        'start': req.start,
+        'end': req.end,
+      },
+    );
+    final bytes = m?['bytes'];
+    if (m?['ok'] == true && bytes is Uint8List) {
+      return HostFetchReplyDto.ok(bytes);
+    }
+    return failed(
+      _failures[m?['failure']] ?? HostFailureDto.other,
+      (m?['message'] as String?) ?? '',
+    );
+  } on PlatformException catch (e) {
+    return failed(HostFailureDto.other, 'platform: ${e.code}');
+  } on MissingPluginException {
+    return failed(HostFailureDto.other, 'NewPipe channel missing');
   }
 }
 

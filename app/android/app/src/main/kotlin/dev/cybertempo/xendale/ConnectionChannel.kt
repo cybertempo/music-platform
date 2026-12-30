@@ -31,7 +31,7 @@ object ConnectionChannel {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "current" -> result.success(
-                    describe(manager.getNetworkCapabilities(manager.activeNetwork)),
+                    manager.activeNetwork.let { describe(it, manager.getNetworkCapabilities(it)) },
                 )
                 else -> result.notImplemented()
             }
@@ -54,9 +54,9 @@ object ConnectionChannel {
         // About the network apps use by default. It is only lost when no other takes over.
         val listener = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) =
-                tell(describe(c))
+                tell(describe(network, c))
 
-            override fun onLost(network: Network) = tell(describe(null))
+            override fun onLost(network: Network) = tell(describe(null, null))
         }
         try {
             manager.registerDefaultNetworkCallback(listener, main)
@@ -67,8 +67,13 @@ object ConnectionChannel {
         }
     }
 
-    private fun describe(c: NetworkCapabilities?): Map<String, Any> {
-        if (c == null) return mapOf("online" to false, "kind" to "none")
+    /**
+     * "id" tells one Wi-Fi from the next. It is a number Android makes up for each
+     * connection, and says nothing about the network.
+     */
+    private fun describe(network: Network?, c: NetworkCapabilities?): Map<String, Any> {
+        val id = network?.networkHandle?.toString().orEmpty()
+        if (c == null) return mapOf("online" to false, "kind" to "none", "id" to id)
         val kinds = KINDS.filter { c.hasTransport(it.first) }.map { it.second }
         // A VPN takes over the kinds of the network it runs on, so one that is alone has
         // none: the tunnel is up, but nothing carries it.
@@ -78,7 +83,12 @@ object ConnectionChannel {
             kinds.isEmpty() -> "other"
             else -> kinds.joinToString(" + ")
         }
-        return mapOf("online" to online, "kind" to name, "limited" to isLimited(c))
+        return mapOf(
+            "online" to online,
+            "kind" to name,
+            "limited" to isLimited(c),
+            "id" to id,
+        )
     }
 
     private fun isLimited(c: NetworkCapabilities): Boolean =

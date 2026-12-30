@@ -50,6 +50,6 @@ pub use player::{PlaybackState, PlayerCommand, PlayerErrorKind, PlayerEvent, Pla
 pub use playlist::{PlaylistEntry, PlaylistProvider, TrackQuery};
 pub use source::{MusicSource, SourceCapabilities};
 pub use stream::{
-    AudioCodec, AudioPreference, Container, FetchStrategy, ResolvedStream, StreamLocation,
-    StreamResolver,
+    AudioCodec, AudioPreference, Container, FetchStrategy, NetworkHint, ResolvedStream,
+    StreamLocation, StreamResolver,
 };

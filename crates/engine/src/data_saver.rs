@@ -144,6 +144,11 @@ impl Engine {
     /// The quality to stream in now. Saving a song doesn't use this.
     pub(crate) fn streaming_preference(&self) -> AudioPreference {
         let mut pref = lock(&self.inner.pref).clone();
+        pref.listening = true;
+        // A song can come over mobile data while the device itself is on Wi-Fi.
+        if self.data_saver().mode != DataSaverMode::Off {
+            pref.mobile_max_kbps = Some(SAVER_MAX_KBPS);
+        }
         if self.data_saver().active {
             let cap = pref.max_bitrate_kbps.unwrap_or(SAVER_MAX_KBPS);
             pref.max_bitrate_kbps = Some(cap.min(SAVER_MAX_KBPS));

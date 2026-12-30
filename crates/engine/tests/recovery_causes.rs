@@ -114,6 +114,7 @@ impl Rig {
         self.engine.set_connection(Connection {
             online,
             kind: kind.into(),
+            ..Default::default()
         });
     }
 

@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
-use music_core::{DeviceId, Feature, HostEnv, Os, PlayerReport};
+use music_core::{DeviceId, Feature, HostEnv, Os, PlayerReport, StreamResolver};
 use music_engine::bus::Received;
 use music_engine::{
     EndBehaviour, Engine, EntryOrigin, PlayerCommands, Registry, RepeatMode, runtime,
@@ -32,9 +32,13 @@ fn registry(env: &HostEnv) -> Registry {
     // NewPipe runs in the host app (Android). Off Android nothing attaches to it,
     // so it reports Unsupported and the next resolver is tried.
     if reg.has(Feature::NewPipe) {
-        reg = add(reg, |r| {
-            r.with_resolver(Arc::new(super::host::newpipe_resolver()))
-        });
+        let newpipe = super::host::newpipe_resolver();
+        let resolver: Arc<dyn StreamResolver> = if reg.has(Feature::BlockedNetworks) {
+            Arc::new(super::blocked::guard(newpipe))
+        } else {
+            Arc::new(newpipe)
+        };
+        reg = add(reg, |r| r.with_resolver(resolver));
     }
     // YouTube Music catalogue (search, albums, artists, radio, lyrics). Audio for
     // its tracks comes from the newpipe or ytdlp resolvers.
@@ -98,6 +102,7 @@ pub fn start_engine(config: EngineConfig) -> Result<(), BridgeError> {
     let (reg, local) = crate::plugins::registry(&env, registry(&env));
     let config_dirs = super::local::Dirs::of(&env);
     let (engine, cmds) = Engine::new(env, reg);
+    super::blocked::restore(&engine);
     if ENGINE.set(engine).is_ok() {
         forward_player_commands(cmds);
         if let Some(local) = local {

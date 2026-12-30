@@ -3,7 +3,8 @@
 //! `newpipe` resolver calls it. Until then that resolver reports `Unsupported`
 //! and the engine tries the next one.
 
-use std::sync::{Arc, LazyLock};
+use std::future::Future;
+use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 
 use flutter_rust_bridge::DartFnFuture;
@@ -11,6 +12,7 @@ use music_core::{
     AudioCodec, AudioPreference, Container, Error, FetchStrategy, ResolvedStream, Result, SourceId,
     TrackId, UnavailableReason,
 };
+use resolver_guard::MobileData;
 use resolver_host::{HostBridge, HostResolver, HostSlot};
 
 /// Filled by `set_host_resolver`, read at resolve time.
@@ -58,6 +60,26 @@ pub struct HostResolveRequestDto {
     /// In order of preference.
     pub preferred_codecs: Vec<HostCodecDto>,
     pub max_bitrate_kbps: Option<u32>,
+    /// Over the phone's mobile data, although it is on another network.
+    pub over_mobile: bool,
+}
+
+/// Bytes `start..=end` of a stream that was looked up over mobile data.
+#[derive(Debug, Clone)]
+pub struct HostFetchRequestDto {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub start: i64,
+    pub end: i64,
+}
+
+#[derive(Debug, Clone)]
+pub enum HostFetchReplyDto {
+    Ok(Vec<u8>),
+    Failed {
+        failure: HostFailureDto,
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -112,21 +134,88 @@ pub enum HostResolveReplyDto {
 type Callback =
     Arc<dyn Fn(HostResolveRequestDto) -> DartFnFuture<HostResolveReplyDto> + Send + Sync>;
 
+type FetchCallback =
+    Arc<dyn Fn(HostFetchRequestDto) -> DartFnFuture<HostFetchReplyDto> + Send + Sync>;
+
+/// How the app looks songs up and fetches them over mobile data, once it said so.
+static MOBILE: RwLock<Option<(Arc<DartBridge>, FetchCallback)>> = RwLock::new(None);
+
+/// Waking mobile data takes a few seconds on top of the lookup.
+const MOBILE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The phone's mobile data, for `resolver-guard`.
+pub(crate) struct HostMobileData;
+
+impl HostMobileData {
+    fn host() -> Result<(Arc<DartBridge>, FetchCallback)> {
+        let host = MOBILE.read().unwrap_or_else(|e| e.into_inner());
+        host.clone()
+            .ok_or_else(|| Error::unsupported("mobile data"))
+    }
+}
+
+async fn in_time<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::time::timeout(MOBILE_TIMEOUT, work)
+        .await
+        .map_err(|_| Error::Network {
+            message: "mobile data took too long".into(),
+        })?
+}
+
+#[async_trait::async_trait]
+impl MobileData for HostMobileData {
+    async fn resolve(&self, track: &TrackId, pref: &AudioPreference) -> Result<ResolvedStream> {
+        let (bridge, _) = Self::host()?;
+        in_time(bridge.look_up(track, pref, true)).await
+    }
+
+    async fn fetch(&self, stream: &ResolvedStream, start: u64, end: u64) -> Result<Vec<u8>> {
+        let (_, fetch) = Self::host()?;
+        let request = HostFetchRequestDto {
+            url: stream.url.clone(),
+            headers: stream.headers.clone(),
+            start: start as i64,
+            end: end as i64,
+        };
+        in_time(async {
+            match fetch(request).await {
+                HostFetchReplyDto::Ok(bytes) => Ok(bytes),
+                HostFetchReplyDto::Failed { failure, message } => {
+                    Err(failure_to_error(failure, message, None, "mobile data"))
+                }
+            }
+        })
+        .await
+    }
+}
+
 struct DartBridge {
     callback: Callback,
     version: String,
 }
 
-#[async_trait::async_trait]
-impl HostBridge for DartBridge {
-    async fn resolve(&self, track: &TrackId, pref: &AudioPreference) -> Result<ResolvedStream> {
+impl DartBridge {
+    async fn look_up(
+        &self,
+        track: &TrackId,
+        pref: &AudioPreference,
+        over_mobile: bool,
+    ) -> Result<ResolvedStream> {
         let req = HostResolveRequestDto {
             source: track.source().as_str().to_owned(),
             local_id: track.local().to_owned(),
             preferred_codecs: pref.codecs.iter().map(|c| codec_dto(*c)).collect(),
             max_bitrate_kbps: pref.max_bitrate_kbps,
+            over_mobile,
         };
         reply_to_stream((self.callback)(req).await, &self.version)
+    }
+}
+
+#[async_trait::async_trait]
+impl HostBridge for DartBridge {
+    async fn resolve(&self, track: &TrackId, pref: &AudioPreference) -> Result<ResolvedStream> {
+        self.look_up(track, pref, false).await
     }
     fn version(&self) -> Option<String> {
         Some(self.version.clone())
@@ -135,23 +224,28 @@ impl HostBridge for DartBridge {
 
 /// Registers the app's resolver. A later call replaces it (a hot restart, or a
 /// newer extractor after an update). `version` is shown in settings and reports.
+/// `fetch` downloads what `callback` found over mobile data.
 pub fn set_host_resolver(
     version: String,
     callback: impl Fn(HostResolveRequestDto) -> DartFnFuture<HostResolveReplyDto>
     + Send
     + Sync
     + 'static,
+    fetch: impl Fn(HostFetchRequestDto) -> DartFnFuture<HostFetchReplyDto> + Send + Sync + 'static,
 ) {
-    SLOT.attach(Arc::new(DartBridge {
+    let bridge = Arc::new(DartBridge {
         callback: Arc::new(callback),
         version,
-    }));
+    });
+    SLOT.attach(bridge.clone());
+    *MOBILE.write().unwrap_or_else(|e| e.into_inner()) = Some((bridge, Arc::new(fetch)));
 }
 
 /// Unregisters it; YouTube then falls back to other resolvers or saved copies.
 #[flutter_rust_bridge::frb(sync)]
 pub fn clear_host_resolver() {
     SLOT.detach();
+    *MOBILE.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 fn codec_dto(c: AudioCodec) -> HostCodecDto {

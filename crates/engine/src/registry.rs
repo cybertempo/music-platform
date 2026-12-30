@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use music_core::{
-    AudioFilter, AudioPreference, Availability, Error, Feature, Features, MusicSource,
+    AudioFilter, AudioPreference, Availability, Error, Feature, Features, MusicSource, NetworkHint,
     PlaylistProvider, ResolvedStream, Result, SourceId, StreamResolver, TrackId,
 };
 use music_diagnostics::Diagnostics;
@@ -116,6 +116,31 @@ impl Registry {
             }
         }
         Err(last.unwrap_or_else(|| Error::unsupported(format!("no resolver for {track}"))))
+    }
+
+    /// Bytes of a stream only its resolver can fetch ([`FetchStrategy::Resolver`]).
+    ///
+    /// [`FetchStrategy::Resolver`]: music_core::FetchStrategy::Resolver
+    pub(crate) async fn fetch(
+        &self,
+        track: &TrackId,
+        stream: &ResolvedStream,
+        start: u64,
+        end: u64,
+    ) -> Result<Vec<u8>> {
+        for r in self.resolvers.iter().filter(|r| r.handles(track)) {
+            match r.fetch(stream, start, end).await {
+                Err(Error::Unsupported { .. }) => {}
+                answer => return answer,
+            }
+        }
+        Err(Error::unsupported("fetching this stream"))
+    }
+
+    pub(crate) fn hint(&self, hint: NetworkHint<'_>) {
+        for r in &self.resolvers {
+            r.hint(hint);
+        }
     }
 
     pub(crate) async fn warm_up_resolvers(&self) {

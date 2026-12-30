@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.17, 2026-12-30. Changes to this file go through a pull request and bump the version.
+Status: draft v0.18, 2026-12-30. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -69,7 +69,8 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | Stream | Contents |
 | --- | --- |
 | `playback` | status (idle, loading, buffering, playing, paused, ended, error), current entry ID, track, position ms + sampled-at time, duration ms, volume (0–100, app volume only), output route name, error code |
-| `playbackTrouble` | the song that broke and what the app is doing about it, or null: state (reconnecting, waiting for a connection, waiting for the provider, failed), attempt of attempts, next try at, error code, title and detail ready to show, actions that help (retry, skip, rescan, details), report ID |
+| `playbackTrouble` | the song that broke and what the app is doing about it, or null: state (reconnecting, waiting for a connection, waiting for the provider, failed), attempt of attempts, next try at, error code, title and detail ready to show, actions that help (retry, skip, rescan, details, open in YouTube), report ID |
+| `blockedNetwork` | what happens on a Wi-Fi YouTube refuses: when it is asked again (or null), whether the listener allows mobile data for songs meanwhile (off at first), and whether that is in use now. Unsupported on computers |
 | `queue` | revision, entries (entry ID, track, origin: manual, radio, linked, fallback; pinned flag; recommendation reason if any: reason code, short text, source, algorithm version), current index, repeat (off, one, all, count N), shuffle (off, tracks, albums), end behaviour (stop, continue radio, play fallback playlist + its playlist ID), temporary flag (true while "Play temporarily" holds the previous queue), point (the entry the queue stops after or loops up to, if any), linked playlists that play after it, in order (link ID, playlist ID, title, artwork, track count if known) |
 | `outputs` | available outputs (ID, name, kind: speaker, headphones, Bluetooth, USB, HDMI, cast receiver), selected output, per-output EQ profile name |
 | `playbackModes` | crossfade seconds (0 = off), gapless same-album on/off, loudness normalisation on/off, hold-to-preview available, and per effect (crossfade, Lift, Pulse, EQ, normalisation) whether this backend and output support it, with a reason when not (M4 effects: `unsupported` until M4) |
@@ -204,7 +205,7 @@ work for any song shown, played or not; in an empty queue the first added song w
 | Playback modes | `setCrossfade(seconds)` (M4), `setGapless(on)`, `setNormalisation(on)`, `startHoldPreview(trackId)` / `endHoldPreview` (M4) |
 | Search | `search(query, kind)`, `loadMore(target)`, `openLink(text)`, `clearRecentSearches`, `removeRecentSearch(query)` |
 | Browse | `loadHome`, `refreshHome`, `loadExplore(section)`, `openArtist(artistId)`, `openAlbum(albumId)`, `openPlaylist(playlistId)`, `openTrackDetails(trackId)` |
-| Track | `chooseVersion(trackId, versionTrackId)`, `correctIdentity(trackId, recordingId)`, `setTrim(trackId, startMs?, endMs?)` (M2b), `clearTrim(trackId)` (M2b), `shareLink(trackId)` (returns the public provider page link, never a stream link) |
+| Track | `chooseVersion(trackId, versionTrackId)`, `correctIdentity(trackId, recordingId)`, `setTrim(trackId, startMs?, endMs?)` (M2b), `clearTrim(trackId)` (M2b), `shareLink(trackId)` (returns the public provider page link, never a stream link), `openInYouTube(trackId)` (the listener picks the app) |
 | Playlists | `createPlaylist(name, folderId?)`, `renamePlaylist(id, name)`, `setPlaylistDescription(id, text)`, `deletePlaylist(id)` (with Undo notice), `addToPlaylist(id, trackIds, expectedRevision)`, `removeFromPlaylist(id, entryIds, expectedRevision)`, `movePlaylistEntry(id, entryId, toIndex, expectedRevision)`, `duplicatePlaylist(id)` (an online one becomes an editable copy), `addPlaylistToLibrary(playlistId)` and `removePlaylistFromLibrary(playlistId)` (keep an online playlist; `savePlaylist` downloads) |
 | Folders and tags (M2a) | `createFolder(name, parentId?)`, `renameFolder(folderId, name)`, `deleteFolder(folderId)` (playlists move up), `moveToFolder(playlistId or folderId, folderId?)`, `createTag(name)`, `renameTag(tagId, name)`, `deleteTag(tagId)`, `tag(trackIds, tagId)`, `untag(trackIds, tagId)` |
 | Listen Later (M2a) | `addToListenLater(trackIds)`, `removeFromListenLater(trackIds)` |
@@ -232,7 +233,7 @@ work for any song shown, played or not; in an empty queue the first added song w
 | Notices | `undo(noticeId)`, `dismiss(noticeId)` |
 | Scrobbling (M2b) | `connectScrobbler(service)` (shell opens the browser sign-in), `disconnectScrobbler(service)`, `setScrobbling(service, on)` |
 | Devices (M5) | `startPairing`, `confirmPairing(code)`, `revokeDevice(deviceId)`, `controlDevice(deviceId or this)`, `handoff(deviceId)`, `castTo(receiverId)`, `stopCasting` |
-| Settings | `setScriptDisplay(mode)`, `setTranslationLanguage(code)`, `setCrashReports(on)`, `setAppLanguage(code)`, `setFeature(id, on)`, `setPluginEnabled(moduleId, on)`, `setUpdateChannel(beta, stable)`, `checkForUpdate`, `openUpdate`, `updateHelpers` (desktop), `openSystemSetting(batteryOptimisation, notifications, localFiles)` |
+| Settings | `setScriptDisplay(mode)`, `setTranslationLanguage(code)`, `setCrashReports(on)`, `setAppLanguage(code)`, `setFeature(id, on)`, `setPluginEnabled(moduleId, on)`, `setUpdateChannel(beta, stable)`, `checkForUpdate`, `openUpdate`, `updateHelpers` (desktop), `openSystemSetting(batteryOptimisation, notifications, localFiles)`, `setMobileDataWhenBlocked(on)` |
 | Backup (M2b) | `exportBackup()` (shell opens the save dialog), `restoreBackup()` (shell opens the picker; server passwords are asked again, never copied) |
 | Diagnostics | `runDiagnostics` (send it when the page opens), `exportDiagnostics()` (redacted; copied on a phone, saved on a computer), `copyReport(reportId?)`, `exportReport(reportId?, text or json)` (shell opens the save dialog), `clearReports`, `setReportLimit(bytes)` |
 | Window (desktop) | `setWindowMode(normal, compact, alwaysOnTop)` |
@@ -378,6 +379,7 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Sync status and history sync | M5 | `sync` | `setHistorySync` |
 | Diagnostics with redacted export | M2b | `diagnostics`, `reports` | Diagnostics |
 | Recovery of a song that broke, by cause | M2b | `playbackTrouble`, `connectivity` | `resume` (try now), `next`, `rescanLocalFolder` |
+| Playing on a Wi-Fi that YouTube refuses | M2b | `blockedNetwork`, `playbackTrouble` | `setMobileDataWhenBlocked`, `openInYouTube` |
 | Discord status (desktop) | later | `settings` | added with its row update |
 | Customizable bottom bar | later | `uiPrefs` | UI prefs (UI-only) |
 | Synchronized rooms, optional hub | later | reserved: `rooms`, `servers` kind hub | added before its milestone |
