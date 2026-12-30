@@ -83,6 +83,9 @@ enum SecondLine { none, romanized, translation }
 
 abstract interface class ArtworkHandle {}
 
+/// A song the app never picks by itself.
+typedef BannedSong = ({TrackView track, String blockId, int bannedAt});
+
 typedef TrackView = ({
   String trackId,
   String title,
@@ -881,6 +884,10 @@ abstract interface class AppApi {
     AvailabilityResult<List<({String blockId, String target, int createdAt})>>
   >
   get blocks;
+
+  /// The songs the listener banned, newest first, with what a list shows of them.
+  /// `unblock(blockId)` takes a song off it.
+  Read<List<BannedSong>> get bannedSongs;
   Read<
     AvailabilityResult<
       List<
@@ -1661,7 +1668,7 @@ abstract interface class Commands {
   Future<Reply> like({required String commandId, required String trackId});
   Future<Reply> unlike({required String commandId, required String trackId});
 
-  /// The song stops being suggested and its artists are suggested less. Takes back a like.
+  /// Less like this: the song and its artists are suggested less often. Takes back a like.
   Future<Reply> dislike({required String commandId, required String trackId});
   Future<Reply> undislike({required String commandId, required String trackId});
   Future<Reply> likeAspect({
@@ -1675,6 +1682,9 @@ abstract interface class Commands {
     required String commandId,
     required String artistId,
   });
+
+  /// Ban: the app never picks the song, in any version, until `unblock`. Its artists are
+  /// not affected, and the listener can still play it.
   Future<Reply> blockTrack({
     required String commandId,
     required String trackId,

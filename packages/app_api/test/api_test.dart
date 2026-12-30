@@ -547,8 +547,17 @@ void main() {
       expect(blocked(), isEmpty);
       await f.commands.blockTrack(commandId: '2', trackId: t.trackId);
       expect(blocked(), [t.trackId]);
+      final banned = f.bannedSongs.current.single;
+      expect(banned.track.title, t.title);
+      expect(banned.blockId, 'block-${t.trackId}');
+      final rows = f.home.current.where((s) => s.shelfId != 'me:liked');
+      expect(
+        rows.expand((s) => s.items).any((i) => i.track?.trackId == t.trackId),
+        isFalse,
+      );
       await f.commands.unblock(commandId: '3', blockId: 'block-${t.trackId}');
       expect(blocked(), isEmpty);
+      expect(f.bannedSongs.current, isEmpty);
     },
   );
 

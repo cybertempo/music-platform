@@ -4,7 +4,7 @@ The UI is a separate, swappable package. This file is the only thing it may rely
 Whoever builds the UI (Codex or anyone else) builds against this contract and nothing else.
 The engine side (Rust core, bridge, player backend) implements it.
 
-Status: draft v0.15, 2026-12-30. Changes to this file go through a pull request and bump the version.
+Status: draft v0.16, 2026-12-30. Changes to this file go through a pull request and bump the version.
 
 **Rule: no feature without a row.** Every user-facing feature has a row in the [Feature map](#feature-map)
 naming its milestone, its streams and its commands. Nothing is built, on the UI side or the engine side,
@@ -101,6 +101,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | Stream | Contents |
 | --- | --- |
 | `dislikedTracks` | track IDs the listener disliked |
+| `bannedSongs` | the songs the listener banned, newest first: track, block ID (for `unblock`), banned at. A song whose details can't be loaded is listed with a stand-in title, so it can still be unbanned |
 | `library` | playlists, folders (ID, name, parent, children), Listen Later, tags (ID, name, count), liked songs, local files, server libraries |
 | `history` | paged listening log: event ID, track, played at, played ms, manual or automatic, device; not written in private mode or while a moment is on (M1) |
 | `localFolders` | folders added by the user: folder ID, display label, track count, last scan, scanning flag + progress, errors (M1) |
@@ -258,11 +259,16 @@ before its turn a playlist's songs join `entries` (origin `manual`) and it leave
 loaded, for example offline, stays linked and is tried again; one that is empty or gone is dropped with a notice.
 `clearQueue` drops the links too.
 
-**Dislike.** The song is never suggested again and its artists are suggested less. `blockTrack` ("Don't recommend") only
-does the first. Both take upcoming suggestions of the song out of the queue; songs the listener queued stay. A like takes
-back a dislike and the other way round. While a moment is on, a dislike counts only in that moment: `dislikedTracks` holds
-the song until the moment ends or another starts, its artists aren't affected, and a like stays. Likes and `blockTrack`
-count for good, also in a moment.
+**Dislike and Ban.** *Dislike* (`dislike`) means "less like this": the song stays out of the suggestions for a week, after
+that it can come up about one day in five, and other songs by its artists come up less often. *Ban* (`blockTrack`, in the
+app "Ban", "Unban" and "Banned songs") means never: the app doesn't pick the song by itself anywhere (radio, the fallback
+playlist, Home, moments) until `unblock`, and its artists aren't affected. Both also cover other uploads and versions of the
+song that the engine recognises by recording code, or by title and artist; banning a remix or live take covers only that
+take, and a song the listener likes is never left out for resembling another. Both take the song out of the upcoming
+suggestions and the Home picks at once. What the listener plays or queues, their playlists and "Liked songs" aren't
+filtered. A like takes back a dislike and the other way round, but not a ban. While a moment is on, a dislike counts only
+in that moment, for as long as it lasts: `dislikedTracks` holds the song until the moment ends or another starts, its
+artists aren't affected, and a like stays. Likes and bans count for good, also in a moment.
 
 **Moment and the queue.** A moment plays from a queue of its own, with repeat and shuffle off. The first pick, or the
 start of a typed moment, sets the listener's queue aside, and songs added while waiting for that pick play after it. When
@@ -352,7 +358,7 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | First-launch setup (languages, artists) and picks on home | M2b | `taste`, `home` | Taste, `setMixRatio` |
 | Moment mode (typed or from picked songs) | M3 | `moment`, `home` (`me:moment` in place of `me:mix`), `queue` (reason `moment`) | Moment mode |
 | Recommender reasons and controls | M3 | `queue` (reasons), `recommendation`, `feedbackLog` | Recommendations, Feedback |
-| Blocks (automatic suggestions only) | M3 | `blocks` | `blockArtist`, `blockTrack`, `unblock` |
+| Blocks (automatic suggestions only) | M3 | `blocks`, `bannedSongs` (M1) | `blockArtist`, `blockTrack`, `unblock` |
 | Passage marks (pulse regions, favourites) | M3 | `passages`, `waveform`, `waveformDetail` | Passages |
 | Other history importers (Spotify, Apple, Last.fm) | M3 | `historyImports` | `startHistoryImport` |
 | Crossfade | M4 | `playbackModes` | `setCrossfade` |

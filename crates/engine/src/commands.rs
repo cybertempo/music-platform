@@ -454,9 +454,18 @@ impl Engine {
             }
         }
         done.sort_by_key(|(i, ..)| *i);
+        let blocked = self.blocked();
         for (_, source, result) in done {
             match result {
-                Ok(shelves) => {
+                Ok(mut shelves) => {
+                    for s in &mut shelves {
+                        s.items.retain(|i| match i {
+                            SearchItem::Track(t) => !blocked.blocks(t),
+                            SearchItem::Artist(a) => !blocked.blocks_artist(&a.id),
+                            _ => true,
+                        });
+                    }
+                    shelves.retain(|s| !s.items.is_empty());
                     let tracks: Vec<Track> = shelves
                         .iter()
                         .flat_map(|s| s.items.iter())
@@ -475,7 +484,8 @@ impl Engine {
         (rows, failures)
     }
 
-    /// Most recent first, each song once.
+    /// Most recent first, each song once. Without the blocked ones: choosing a song here
+    /// plays the row, and that must not bring them up.
     fn recently_played(&self) -> Vec<Track> {
         let history = match self.inner.library.history(None, 200) {
             Ok(h) => h,
@@ -484,11 +494,13 @@ impl Engine {
                 return Vec::new();
             }
         };
+        let blocked = self.banned();
         let mut seen = std::collections::HashSet::new();
         history
             .into_iter()
             .filter(|h| seen.insert(h.event.track.clone()))
             .filter_map(|h| self.inner.library.track(&h.event.track).ok().flatten())
+            .filter(|t| !blocked.blocks(t))
             .take(PERSONAL_SHELF_LEN)
             .collect()
     }

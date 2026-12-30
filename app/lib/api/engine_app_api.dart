@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:app_api/app_api.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../platform/beep_player.dart';
 import '../platform/crash_log.dart';
@@ -101,11 +102,13 @@ class EngineAppApi implements AppApi {
   /// Called after a list was replaced.
   void _forgetTracks() {
     // Not on every call: this looks at all of them.
-    final lists = liked.length + saved.length + localTrackIds.length;
+    final lists =
+        liked.length + saved.length + blocked.length + localTrackIds.length;
     if (tracks.length < lists + searchTrackIds.length + 2 * spareTracks) return;
     final shown = {
       ...liked,
       ...saved,
+      ...blocked.keys,
       ...localTrackIds,
       ...searchTrackIds,
       for (final e in queueDto?.entries ?? const <QueueEntryDto>[]) e.track.id,
@@ -227,7 +230,7 @@ class EngineAppApi implements AppApi {
     _restoreVolume(settingsRead: settingsRead);
     _readPosition(); // Play goes on from where the last session was.
     refreshQueue();
-    unawaited(loadTrackDetails([...liked, ...saved]));
+    unawaited(loadTrackDetails([...liked, ...saved, ...blocked.keys]));
     unawaited(
       playlists.start().catchError(
         (Object e) => noticeWarning('Couldn\'t load your playlists: $e'),
@@ -447,6 +450,7 @@ class EngineAppApi implements AppApi {
     publishLibrary();
     publishSearch(searchValue.current);
     momentMode.refresh();
+    _publishBanned();
     _republishPages();
   }
 
@@ -1216,16 +1220,76 @@ class EngineAppApi implements AppApi {
   >
   get blocks => blocksValue;
 
-  void publishBlocks() => blocksValue.set(
-    Supported([
-      for (final e in blocked.entries)
+  void publishBlocks() {
+    blocksValue.set(
+      Supported([
+        for (final e in blocked.entries)
+          (
+            blockId: '${e.value}',
+            target: e.key,
+            createdAt: blockedAt[e.key] ?? 0,
+          ),
+      ]),
+    );
+    _publishBanned();
+  }
+
+  late final bannedValue = Value<List<BannedSong>>(const []);
+  @override
+  Read<List<BannedSong>> get bannedSongs => bannedValue;
+
+  void _publishBanned() {
+    final list = <BannedSong>[
+      for (final MapEntry(key: id, value: blockId) in blocked.entries)
         (
-          blockId: '${e.value}',
-          target: e.key,
-          createdAt: blockedAt[e.key] ?? 0,
+          track: view(tracks[id] ?? _unknownTrack(id)),
+          blockId: '$blockId',
+          bannedAt: blockedAt[id] ?? 0,
         ),
-    ]),
+    ];
+    // Newest first; block IDs count up, for songs banned at the same moment.
+    list.sort((a, b) {
+      final at = b.bannedAt.compareTo(a.bannedAt);
+      return at != 0
+          ? at
+          : blocked[b.track.trackId]! - blocked[a.track.trackId]!;
+    });
+    if (!listEquals(list, bannedValue.current)) {
+      bannedValue.set(List.unmodifiable(list));
+    }
+  }
+
+  /// Stands in until the details arrive, so the song can always be unbanned.
+  static TrackDto _unknownTrack(String id) => TrackDto(
+    id: id,
+    title: 'Song details unavailable',
+    artist: '',
+    artists: const [],
+    source: id.split(':').first,
   );
+
+  /// Takes a song the listener turned down out of the home rows at once. The next load
+  /// leaves out its other versions too. [rows] says which rows it leaves.
+  void takeOffHome(String trackId, bool Function(String shelfId) rows) {
+    bool gone(Shelf s, MediaItem i) =>
+        i.kind == MediaKind.track && i.id == trackId && rows(s.shelfId);
+    if (!homeValue.current.any((s) => s.items.any((i) => gone(s, i)))) return;
+    homeValue.set([
+      for (final s in homeValue.current)
+        if (s.items.isEmpty || !s.items.every((i) => gone(s, i)))
+          (
+            shelfId: s.shelfId,
+            kind: s.kind,
+            title: s.title,
+            items: [
+              for (final i in s.items)
+                if (!gone(s, i)) i,
+            ],
+            loading: s.loading,
+            error: s.error,
+          ),
+    ]);
+  }
 
   // ---- not built yet: empty but valid ------------------------------------------
 

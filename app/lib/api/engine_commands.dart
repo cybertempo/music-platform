@@ -1053,6 +1053,11 @@ class EngineCommands extends UnsupportedCommands {
           // In a moment it counts only there, so the like stays.
           if (!api.momentMode.isOn) api.liked.remove(trackId);
           api.playlists.markDisliked(trackId, true);
+          // What they played or like is their own, and not a suggestion.
+          api.takeOffHome(
+            trackId,
+            (row) => row != 'me:recent' && row != 'me:liked',
+          );
         }),
       );
   @override
@@ -1099,6 +1104,8 @@ class EngineCommands extends UnsupportedCommands {
       () => DateTime.now().millisecondsSinceEpoch,
     );
     api.publishBlocks();
+    api.takeOffHome(trackId, (row) => row != 'me:liked');
+    unawaited(api.loadTrackDetails([trackId]));
   });
   @override
   Future<Reply> unblock({required String commandId, required String blockId}) =>
