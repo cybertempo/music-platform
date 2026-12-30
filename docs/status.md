@@ -67,7 +67,7 @@
 | Loud-volume warning | Released |
 | Hearing check | Released, with known faults: it can close early, and it doesn't stop for calls |
 | [Hearing check that sets the volume first](https://github.com/cybertempo/music-platform/pull/69) | In review |
-| [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) | In review. Planned after 0.1.3. |
+| [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) | Engine ready, for 0.1.4. The screen isn't built yet. |
 | Waves (working name): slowly raises and lowers the music, never above your own volume | Planned. The contract calls it `pulse`. |
 | Matching songs to your step pace | Planned |
 | Interval training | Planned |
@@ -92,6 +92,8 @@
 Not released yet:
 
 - Saved songs as normal files in `Music/Xendale`. Downloads wait for their turn after this.
+- For 0.1.4: Downloads moves into Library and loses its own tab. "Don't recommend" becomes "Ban", with a list of banned songs. "Dislike" becomes "less like this": the song and similar ones come up less often, but can still appear. A banned song is never picked by the app.
+- [Ten-band equalizer](https://github.com/cybertempo/music-platform/pull/68) is merged for 0.1.4, but its screen isn't built yet.
 
 In review, not released:
 
