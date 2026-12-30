@@ -123,8 +123,18 @@ fn open(
 }
 
 async fn setup() -> Setup {
+    setup_with_hook(|| {}).await
+}
+
+async fn setup_with_hook(hook: impl Fn() + Clone + Send + Sync + 'static) -> Setup {
     let app = Router::new()
-        .route("/best", get(|h| serve(BEST, h)))
+        .route(
+            "/best",
+            get(move |h| {
+                hook();
+                serve(BEST, h)
+            }),
+        )
         .route("/small", get(|h| serve(SMALL, h)));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -261,7 +271,7 @@ async fn plays_a_full_cached_copy_without_the_network() {
     let StreamLocation::File { path } = s.location().await else {
         panic!("should play from the cache")
     };
-    assert_eq!(std::fs::metadata(path).unwrap().len(), BEST as u64);
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), BEST as u64);
     assert_eq!(s.streams.asked_for("a").len(), 1);
 }
 
@@ -273,10 +283,37 @@ async fn saves_can_wait_for_wifi_and_stay_best_quality() {
     s.engine.set_on_mobile_data(true);
     assert!(s.engine.may_save_now().is_ok(), "a separate choice");
     let path = s.engine.save(&track("a").id).await.unwrap();
-    assert_eq!(std::fs::metadata(path).unwrap().len(), BEST as u64);
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), BEST as u64);
 
     s.engine.set_wifi_only_saves(true).unwrap();
     assert_eq!(s.engine.may_save_now(), Err(Error::NeedsWifi));
+    s.engine.remember(&[track("b")]);
+    assert_eq!(s.engine.save(&track("a").id).await.unwrap(), path);
+    assert_eq!(s.engine.save(&track("b").id).await, Err(Error::NeedsWifi));
+    assert!(s.streams.asked_for("b").is_empty());
     s.engine.set_on_mobile_data(false);
     assert!(s.engine.may_save_now().is_ok());
+}
+
+#[tokio::test]
+async fn metered_handoff_stops_before_the_next_chunk_and_allows_retry() {
+    let state = Arc::new(Mutex::new((None::<Engine>, 0)));
+    let request = state.clone();
+    let s = setup_with_hook(move || {
+        let mut guard = request.lock().unwrap();
+        guard.1 += 1;
+        if let Some(engine) = guard.0.take() {
+            engine.set_on_mobile_data(true);
+        }
+    })
+    .await;
+    s.engine.remember(&[track("a")]);
+    s.engine.set_wifi_only_saves(true).unwrap();
+    state.lock().unwrap().0 = Some(s.engine.clone());
+    assert_eq!(s.engine.save(&track("a").id).await, Err(Error::NeedsWifi));
+    assert_eq!(state.lock().unwrap().1, 1);
+    assert!(s.engine.saved_tracks().is_empty());
+    s.engine.set_on_mobile_data(false);
+    let path = s.engine.save(&track("a").id).await.unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), BEST as u64);
 }

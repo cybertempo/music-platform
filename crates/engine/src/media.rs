@@ -380,6 +380,7 @@ pub(crate) fn cache_error(e: &CacheError) -> Error {
         CacheError::IdentityChanged => Error::Network {
             message: "the source changed; the download restarts".into(),
         },
+        CacheError::SavePaused => Error::NeedsWifi,
         CacheError::OutOfRange => Error::invalid("read past end of file"),
         CacheError::Io(e) => Error::Io {
             message: e.to_string(),

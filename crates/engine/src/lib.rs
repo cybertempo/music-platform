@@ -643,7 +643,9 @@ impl Engine {
         if !self.has(Feature::Downloads) {
             return Err(Error::unsupported("saving songs"));
         }
+        self.may_save_now()?;
         let track = self.track(id).await?;
+        self.may_save_now()?;
         let pref = lock(&self.inner.pref).clone();
         let stream = self.inner.registry.resolve(id, &pref).await?;
         if !media::Media::wants(&stream) {
@@ -685,7 +687,10 @@ impl Engine {
         asset: &music_cache::Asset,
     ) -> Result<(std::path::PathBuf, u64)> {
         for _ in 0..3 {
-            let cached = asset.save().await.map_err(|e| media::cache_error(&e))?;
+            let cached = asset
+                .save_while(|| self.may_save_now().is_ok())
+                .await
+                .map_err(|e| media::cache_error(&e))?;
             let Some(sha) = asset.sha256().await else {
                 continue; // Found damaged just now.
             };
