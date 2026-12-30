@@ -1130,10 +1130,12 @@ class EngineCommands extends UnsupportedCommands {
       _run(() async {
         await _judge(trackId, () async {
           await _e.like(trackId);
-          api.liked.add(trackId);
+          await api.likeChanged(trackId, on: true);
           api.playlists.markDisliked(trackId, false);
+          // Also gone for other uploads of the recording.
+          api.playlists.loadDisliked();
         });
-        if (!api.liked.contains(trackId)) return;
+        if (!api.isLiked(trackId)) return;
         await _know(trackId);
         api.republishTracks();
       });
@@ -1143,7 +1145,7 @@ class EngineCommands extends UnsupportedCommands {
         () => _judge(trackId, () async {
           await _e.dislike(trackId);
           // In a moment it counts only there, so the like stays.
-          if (!api.momentMode.isOn) api.liked.remove(trackId);
+          if (!api.momentMode.isOn) await api.likeChanged(trackId, on: false);
           api.playlists.markDisliked(trackId, true);
           // What they played or like is their own, and not a suggestion.
           api.takeOffHome(
@@ -1166,8 +1168,8 @@ class EngineCommands extends UnsupportedCommands {
   Future<Reply> unlike({required String commandId, required String trackId}) =>
       _run(
         () => _judge(trackId, () async {
-          _e.unlike(trackId);
-          api.liked.remove(trackId);
+          await _e.unlike(trackId);
+          await api.likeChanged(trackId, on: false);
         }),
       );
 

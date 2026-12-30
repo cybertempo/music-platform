@@ -419,9 +419,19 @@ class FakePort implements EnginePort {
 
   final dislikedIds = <String>[];
   @override
-  Future<void> dislike(String trackId) async => check('dislike $trackId');
+  Future<void> dislike(String trackId) async {
+    check('dislike $trackId');
+    if (savedMoment != null) return; // It counts only there.
+    dislikedIds.add(trackId);
+    _dropLikes(trackId);
+  }
+
   @override
-  void undislike(String trackId) => check('undislike $trackId');
+  void undislike(String trackId) {
+    check('undislike $trackId');
+    dislikedIds.remove(trackId);
+  }
+
   @override
   List<String> dislikedTrackIds() => dislikedIds;
 
@@ -694,10 +704,34 @@ class FakePort implements EnginePort {
   Future<void> like(String trackId) async {
     check('like $trackId');
     if (likeDelay != null) await likeDelay!.future;
+    dislikedIds.remove(trackId);
+    if (!likedIds.any((id) => _same(id, trackId))) likedIds.insert(0, trackId);
+  }
+
+  /// Uploads of one recording, as the engine would recognise them.
+  Set<String> uploads = const {};
+  bool _same(String a, String b) =>
+      a == b || uploads.contains(a) && uploads.contains(b);
+  void _dropLikes(String trackId) =>
+      likedIds.removeWhere((id) => _same(id, trackId));
+
+  Completer<void>? likedDelay;
+  @override
+  Future<List<String>> likedAmong(List<String> trackIds) async {
+    final found = [
+      for (final t in trackIds)
+        if (likedIds.any((id) => _same(id, t))) t,
+    ];
+    await likedDelay?.future;
+    return found;
   }
 
   @override
-  void unlike(String trackId) => check('unlike $trackId');
+  Future<void> unlike(String trackId) async {
+    check('unlike $trackId');
+    _dropLikes(trackId);
+  }
+
   @override
   List<String> likedTrackIds() => likedIds;
   @override
@@ -1270,6 +1304,43 @@ void main() {
     }
     expect(marks(), [false, true, false, false, false]);
     expect(identical(api.artist('ytmusic:UC').current, artist), isTrue);
+  });
+
+  test('a like shows on every upload of the recording', () async {
+    port.uploads = {'ytmusic:a2', 'ytmusic:top'};
+    final c = api.commands;
+    await c.openAlbum(commandId: '1', albumId: 'ytmusic:al');
+    await c.like(commandId: '2', trackId: 'ytmusic:a2');
+    // Opened after the like, so its songs are new.
+    await c.openArtist(commandId: '3', artistId: 'ytmusic:UC');
+    await settle();
+    List<bool> marks() => [
+      api.album('ytmusic:al').current!.tracks[1].liked,
+      api.artist('ytmusic:UC').current!.topTracks.single.liked,
+    ];
+    expect(marks(), [true, true]);
+    expect(api.library.current.likedSongs.single.trackId, 'ytmusic:a2');
+    // Taken back from the other one, and given there.
+    await c.unlike(commandId: '4', trackId: 'ytmusic:top');
+    expect(marks(), [false, false]);
+    expect(api.library.current.likedSongs, isEmpty);
+    await c.like(commandId: '5', trackId: 'ytmusic:top');
+    expect(marks(), [true, true]);
+    expect(api.library.current.likedSongs, hasLength(1));
+  });
+
+  test('an answer from before an unlike does not mark songs', () async {
+    port.uploads = {'ytmusic:a2', 'ytmusic:top'};
+    final c = api.commands;
+    await c.like(commandId: '1', trackId: 'ytmusic:a2');
+    final gate = port.likedDelay = Completer<void>();
+    await c.openArtist(commandId: '2', artistId: 'ytmusic:UC');
+    await settle();
+    port.likedDelay = null;
+    await c.unlike(commandId: '3', trackId: 'ytmusic:a2');
+    gate.complete();
+    await settle();
+    expect(api.artist('ytmusic:UC').current!.topTracks.single.liked, isFalse);
   });
 
   test('a library that could not be opened is reported at start', () async {

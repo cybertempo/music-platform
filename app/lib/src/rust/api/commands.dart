@@ -142,9 +142,16 @@ void queueSetEndBehaviour({
 Future<void> like({required String trackId}) =>
     RustLib.instance.api.crateApiCommandsLike(trackId: trackId);
 
-void unlike({required String trackId}) =>
+/// Takes back the like, also one given to another upload of the same recording.
+Future<void> unlike({required String trackId}) =>
     RustLib.instance.api.crateApiCommandsUnlike(trackId: trackId);
 
+/// Those of `track_ids` to show as liked. YouTube Music has many songs more than once, and
+/// a like counts for every upload of the recording.
+Future<List<String>> likedAmong({required List<String> trackIds}) =>
+    RustLib.instance.api.crateApiCommandsLikedAmong(trackIds: trackIds);
+
+/// The liked songs, newest first, each recording once.
 List<String> likedTrackIds() =>
     RustLib.instance.api.crateApiCommandsLikedTrackIds();
 

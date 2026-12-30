@@ -187,7 +187,8 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 `TrackView`: track ID, title, romanized title (optional), artists (each: artist ID, name, romanized name optional), album (album ID optional, title), artwork handle, duration ms,
 source label, version label, availability (available, offline only, unavailable + reason), offline state,
 liked (true/false), in Listen Later (from M2a). A like shows on every open page that lists the song, also when it isn't
-in the queue. Commands that take a track ID (`playNext`, `addToQueue`, `like`, `dislike`, `addToPlaylist`, `blockTrack`)
+in the queue. It counts for every upload of the same recording (YouTube Music lists many songs more than once), and `unlike` works from
+any of them; the library lists the song once. A live take, remix or cover is a song of its own. Commands that take a track ID (`playNext`, `addToQueue`, `like`, `dislike`, `addToPlaylist`, `blockTrack`)
 work for any song shown, played or not; in an empty queue the first added song waits, paused, for Play.
 
 ## Commands
