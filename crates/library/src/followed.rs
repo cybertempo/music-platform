@@ -34,7 +34,9 @@ impl Library {
             )
             .map_err(db)?;
             Ok(())
-        })
+        })?;
+        self.liked_details_changed(tracks);
+        Ok(())
     }
 
     pub fn unfollow_playlist(&self, id: &PlaylistId) -> Result<()> {
