@@ -10,6 +10,7 @@ Merged after 0.1.3 and waiting for the next version.
 ### Added
 
 - Ban a song, so the app never picks it, and mark a song *less like this*, so it comes up less often. (#92)
+- Playback recovers in the way that fits what failed, and crash and error reports say which part failed. (#75)
 - The equalizer's engine: ten bands, presets and a saved curve for each output. Its screen comes later. (#68)
 
 ### Changed

@@ -83,7 +83,7 @@
 | Your own colour | Released |
 | App icon | Released |
 | Crash reports that name the part that failed | Released |
-| [Diagnostics, and recovery that fits the cause](https://github.com/cybertempo/xendale/pull/75) | In review. It has no screens yet. |
+| [Diagnostics, and recovery that fits the cause](https://github.com/cybertempo/xendale/pull/75) | Merged for 0.1.4. Its screens are not built yet. |
 | Ban and "less like this" | Merged for 0.1.4 ([PR 92](https://github.com/cybertempo/xendale/pull/92)). Until its screens come, the menu keeps the old words. |
 | Liked songs: one entry per recording | Merged for 0.1.4 ([PR 99](https://github.com/cybertempo/xendale/pull/99)) |
 | Chosen songs start sooner | In review ([PR 94](https://github.com/cybertempo/xendale/pull/94)) |
@@ -105,9 +105,12 @@ Not released yet:
 - For 0.1.4, in review: the earbud mode buttons go away, with one tuning per device ([PR 96](https://github.com/cybertempo/xendale/pull/96)); genre tunings and several named tunings in the equalizer ([PR 97](https://github.com/cybertempo/xendale/pull/97)); faster starts for chosen songs ([PR 94](https://github.com/cybertempo/xendale/pull/94)); and cleanup of stored details and old files ([PR 95](https://github.com/cybertempo/xendale/pull/95)).
 - Liked songs shows each song once, and a like shows on every copy of it ([PR 99](https://github.com/cybertempo/xendale/pull/99)). Merged for 0.1.4.
 
+Merged for 0.1.4, screens not built yet:
+
+- [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/xendale/pull/75). Playback recovers according to what failed, and reports say which part failed.
+
 In review, not released:
 
-- [Diagnostics and recovery that fits the cause](https://github.com/cybertempo/xendale/pull/75).
 - The repository's new name and the public-files check with licence notices ([PR 93](https://github.com/cybertempo/xendale/pull/93), [PR 100](https://github.com/cybertempo/xendale/pull/100)).
 
 Also planned: an audit of the app on Android, on an emulator and with a short manual checklist on a phone.
