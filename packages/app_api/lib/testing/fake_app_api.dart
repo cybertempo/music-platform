@@ -1517,12 +1517,48 @@ class FakeAppApi implements AppApi {
 
   /// The blocked songs, by track ID, with when it happened.
   final _blockedTracks = <String, int>{};
-  void _showBlocks() => _blocks.emit(
-    Supported([
-      for (final MapEntry(:key, :value) in _blockedTracks.entries)
-        (blockId: 'block-$key', target: key, createdAt: value),
-    ]),
-  );
+  void _showBlocks() {
+    _blocks.emit(
+      Supported([
+        for (final MapEntry(:key, :value) in _blockedTracks.entries)
+          (blockId: 'block-$key', target: key, createdAt: value),
+      ]),
+    );
+    _showBanned();
+  }
+
+  late final _banned = _value<List<BannedSong>>(const []);
+  @override
+  Read<List<BannedSong>> get bannedSongs => _banned;
+  void _showBanned() => _banned.emit([
+    // Kept in the order they were banned.
+    for (final MapEntry(:key, :value)
+        in _blockedTracks.entries.toList().reversed)
+      if (_catalog.where((t) => t.trackId == key).firstOrNull case final t?)
+        (track: t, blockId: 'block-$key', bannedAt: value),
+  ]);
+
+  /// Home rows without a song the listener banned or disliked.
+  void _takeOffHome(String trackId, bool Function(String shelfId) rows) {
+    bool gone(Shelf s, MediaItem i) =>
+        i.track?.trackId == trackId && rows(s.shelfId);
+    _home.emit([
+      for (final s in home.current)
+        if (s.items.isEmpty || !s.items.every((i) => gone(s, i)))
+          (
+            shelfId: s.shelfId,
+            kind: s.kind,
+            title: s.title,
+            items: [
+              for (final i in s.items)
+                if (!gone(s, i)) i,
+            ],
+            loading: s.loading,
+            error: s.error,
+          ),
+    ]);
+  }
+
   final _deleted = <String, Playlist>{};
   final _pinned = {'drive'};
   final _manual = {'t2'};
@@ -4576,6 +4612,7 @@ class _Commands implements Commands {
     }
     f._disliked.emit({...f.dislikedTracks.current, trackId});
     f._unsuggest(trackId);
+    f._takeOffHome(trackId, (row) => row != 'me:recent' && row != 'me:liked');
     return ack;
   }
 
@@ -4626,6 +4663,7 @@ class _Commands implements Commands {
     );
     f._showBlocks();
     f._unsuggest(trackId);
+    f._takeOffHome(trackId, (row) => row != 'me:liked');
     return Ack(createdId: 'block-$trackId');
   }
 

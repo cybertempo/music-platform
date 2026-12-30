@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use music_core::{
     Album, Artist, ArtistDetails, ArtistId, Error, Feature, Result, SearchItem, SearchKind,
-    SearchQuery, Shelf, Track,
+    SearchQuery, Shelf, Track, TrackId,
 };
 use music_library::BlockFilter;
+use music_recommend::weights::{DISLIKED_ARTIST_SKIP, DISLIKED_ONE_DAY_IN, DISLIKED_REST_DAYS};
 use music_recommend::{Candidate, LANGUAGES, Language, SetupStatus, Signals, Taste, language, mix};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -361,22 +362,93 @@ impl Engine {
         Err(last_err)
     }
 
-    /// What must not be suggested. Only automatic suggestions are filtered, never what the
-    /// listener queues. If it can't be read they go on unfiltered rather than stopping.
+    /// What must not be suggested now: blocked songs and artists, and the disliked songs
+    /// whose day it isn't. Only automatic suggestions are filtered, never what the listener
+    /// queues. If it can't be read they go on unfiltered rather than stopping.
     pub(crate) fn blocked(&self) -> BlockFilter {
-        let filter = if self.has(Feature::Dislikes) {
-            self.library().block_and_dislike_filter().map(|mut f| {
-                f.add_tracks(self.moment_dislikes());
-                f
-            })
-        } else {
-            self.library().block_filter()
-        };
-        filter.unwrap_or_else(|e| {
+        let mut filter = self.banned();
+        if !self.has(Feature::Dislikes) {
+            return filter;
+        }
+        let now = now_unix_ms();
+        let resting = self.library().disliked_since().unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "couldn't read the dislikes");
+            Vec::new()
+        });
+        let resting = (resting.into_iter())
+            .filter(|(id, at)| disliked_rests(id, (*at).max(0) as u64, now))
+            .map(|(id, _)| id);
+        // In a moment they stay out for as long as it lasts.
+        for id in resting.chain(self.moment_dislikes()) {
+            let details = self.library().track(&id).ok().flatten();
+            filter.add_track(id, details.as_ref());
+        }
+        filter
+    }
+
+    /// Only what the listener never wants suggested, at any time.
+    pub(crate) fn banned(&self) -> BlockFilter {
+        self.library().block_filter().unwrap_or_else(|e| {
             tracing::warn!(error = %e, "couldn't read the blocks");
             BlockFilter::default()
         })
     }
+
+    /// Radio's share of "less like this": which songs to leave out because the listener
+    /// dislikes more of their artists' songs than they like. Not for the artists of `seed`,
+    /// which the listener is playing.
+    pub(crate) fn thin_out_disliked(&self, seed: &Track) -> impl Fn(&Track) -> bool + use<> {
+        let artists = |t: &Track| -> Vec<ArtistId> {
+            t.artists.iter().filter_map(|a| a.id.clone()).collect()
+        };
+        let mut against: HashMap<ArtistId, i32> = HashMap::new();
+        if self.has(Feature::Dislikes) {
+            let mut count = |ids: Result<Vec<TrackId>>, by: i32| {
+                for t in ids.unwrap_or_default() {
+                    if let Ok(Some(t)) = self.library().track(&t) {
+                        for a in artists(&t) {
+                            *against.entry(a).or_default() += by;
+                        }
+                    }
+                }
+            };
+            let disliked = self.library().disliked().unwrap_or_default();
+            if !disliked.is_empty() {
+                count(Ok(disliked), 1);
+                count(self.library().liked(), -1);
+            }
+        }
+        for a in artists(seed) {
+            against.remove(&a);
+        }
+        let day = now_unix_ms() / DAY_MS;
+        move |t| {
+            artists(t)
+                .iter()
+                .any(|a| against.get(a).is_some_and(|n| *n > 0))
+                && todays_number(&t.id, day).is_multiple_of(DISLIKED_ARTIST_SKIP)
+        }
+    }
+}
+
+/// Whether a song disliked at `at` stays out of the suggestions today.
+fn disliked_rests(id: &TrackId, at: u64, now: u64) -> bool {
+    now.saturating_sub(at) < DISLIKED_REST_DAYS * DAY_MS
+        || !todays_number(id, now / DAY_MS).is_multiple_of(DISLIKED_ONE_DAY_IN)
+}
+
+/// A number that stays the same for a song all day, also after a restart.
+fn todays_number(id: &TrackId, day: u64) -> u64 {
+    // FNV-1a.
+    let bytes = id
+        .to_string()
+        .into_bytes()
+        .into_iter()
+        .chain(day.to_le_bytes());
+    let h = bytes.fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+    });
+    h ^ (h >> 32)
 }
 
 // ---- home rows --------------------------------------------------------------------
@@ -667,5 +739,21 @@ mod tests {
         }
         assert_eq!(seen.len(), 20);
         assert_eq!(todays_artists(all[..2].to_vec(), 9), all[..2]);
+    }
+    #[test]
+    fn a_disliked_song_rests_and_then_comes_up_now_and_then() {
+        let id: TrackId = "t:x".parse().unwrap();
+        let at = 100 * DAY_MS;
+        let out = |day: u64| disliked_rests(&id, at, at + day * DAY_MS);
+        assert!((0..DISLIKED_REST_DAYS).all(out));
+        let back = (DISLIKED_REST_DAYS..507).filter(|d| !out(*d)).count();
+        assert!(
+            (60..140).contains(&back),
+            "about one day in five, got {back}"
+        );
+        // Songs disliked together don't all come back on the same day.
+        let ids = (0..50).map(|i| format!("t:{i}").parse().unwrap());
+        let today = ids.filter(|i| !disliked_rests(i, 0, at)).count();
+        assert!((2..25).contains(&today), "{today}");
     }
 }

@@ -101,6 +101,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | Stream | Contents |
 | --- | --- |
 | `dislikedTracks` | track IDs the listener disliked |
+| `bannedSongs` | the songs the listener banned, newest first: track, block ID (for `unblock`), banned at. A song whose details can't be loaded is listed with a stand-in title, so it can still be unbanned |
 | `library` | playlists, folders (ID, name, parent, children), Listen Later, tags (ID, name, count), liked songs, local files, server libraries |
 | `history` | paged listening log: event ID, track, played at, played ms, manual or automatic, device; not written in private mode or while a moment is on (M1) |
 | `localFolders` | folders added by the user: folder ID, display label, track count, last scan, scanning flag + progress, errors (M1) |
@@ -186,7 +187,8 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 `TrackView`: track ID, title, romanized title (optional), artists (each: artist ID, name, romanized name optional), album (album ID optional, title), artwork handle, duration ms,
 source label, version label, availability (available, offline only, unavailable + reason), offline state,
 liked (true/false), in Listen Later (from M2a). A like shows on every open page that lists the song, also when it isn't
-in the queue. Commands that take a track ID (`playNext`, `addToQueue`, `like`, `dislike`, `addToPlaylist`, `blockTrack`)
+in the queue. It counts for every upload of the same recording (YouTube Music lists many songs more than once), and `unlike` works from
+any of them; the library lists the song once. A live take, remix or cover is a song of its own. Commands that take a track ID (`playNext`, `addToQueue`, `like`, `dislike`, `addToPlaylist`, `blockTrack`)
 work for any song shown, played or not; in an empty queue the first added song waits, paused, for Play.
 
 ## Commands
@@ -259,11 +261,16 @@ before its turn a playlist's songs join `entries` (origin `manual`) and it leave
 loaded, for example offline, stays linked and is tried again; one that is empty or gone is dropped with a notice.
 `clearQueue` drops the links too.
 
-**Dislike.** The song is never suggested again and its artists are suggested less. `blockTrack` ("Don't recommend") only
-does the first. Both take upcoming suggestions of the song out of the queue; songs the listener queued stay. A like takes
-back a dislike and the other way round. While a moment is on, a dislike counts only in that moment: `dislikedTracks` holds
-the song until the moment ends or another starts, its artists aren't affected, and a like stays. Likes and `blockTrack`
-count for good, also in a moment.
+**Dislike and Ban.** *Dislike* (`dislike`) means "less like this": the song stays out of the suggestions for a week, after
+that it can come up about one day in five, and other songs by its artists come up less often. *Ban* (`blockTrack`, in the
+app "Ban", "Unban" and "Banned songs") means never: the app doesn't pick the song by itself anywhere (radio, the fallback
+playlist, Home, moments) until `unblock`, and its artists aren't affected. Both also cover other uploads and versions of the
+song that the engine recognises by recording code, or by title and artist; banning a remix or live take covers only that
+take, and a song the listener likes is never left out for resembling another. Both take the song out of the upcoming
+suggestions and the Home picks at once. What the listener plays or queues, their playlists and "Liked songs" aren't
+filtered. A like takes back a dislike and the other way round, but not a ban. While a moment is on, a dislike counts only
+in that moment, for as long as it lasts: `dislikedTracks` holds the song until the moment ends or another starts, its
+artists aren't affected, and a like stays. Likes and bans count for good, also in a moment.
 
 **Moment and the queue.** A moment plays from a queue of its own, with repeat and shuffle off. The first pick, or the
 start of a typed moment, sets the listener's queue aside, and songs added while waiting for that pick play after it. When
@@ -353,7 +360,7 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | First-launch setup (languages, artists) and picks on home | M2b | `taste`, `home` | Taste, `setMixRatio` |
 | Moment mode (typed or from picked songs) | M3 | `moment`, `home` (`me:moment` in place of `me:mix`), `queue` (reason `moment`) | Moment mode |
 | Recommender reasons and controls | M3 | `queue` (reasons), `recommendation`, `feedbackLog` | Recommendations, Feedback |
-| Blocks (automatic suggestions only) | M3 | `blocks` | `blockArtist`, `blockTrack`, `unblock` |
+| Blocks (automatic suggestions only) | M3 | `blocks`, `bannedSongs` (M1) | `blockArtist`, `blockTrack`, `unblock` |
 | Passage marks (pulse regions, favourites) | M3 | `passages`, `waveform`, `waveformDetail` | Passages |
 | Other history importers (Spotify, Apple, Last.fm) | M3 | `historyImports` | `startHistoryImport` |
 | Crossfade | M4 | `playbackModes` | `setCrossfade` |

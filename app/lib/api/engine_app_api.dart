@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:app_api/app_api.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../platform/audio_focus.dart';
 import '../platform/beep_player.dart';
@@ -110,12 +111,20 @@ class EngineAppApi implements AppApi {
 
   /// Called after a list was replaced.
   void _forgetTracks() {
+    if (_compared.length > tracks.length + 4 * spareTracks) {
+      final onPages = _pageTrackIds();
+      bool gone(String id) => !tracks.containsKey(id) && !onPages.contains(id);
+      _compared.removeWhere(gone);
+      _alsoLiked.removeWhere(gone);
+    }
     // Not on every call: this looks at all of them.
-    final lists = liked.length + saved.length + localTrackIds.length;
+    final lists =
+        liked.length + saved.length + blocked.length + localTrackIds.length;
     if (tracks.length < lists + searchTrackIds.length + 2 * spareTracks) return;
     final shown = {
       ...liked,
       ...saved,
+      ...blocked.keys,
       ...localTrackIds,
       ...searchTrackIds,
       for (final e in queueDto?.entries ?? const <QueueEntryDto>[]) e.track.id,
@@ -130,7 +139,89 @@ class EngineAppApi implements AppApi {
 
   /// The listener paused, also when the music was silent already.
   final listenerPauses = StreamController<void>.broadcast();
+
+  /// The liked songs, newest first, each recording once.
   final liked = <String>{};
+
+  /// Other entries of the liked songs, among those shown. YouTube Music has many songs
+  /// more than once, and a like counts for all of them.
+  final _alsoLiked = <String>{};
+
+  bool isLiked(String trackId) =>
+      liked.contains(trackId) || _alsoLiked.contains(trackId);
+
+  /// Goes up with every like and unlike: answers from before one are out of date.
+  int _likeRound = 0;
+
+  /// Every song shown so far: the engine was asked whether it is a liked one, or will
+  /// be with the next like.
+  final _compared = <String>{};
+  final _unmarked = <String>{};
+
+  /// The like mark for a song about to be shown. If it's new, the engine is asked, and
+  /// the views are updated if it is another upload of a liked song.
+  bool _likeMark(String id) {
+    if (_compared.add(id) && liked.isNotEmpty) {
+      if (_unmarked.isEmpty) scheduleMicrotask(_markNew);
+      _unmarked.add(id);
+    }
+    return isLiked(id);
+  }
+
+  Set<String> _pageTrackIds() => {
+    for (final v in _albums.values)
+      for (final t in v.current?.tracks ?? const <TrackView>[]) t.trackId,
+    for (final v in _artists.values)
+      for (final t in v.current?.topTracks ?? const <TrackView>[]) t.trackId,
+    for (final v in _playlists.values)
+      if (v.current case final p?)
+        for (final e in p.entries) e.track.trackId,
+    for (final s in homeValue.current)
+      for (final i in s.items)
+        if (i.track case final t?) t.trackId,
+  };
+
+  Future<void> _markNew() async {
+    final round = _likeRound;
+    final ids = _unmarked.toList();
+    _unmarked.clear();
+    final List<String> found;
+    try {
+      found = await port.likedAmong(ids);
+    } on Object {
+      return; // Only the marks of other uploads are missing.
+    }
+    if (round != _likeRound) return;
+    final before = _alsoLiked.length;
+    _alsoLiked.addAll(found.where((id) => !liked.contains(id)));
+    if (_alsoLiked.length != before) republishTracks();
+  }
+
+  /// After a like, unlike or dislike of [trackId] was stored.
+  Future<void> likeChanged(String trackId, {required bool on}) async {
+    final round = ++_likeRound;
+    _alsoLiked.remove(trackId);
+    on ? liked.add(trackId) : liked.remove(trackId);
+    try {
+      final list = port.likedTrackIds();
+      final asked = _compared.toList();
+      final all = list.isEmpty
+          ? const <String>[]
+          : await port.likedAmong(asked);
+      if (round != _likeRound) return;
+      liked
+        ..clear()
+        ..addAll(list);
+      _alsoLiked
+        ..removeAll(asked) // Not those that came since: they were asked for.
+        ..addAll(all.where((id) => !liked.contains(id)));
+      // The list may show another entry of a song than before.
+      unawaited(loadTrackDetails(liked.where((id) => id != trackId)));
+    } on Object {
+      // It is stored. Only the marks of other uploads may be out of date.
+    }
+  }
+
   final saved = <String>{};
 
   /// The Local files list, in the engine's order (by title).
@@ -237,7 +328,7 @@ class EngineAppApi implements AppApi {
     _restoreVolume(settingsRead: settingsRead);
     _readPosition(); // Play goes on from where the last session was.
     refreshQueue();
-    unawaited(loadTrackDetails([...liked, ...saved]));
+    unawaited(loadTrackDetails([...liked, ...saved, ...blocked.keys]));
     unawaited(
       playlists.start().catchError(
         (Object e) => noticeWarning('Couldn\'t load your playlists: $e'),
@@ -460,6 +551,7 @@ class EngineAppApi implements AppApi {
     publishLibrary();
     publishSearch(searchValue.current);
     momentMode.refresh();
+    _publishBanned();
     _republishPages();
   }
 
@@ -547,8 +639,7 @@ class EngineAppApi implements AppApi {
   }
 
   bool _outdated(TrackView t) =>
-      t.liked != liked.contains(t.trackId) ||
-      t.offlineState != _offline(t.trackId);
+      t.liked != isLiked(t.trackId) || t.offlineState != _offline(t.trackId);
 
   OfflineState? _offline(String id) =>
       saved.contains(id) ? OfflineState.ready : null;
@@ -566,7 +657,7 @@ class EngineAppApi implements AppApi {
     availability: t.availability,
     reason: t.reason,
     offlineState: _offline(t.trackId),
-    liked: liked.contains(t.trackId),
+    liked: _likeMark(t.trackId),
     inListenLater: t.inListenLater,
   );
 
@@ -641,7 +732,7 @@ class EngineAppApi implements AppApi {
     availability: Availability.available,
     reason: null,
     offlineState: _offline(t.id),
-    liked: liked.contains(t.id),
+    liked: _likeMark(t.id),
     inListenLater: false,
   );
 
@@ -1229,16 +1320,76 @@ class EngineAppApi implements AppApi {
   >
   get blocks => blocksValue;
 
-  void publishBlocks() => blocksValue.set(
-    Supported([
-      for (final e in blocked.entries)
+  void publishBlocks() {
+    blocksValue.set(
+      Supported([
+        for (final e in blocked.entries)
+          (
+            blockId: '${e.value}',
+            target: e.key,
+            createdAt: blockedAt[e.key] ?? 0,
+          ),
+      ]),
+    );
+    _publishBanned();
+  }
+
+  late final bannedValue = Value<List<BannedSong>>(const []);
+  @override
+  Read<List<BannedSong>> get bannedSongs => bannedValue;
+
+  void _publishBanned() {
+    final list = <BannedSong>[
+      for (final MapEntry(key: id, value: blockId) in blocked.entries)
         (
-          blockId: '${e.value}',
-          target: e.key,
-          createdAt: blockedAt[e.key] ?? 0,
+          track: view(tracks[id] ?? _unknownTrack(id)),
+          blockId: '$blockId',
+          bannedAt: blockedAt[id] ?? 0,
         ),
-    ]),
+    ];
+    // Newest first; block IDs count up, for songs banned at the same moment.
+    list.sort((a, b) {
+      final at = b.bannedAt.compareTo(a.bannedAt);
+      return at != 0
+          ? at
+          : blocked[b.track.trackId]! - blocked[a.track.trackId]!;
+    });
+    if (!listEquals(list, bannedValue.current)) {
+      bannedValue.set(List.unmodifiable(list));
+    }
+  }
+
+  /// Stands in until the details arrive, so the song can always be unbanned.
+  static TrackDto _unknownTrack(String id) => TrackDto(
+    id: id,
+    title: 'Song details unavailable',
+    artist: '',
+    artists: const [],
+    source: id.split(':').first,
   );
+
+  /// Takes a song the listener turned down out of the home rows at once. The next load
+  /// leaves out its other versions too. [rows] says which rows it leaves.
+  void takeOffHome(String trackId, bool Function(String shelfId) rows) {
+    bool gone(Shelf s, MediaItem i) =>
+        i.kind == MediaKind.track && i.id == trackId && rows(s.shelfId);
+    if (!homeValue.current.any((s) => s.items.any((i) => gone(s, i)))) return;
+    homeValue.set([
+      for (final s in homeValue.current)
+        if (s.items.isEmpty || !s.items.every((i) => gone(s, i)))
+          (
+            shelfId: s.shelfId,
+            kind: s.kind,
+            title: s.title,
+            items: [
+              for (final i in s.items)
+                if (!gone(s, i)) i,
+            ],
+            loading: s.loading,
+            error: s.error,
+          ),
+    ]);
+  }
 
   // ---- not built yet: empty but valid ------------------------------------------
 

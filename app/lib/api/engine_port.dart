@@ -203,7 +203,11 @@ abstract interface class EnginePort {
   List<String> dislikedTrackIds();
 
   Future<void> like(String trackId);
-  void unlike(String trackId);
+  Future<void> unlike(String trackId);
+
+  /// Those of [trackIds] to show as liked: a like counts for every upload of the
+  /// same recording.
+  Future<List<String>> likedAmong(List<String> trackIds);
   List<String> likedTrackIds();
   int blockTrack(String trackId);
   void unblock(int blockId);
@@ -551,7 +555,10 @@ class FrbEnginePort implements EnginePort {
   @override
   Future<void> like(String trackId) => rust.like(trackId: trackId);
   @override
-  void unlike(String trackId) => rust.unlike(trackId: trackId);
+  Future<void> unlike(String trackId) => rust.unlike(trackId: trackId);
+  @override
+  Future<List<String>> likedAmong(List<String> trackIds) =>
+      rust.likedAmong(trackIds: trackIds);
   @override
   List<String> likedTrackIds() => rust.likedTrackIds();
   @override
