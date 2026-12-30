@@ -243,12 +243,12 @@ fn linked_playlists_play_in_turn_ahead_of_suggestions() {
     assert!(q.wants_linked(1), "radio picks don't count as left to play");
     assert_eq!(q.planned_next(), None);
     assert_eq!(q.advance(Trigger::Ended), Advance::NeedLinked);
-    assert!(q.load_linked(b, tracks(&["b1", "b2"])));
+    assert!(q.load_linked(b, tracks(&["b1", "b2"]), &[]));
     assert_eq!(titles(&q), ["a", "b1", "b2", "r"]);
     assert!(matches!(q.advance(Trigger::Skip), Advance::Play(_)));
     assert_eq!(now(&q), "b1");
     assert!(!q.wants_linked(1));
-    assert!(!q.load_linked(b, tracks(&["again"])), "loaded once");
+    assert!(!q.load_linked(b, tracks(&["again"]), &[]), "loaded once");
 
     // When C can't be loaded, the music goes on with what there is, and C stays.
     q.advance(Trigger::Skip);
@@ -275,8 +275,8 @@ fn linked_playlists_are_reordered_removed_and_part_of_repeat_all() {
     assert_eq!(order, [l[2], l[1]]);
     assert!(q.unlink_playlist(None, l[0]).is_err());
     assert_eq!(q.advance(Trigger::Ended), Advance::NeedLinked);
-    q.load_linked(l[2], tracks(&["d"]));
-    q.load_linked(l[1], tracks(&["c"]));
+    q.load_linked(l[2], tracks(&["d"]), &[]);
+    q.load_linked(l[1], tracks(&["c"]), &[]);
     q.advance(Trigger::Skip);
     q.advance(Trigger::Ended);
     assert_eq!(q.advance(Trigger::Ended), Advance::Play(ids[0]));
@@ -726,6 +726,97 @@ async fn a_selection_becomes_a_playlist_and_a_removed_song_makes_way() {
     assert_eq!(a.e.queue_snapshot().entries.len(), 4);
     a.song_ends().await;
     assert_eq!(a.now(), "c");
+}
+
+#[tokio::test]
+async fn a_playlist_has_groups_and_undo_and_keeps_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let songs = ["a", "b", "c", "d", "e"].map(|n| track(n).id);
+    let id = {
+        let a = open(dir.path(), None);
+        let id = a.e.create_playlist("Mine", &songs).await.unwrap();
+        let ids: Vec<_> = {
+            let v = a.e.library_playlist(&id).unwrap();
+            v.entries.iter().map(|e| e.id.unwrap()).collect()
+        };
+        let q = |i: usize| QueueEntryId(ids[i].0 as u64);
+        let g =
+            (a.e.edit_playlist(&id, 1, |p| p.group_entries(None, &[q(3), q(1)]))).unwrap();
+        a.e.edit_playlist(&id, 2, |p| p.rename_group(None, g, "Duo"))
+            .unwrap();
+        assert_eq!(playlist_in_short(&a, &id), "ac[Duo:db]e");
+        // Removing and undoing, also after a song was added.
+        a.e.edit_playlist(&id, 3, |p| p.remove_entries(None, &[q(0), q(3)]))
+            .unwrap();
+        assert_eq!(playlist_in_short(&a, &id), "cbe", "one song isn't a group");
+        a.e.add_to_playlist(&id, &[track("x").id], 4).await.unwrap();
+        a.e.edit_playlist(&id, 5, |p| p.undo_edit(None)).unwrap();
+        assert_eq!(playlist_in_short(&a, &id), "ac[Duo:db]ex");
+        assert!(a.e.edit_playlist(&id, 6, |p| p.undo_edit(None)).is_err());
+        let stale =
+            a.e.edit_playlist(&id, 5, |p| p.move_entries(None, &[q(0)], 0));
+        assert!(matches!(stale, Err(Error::StaleRevision { current: 6 })));
+        a.e.edit_playlist(&id, 6, |p| p.move_entries(None, &[q(3), q(1)], 0))
+            .unwrap();
+
+        // Another playlist takes the freed ID before the undo.
+        let last = a.e.library_playlist(&id).unwrap().entries[5].id.unwrap();
+        a.e.edit_playlist(&id, 7, |p| {
+            p.remove_entries(None, &[QueueEntryId(last.0 as u64)])
+        })
+        .unwrap();
+        a.e.create_playlist("Other", &songs[..1]).await.unwrap();
+        a.e.edit_playlist(&id, 8, |p| p.undo_edit(None)).unwrap();
+        assert_eq!(playlist_in_short(&a, &id), "[Duo:db]acex");
+        id
+    };
+    // They are there after a restart, in a copy, and when it plays.
+    let a = open(dir.path(), None);
+    assert_eq!(playlist_in_short(&a, &id), "[Duo:db]acex");
+    let copy = a.e.duplicate_playlist(&id).await.unwrap();
+    assert_eq!(playlist_in_short(&a, &copy), "[Duo:db]acex");
+    a.play(&["d", "b", "a"]).await;
+    a.e.group_like_playlist(&id).unwrap();
+    let s = a.e.queue_snapshot();
+    assert_eq!(
+        (s.groups.len(), s.groups[0].name.as_deref()),
+        (1, Some("Duo"))
+    );
+    assert_eq!(s.groups[0].entries, [s.entries[0].id, s.entries[1].id]);
+    // Linked behind the queue, too.
+    a.play(&["z"]).await;
+    a.e.link_playlist(&id).await.unwrap();
+    a.song_ends().await;
+    assert_eq!(
+        (a.now().as_str(), a.e.queue_snapshot().groups.len()),
+        ("d", 1)
+    );
+
+    let g = a.e.library_playlist(&copy).unwrap().groups[0].id;
+    let rev = a.e.library_playlist(&copy).unwrap().revision;
+    a.e.edit_playlist(&copy, rev, |p| p.ungroup(None, g, None))
+        .unwrap();
+    assert_eq!(
+        playlist_in_short(&a, &copy),
+        "abcdex",
+        "back where they were"
+    );
+}
+
+fn playlist_in_short(a: &App, id: &PlaylistId) -> String {
+    let v = a.e.library_playlist(id).unwrap();
+    let mut out = String::new();
+    for e in &v.entries {
+        let g = v.groups.iter().find(|g| g.entries.contains(&e.id.unwrap()));
+        if let Some(g) = g.filter(|g| g.entries[0] == e.id.unwrap()) {
+            out += &format!("[{}:", g.name.as_deref().unwrap_or_default());
+        }
+        out += &e.track.title;
+        if g.is_some_and(|g| *g.entries.last().unwrap() == e.id.unwrap()) {
+            out.push(']');
+        }
+    }
+    out
 }
 
 #[tokio::test]

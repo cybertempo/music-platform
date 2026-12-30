@@ -5,10 +5,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use music_core::{Error, QueueEntryId, Result};
+use music_core::{Error, QueueEntryId, Result, Track};
 use serde::{Deserialize, Serialize};
 
-use super::{Queue, QueueEntry, QueuePoint};
+use super::{EntryOrigin, Queue, QueueEntry, QueuePoint};
+use crate::playlist_edit::GroupSongs;
 
 /// Longest name of a group, in characters.
 pub const MAX_GROUP_NAME: usize = 40;
@@ -38,13 +39,31 @@ struct Home {
 
 /// What it takes to undo the last edit.
 #[derive(Debug, Clone)]
-pub(super) struct Undo {
+pub(crate) struct Undo {
     order: Vec<QueueEntryId>,
     original: Option<Vec<QueueEntryId>>,
     removed: Vec<QueueEntry>,
     current: Option<QueueEntryId>,
     point: Option<QueuePoint>,
     groups: Vec<QueueGroup>,
+}
+
+impl QueueGroup {
+    /// The same group where its entries have other IDs.
+    pub(crate) fn renamed(&self, ids: &HashMap<QueueEntryId, QueueEntryId>) -> Self {
+        let new = |e: &QueueEntryId| ids.get(e).copied().unwrap_or(*e);
+        Self {
+            entries: self.entries.iter().map(new).collect(),
+            homes: (self.homes.iter())
+                .map(|h| Home {
+                    entry: new(&h.entry),
+                    after: h.after.as_ref().map(new),
+                    before: h.before.as_ref().map(new),
+                })
+                .collect(),
+            ..self.clone()
+        }
+    }
 }
 
 fn homes(order: &[QueueEntryId], group: &HashSet<QueueEntryId>) -> Vec<Home> {
@@ -94,6 +113,69 @@ impl Queue {
 
     pub(super) fn group(&self, id: u64) -> Option<&QueueGroup> {
         self.groups.iter().find(|g| g.id == id)
+    }
+
+    // ---- playlists -------------------------------------------------------------------
+
+    /// The songs of a playlist, to be edited like a queue. Nothing in it is current.
+    pub(crate) fn arranged(
+        songs: Vec<(QueueEntryId, Track)>,
+        groups: Vec<QueueGroup>,
+        last_group: u64,
+    ) -> Self {
+        let mut q = Self {
+            groups,
+            next_link_id: last_group,
+            ..Self::default()
+        };
+        for (id, track) in songs {
+            let e = q.new_entry(track, EntryOrigin::Manual, None);
+            q.entries.push(QueueEntry { id, ..e });
+        }
+        q.tidy_groups();
+        q
+    }
+
+    pub(crate) fn entry_ids(&self) -> impl Iterator<Item = QueueEntryId> + '_ {
+        self.entries.iter().map(|e| e.id)
+    }
+
+    pub(crate) fn last_group_id(&self) -> u64 {
+        self.next_link_id
+    }
+
+    /// Groups songs that are in the queue next to each other as they were in a playlist.
+    /// With `among` only those entries. Songs that aren't all there stay as they are.
+    pub fn adopt_groups(&mut self, among: Option<&[QueueEntryId]>, groups: &[GroupSongs]) {
+        let among: Option<HashSet<_>> = among.map(|a| a.iter().copied().collect());
+        let grouped = self.group_of();
+        let mut from = 0;
+        for g in groups.iter().filter(|g| g.tracks.len() > 1) {
+            let fits = |run: &[QueueEntry]| {
+                run.iter().zip(&g.tracks).all(|(e, t)| {
+                    e.track.id == *t
+                        && !grouped.contains_key(&e.id)
+                        && among.as_ref().is_none_or(|a| a.contains(&e.id))
+                })
+            };
+            let rest = self.entries.get(from..).unwrap_or_default();
+            let Some(at) = rest.windows(g.tracks.len()).position(fits) else {
+                continue;
+            };
+            let run = from + at..from + at + g.tracks.len();
+            from = run.end;
+            let entries: Vec<_> = self.entries[run].iter().map(|e| e.id).collect();
+            let order: Vec<_> = self.entry_ids().collect();
+            self.next_link_id += 1;
+            self.groups.push(QueueGroup {
+                id: self.next_link_id,
+                name: g.name.clone(),
+                homes: homes(&order, &entries.iter().copied().collect()),
+                entries,
+                while_shuffled: self.original.is_some(),
+            });
+        }
+        self.bump();
     }
 
     // ---- several songs at once -------------------------------------------------------

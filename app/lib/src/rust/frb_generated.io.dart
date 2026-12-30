@@ -279,6 +279,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<LyricLineDto> dco_decode_list_lyric_line_dto(dynamic raw);
 
   @protected
+  List<PlaylistGroupDto> dco_decode_list_playlist_group_dto(dynamic raw);
+
+  @protected
   Float64List dco_decode_list_prim_f_64_strict(dynamic raw);
 
   @protected
@@ -394,6 +397,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt? dco_decode_opt_box_autoadd_u_64(dynamic raw);
 
   @protected
+  Int64List? dco_decode_opt_list_prim_i_64_strict(dynamic raw);
+
+  @protected
   Uint64List? dco_decode_opt_list_prim_u_64_strict(dynamic raw);
 
   @protected
@@ -416,6 +422,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaylistDto dco_decode_playlist_dto(dynamic raw);
+
+  @protected
+  PlaylistGroupDto dco_decode_playlist_group_dto(dynamic raw);
 
   @protected
   QueueDto dco_decode_queue_dto(dynamic raw);
@@ -799,6 +808,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PlaylistGroupDto> sse_decode_list_playlist_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Float64List sse_decode_list_prim_f_64_strict(SseDeserializer deserializer);
 
   @protected
@@ -946,6 +960,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt? sse_decode_opt_box_autoadd_u_64(SseDeserializer deserializer);
 
   @protected
+  Int64List? sse_decode_opt_list_prim_i_64_strict(SseDeserializer deserializer);
+
+  @protected
   Uint64List? sse_decode_opt_list_prim_u_64_strict(
     SseDeserializer deserializer,
   );
@@ -972,6 +989,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaylistDto sse_decode_playlist_dto(SseDeserializer deserializer);
+
+  @protected
+  PlaylistGroupDto sse_decode_playlist_group_dto(SseDeserializer deserializer);
 
   @protected
   QueueDto sse_decode_queue_dto(SseDeserializer deserializer);
@@ -1445,6 +1465,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_playlist_group_dto(
+    List<PlaylistGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_f_64_strict(
     Float64List self,
     SseSerializer serializer,
@@ -1631,6 +1657,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_box_autoadd_u_64(BigInt? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_list_prim_i_64_strict(
+    Int64List? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_prim_u_64_strict(
     Uint64List? self,
     SseSerializer serializer,
@@ -1671,6 +1703,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_playlist_dto(PlaylistDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_playlist_group_dto(
+    PlaylistGroupDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_queue_dto(QueueDto self, SseSerializer serializer);

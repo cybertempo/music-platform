@@ -17,7 +17,7 @@ mod recordings;
 mod schema;
 mod versions;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -91,6 +91,14 @@ pub struct LibraryPlaylist {
     pub summary: PlaylistSummary,
     /// In order. A track missing from the track cache comes back as `None`.
     pub entries: Vec<(PlaylistEntryId, TrackId, Option<Track>)>,
+}
+
+/// What [`Library::arrange_playlist`] does.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlaylistChange {
+    pub removed: Vec<PlaylistEntryId>,
+    pub restored: Vec<(PlaylistEntryId, TrackId)>,
+    pub order: Vec<PlaylistEntryId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -487,12 +495,21 @@ impl Library {
 
     /// Removes playlists deleted more than `older_than_ms` ago for good.
     pub fn purge_deleted_playlists(&self, older_than_ms: i64) -> Result<usize> {
-        self.conn()
-            .execute(
-                "DELETE FROM playlists WHERE deleted_at IS NOT NULL AND deleted_at < ?1",
-                [now_ms() - older_than_ms],
+        self.write(|tx| {
+            let gone = tx
+                .execute(
+                    "DELETE FROM playlists WHERE deleted_at IS NOT NULL AND deleted_at < ?1",
+                    [now_ms() - older_than_ms],
+                )
+                .map_err(db)?;
+            tx.execute(
+                "DELETE FROM settings WHERE key LIKE 'playlist_groups:%'
+                 AND substr(key, 17) NOT IN (SELECT id FROM playlists)",
+                [],
             )
-            .map_err(db)
+            .map_err(db)?;
+            Ok(gone)
+        })
     }
 
     pub fn playlists(&self) -> Result<Vec<PlaylistSummary>> {
@@ -589,38 +606,82 @@ impl Library {
     ) -> Result<u64> {
         self.write(|tx| {
             check_revision(tx, id, expected)?;
-            for e in entries {
-                let track: Option<String> = tx
-                    .query_row(
-                        "DELETE FROM playlist_entries WHERE entry_id = ?1 AND playlist_id = ?2
-                         RETURNING track_id",
-                        params![e.0, id.to_string()],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .map_err(db)?;
-                let Some(track) = track else {
-                    return Err(Error::not_found("playlist entry"));
-                };
-                // Unpin only when no other copy of the track stays in the playlist.
-                let still: bool = tx
-                    .query_row(
-                        "SELECT EXISTS(SELECT 1 FROM playlist_entries WHERE playlist_id = ?1 AND track_id = ?2)",
-                        params![id.to_string(), track],
-                        |r| r.get(0),
-                    )
-                    .map_err(db)?;
-                if !still {
-                    tx.execute(
-                        "DELETE FROM pins WHERE track_id = ?1 AND kind = 'playlist' AND ref = ?2",
-                        params![track, id.to_string()],
-                    )
-                    .map_err(db)?;
-                }
-            }
+            remove_entries(tx, id, entries)?;
             renumber(tx, id)?;
             bump(tx, id)
         })
+    }
+
+    /// Changes which songs a playlist has and their order in one step, and returns the new
+    /// revision. `restored` are removed entries that come back, if possible under their old
+    /// IDs. Entries that `order` leaves out go to the end. `layout` is told which IDs had
+    /// to change and says what to store beside the playlist.
+    pub fn arrange_playlist<L: Serialize>(
+        &self,
+        id: &PlaylistId,
+        expected: u64,
+        change: &PlaylistChange,
+        layout: impl FnOnce(&HashMap<PlaylistEntryId, PlaylistEntryId>) -> Result<Option<L>>,
+    ) -> Result<u64> {
+        self.write(|tx| {
+            check_revision(tx, id, expected)?;
+            remove_entries(tx, id, &change.removed)?;
+            let saved = is_saved(tx, id)?;
+            let mut renamed = HashMap::new();
+            for (entry, track) in &change.restored {
+                let row = params![entry.0, id.to_string(), track.to_string()];
+                let kept = tx
+                    .execute(
+                        "INSERT OR IGNORE INTO playlist_entries (entry_id, playlist_id, track_id, position)
+                         VALUES (?1, ?2, ?3, 0)",
+                        row,
+                    )
+                    .map_err(db)?;
+                if kept == 0 {
+                    // Another playlist's song has that ID by now.
+                    tx.execute(
+                        "INSERT INTO playlist_entries (playlist_id, track_id, position) VALUES (?1, ?2, 0)",
+                        params![id.to_string(), track.to_string()],
+                    )
+                    .map_err(db)?;
+                    renamed.insert(*entry, PlaylistEntryId(tx.last_insert_rowid()));
+                }
+                if saved {
+                    put_pin(tx, track, &PinReason::Playlist(id.clone()))?;
+                }
+            }
+            let mut left = entry_order(tx, id)?;
+            let mut order: Vec<i64> = (change.order.iter())
+                .map(|e| renamed.get(e).unwrap_or(e).0)
+                .collect();
+            let known: HashSet<i64> = left.iter().copied().collect();
+            order.retain(|e| known.contains(e));
+            let placed: HashSet<i64> = order.iter().copied().collect();
+            left.retain(|e| !placed.contains(e));
+            order.append(&mut left);
+            for (i, e) in order.iter().enumerate() {
+                tx.execute(
+                    "UPDATE playlist_entries SET position = ?1 WHERE entry_id = ?2",
+                    params![i as i64, e],
+                )
+                .map_err(db)?;
+            }
+            put_layout(tx, id, layout(&renamed)?)?;
+            bump(tx, id)
+        })
+    }
+
+    /// What is stored beside a playlist, such as its groups.
+    pub fn playlist_layout<L: DeserializeOwned>(&self, id: &PlaylistId) -> Result<Option<L>> {
+        self.setting(&layout_key(id))
+    }
+
+    pub fn set_playlist_layout<L: Serialize>(
+        &self,
+        id: &PlaylistId,
+        layout: Option<L>,
+    ) -> Result<()> {
+        self.write(|tx| put_layout(tx, id, layout))
     }
 
     /// Moves an entry so it ends up at index `to` (clamped), returning the new revision.
@@ -1277,6 +1338,58 @@ fn is_saved(conn: &Connection, id: &PlaylistId) -> Result<bool> {
         |r| r.get(0),
     )
     .map_err(db)
+}
+
+/// Removes one copy each, even when a track appears twice.
+fn remove_entries(tx: &Connection, id: &PlaylistId, entries: &[PlaylistEntryId]) -> Result<()> {
+    for e in entries {
+        let track: Option<String> = tx
+            .query_row(
+                "DELETE FROM playlist_entries WHERE entry_id = ?1 AND playlist_id = ?2
+                 RETURNING track_id",
+                params![e.0, id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(db)?;
+        let Some(track) = track else {
+            return Err(Error::not_found("playlist entry"));
+        };
+        // Unpin only when no other copy of the track stays in the playlist.
+        let still: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM playlist_entries WHERE playlist_id = ?1 AND track_id = ?2)",
+                params![id.to_string(), track],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        if !still {
+            tx.execute(
+                "DELETE FROM pins WHERE track_id = ?1 AND kind = 'playlist' AND ref = ?2",
+                params![track, id.to_string()],
+            )
+            .map_err(db)?;
+        }
+    }
+    Ok(())
+}
+
+/// Not a column of its own, so older versions of the app can still open the library.
+fn layout_key(id: &PlaylistId) -> String {
+    format!("playlist_groups:{id}")
+}
+
+fn put_layout<L: Serialize>(conn: &Connection, id: &PlaylistId, layout: Option<L>) -> Result<()> {
+    match layout {
+        Some(l) => conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = ?2",
+            params![layout_key(id), json(&l)?],
+        ),
+        None => conn.execute("DELETE FROM settings WHERE key = ?1", [layout_key(id)]),
+    }
+    .map_err(db)?;
+    Ok(())
 }
 
 fn check_revision(conn: &Connection, id: &PlaylistId, expected: u64) -> Result<()> {

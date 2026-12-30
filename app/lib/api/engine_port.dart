@@ -68,6 +68,7 @@ export '../src/rust/api/playlists.dart'
         LibraryPlaylistDto,
         LinkedPlaylistDto,
         GroupPointDto,
+        PlaylistGroupDto,
         QueueGroupDto,
         QueuePointDto,
         QueuePointDto_LoopGroup,
@@ -220,6 +221,24 @@ abstract interface class EnginePort {
     int to,
     int expectedRevision,
   );
+  void shufflePlaylistEntries(String id, List<int> entryIds, int revision);
+  BigInt groupPlaylistEntries(String id, List<int> entryIds, int revision);
+  void ungroupPlaylistEntries(
+    String id,
+    BigInt groupId,
+    List<int>? entryIds,
+    int revision,
+  );
+  void renamePlaylistGroup(
+    String id,
+    BigInt groupId,
+    String name,
+    int revision,
+  );
+  void undoPlaylistEdit(String id, int revision);
+
+  /// After playing a playlist: its groups are in the queue too.
+  void queueGroupLikePlaylist(String id);
   Future<String> duplicatePlaylist(String id);
   Future<void> followPlaylist(String id);
   void unfollowPlaylist(String id);
@@ -624,6 +643,50 @@ class FrbEnginePort implements EnginePort {
     to: to,
     expectedRevision: _b(expectedRevision),
   );
+  @override
+  void shufflePlaylistEntries(String id, List<int> entryIds, int revision) =>
+      rust_playlists.shufflePlaylistEntries(
+        id: id,
+        entryIds: Int64List.fromList(entryIds),
+        expectedRevision: _b(revision),
+      );
+  @override
+  BigInt groupPlaylistEntries(String id, List<int> entryIds, int revision) =>
+      rust_playlists.groupPlaylistEntries(
+        id: id,
+        entryIds: Int64List.fromList(entryIds),
+        expectedRevision: _b(revision),
+      );
+  @override
+  void ungroupPlaylistEntries(
+    String id,
+    BigInt groupId,
+    List<int>? entryIds,
+    int revision,
+  ) => rust_playlists.ungroupPlaylistEntries(
+    id: id,
+    groupId: groupId,
+    entryIds: entryIds == null ? null : Int64List.fromList(entryIds),
+    expectedRevision: _b(revision),
+  );
+  @override
+  void renamePlaylistGroup(
+    String id,
+    BigInt groupId,
+    String name,
+    int revision,
+  ) => rust_playlists.renamePlaylistGroup(
+    id: id,
+    groupId: groupId,
+    name: name,
+    expectedRevision: _b(revision),
+  );
+  @override
+  void undoPlaylistEdit(String id, int revision) =>
+      rust_playlists.undoPlaylistEdit(id: id, expectedRevision: _b(revision));
+  @override
+  void queueGroupLikePlaylist(String id) =>
+      rust_playlists.queueGroupLikePlaylist(id: id);
   @override
   Future<String> duplicatePlaylist(String id) =>
       rust_playlists.duplicatePlaylist(id: id);

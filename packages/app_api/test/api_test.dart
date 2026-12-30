@@ -637,7 +637,59 @@ void main() {
       toIndex: 1,
       expectedRevision: 0,
     );
-    expect(open().entries.map((e) => e.track.trackId), ['t1', 't2', 't3']);
+    String songs() => open().entries.map((e) => e.track.trackId).join();
+    String at(int i) => open().entries[i].entryId;
+    final id = list.createdId!;
+    int r() => open().revision;
+    expect(songs(), 't1t2t3');
+    final duo = await c.groupPlaylistEntries(
+      commandId: 'r',
+      id: id,
+      entryIds: [at(2), at(0)],
+      expectedRevision: r(),
+    );
+    expect((duo as Ack).createdId, open().groups.single.groupId);
+    expect(songs(), 't2t3t1');
+    await c.renamePlaylistGroup(
+      commandId: 's',
+      id: id,
+      groupId: open().groups.single.groupId,
+      name: 'Duo',
+      expectedRevision: r(),
+    );
+    await c.removeFromPlaylist(
+      commandId: 't',
+      id: id,
+      entryIds: [at(1)],
+      expectedRevision: r(),
+    );
+    expect(open().groups, isEmpty);
+    await c.undoPlaylistEdit(commandId: 'u', id: id, expectedRevision: r());
+    expect((songs(), open().groups.single.name), ('t2t3t1', 'Duo'));
+    await c.playCollection(
+      commandId: 'v',
+      kind: 'playlist',
+      id: id,
+      startIndex: 0,
+      shuffle: false,
+    );
+    expect(f.queue.current.groups.single.name, 'Duo');
+    await c.addCollectionToQueue(commandId: 'w', kind: 'playlist', id: id);
+    expect(f.queue.current.groups.length, 2);
+    await c.ungroupPlaylistEntries(
+      commandId: 'x',
+      id: id,
+      groupId: open().groups.single.groupId,
+      expectedRevision: r(),
+    );
+    expect(songs(), 't1t2t3');
+    await c.shufflePlaylistEntries(
+      commandId: 'y',
+      id: id,
+      entryIds: [at(0), at(1)],
+      expectedRevision: r(),
+    );
+    expect(songs(), 't2t1t3');
   });
 
   test('a dislike in a moment is gone after it, and the like stays', () async {

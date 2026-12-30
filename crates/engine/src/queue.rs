@@ -30,6 +30,7 @@ use std::collections::HashMap;
 use music_core::{Error, PlaylistId, QueueEntryId, Result, Track, TrackId};
 use serde::{Deserialize, Serialize};
 
+pub(crate) use groups::Undo;
 pub use groups::{MAX_GROUP_NAME, QueueGroup};
 pub use points::{LinkedPlaylist, MAX_LINKED_PLAYLISTS, QueuePoint};
 
@@ -211,7 +212,7 @@ pub struct Queue {
     #[serde(default)]
     groups: Vec<QueueGroup>,
     #[serde(skip)]
-    undo: Option<groups::Undo>,
+    pub(crate) undo: Option<Undo>,
     /// Entries on their way to another place, within one edit.
     #[serde(skip)]
     lifted: Vec<QueueEntry>,

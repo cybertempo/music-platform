@@ -706,6 +706,12 @@ class EngineCommands extends UnsupportedCommands {
       }
       if (intent != _intent) return;
       await _e.playTracks(ids, startIndex);
+      if (kind == 'playlist' &&
+          intent == _intent &&
+          api.playlists.hasGroups(id)) {
+        _e.queueGroupLikePlaylist(id);
+        api.refreshQueue();
+      }
       // Another queue may be there by now.
       if (shuffle && intent == _intent) _e.queueSetShuffle(true, api.revision);
     });
@@ -1091,6 +1097,66 @@ class EngineCommands extends UnsupportedCommands {
       expectedRevision,
     ),
   );
+  @override
+  Future<Reply> shufflePlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  }) => _edit(
+    id,
+    (e) => e.shufflePlaylistEntries(id, [
+      for (final x in entryIds) int.parse(x),
+    ], expectedRevision),
+  );
+  @override
+  Future<Reply> groupPlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  }) async {
+    String? group;
+    final r = await _edit(id, (e) {
+      final ids = [for (final x in entryIds) int.parse(x)];
+      group = '${e.groupPlaylistEntries(id, ids, expectedRevision)}';
+    });
+    return r is Ack ? Ack(createdId: group) : r;
+  }
+
+  @override
+  Future<Reply> ungroupPlaylistEntries({
+    required String commandId,
+    required String id,
+    required String groupId,
+    List<String>? entryIds,
+    required int expectedRevision,
+  }) => _edit(
+    id,
+    (e) => e.ungroupPlaylistEntries(
+      id,
+      _entry(groupId),
+      entryIds == null ? null : [for (final x in entryIds) int.parse(x)],
+      expectedRevision,
+    ),
+  );
+  @override
+  Future<Reply> renamePlaylistGroup({
+    required String commandId,
+    required String id,
+    required String groupId,
+    required String name,
+    required int expectedRevision,
+  }) => _edit(
+    id,
+    (e) => e.renamePlaylistGroup(id, _entry(groupId), name, expectedRevision),
+  );
+  @override
+  Future<Reply> undoPlaylistEdit({
+    required String commandId,
+    required String id,
+    required int expectedRevision,
+  }) => _edit(id, (e) => e.undoPlaylistEdit(id, expectedRevision));
   @override
   Future<Reply> duplicatePlaylist({
     required String commandId,

@@ -212,6 +212,10 @@ typedef Playlist = ({
   bool smart,
   String? folderId,
 
+  /// Songs that stay together, as in the queue. Playing or queueing the playlist makes
+  /// the same groups there.
+  List<QueueGroup> groups,
+
   /// The listener made it here, so its songs and name can be changed. An online
   /// playlist kept in the library can't be; `duplicatePlaylist` makes one that can.
   bool editable,
@@ -1399,12 +1403,49 @@ abstract interface class Commands {
     required int expectedRevision,
   });
 
-  /// Like `moveEntries`, in a playlist.
+  /// Like `moveEntries`, in a playlist. The commands below are like those of the queue
+  /// too. Each is only for playlists that are `editable`.
   Future<Reply> movePlaylistEntries({
     required String commandId,
     required String id,
     required List<String> entryIds,
     required int toIndex,
+    required int expectedRevision,
+  });
+  Future<Reply> shufflePlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  });
+
+  /// `Ack.createdId` is the group.
+  Future<Reply> groupPlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  });
+  Future<Reply> ungroupPlaylistEntries({
+    required String commandId,
+    required String id,
+    required String groupId,
+    List<String>? entryIds,
+    required int expectedRevision,
+  });
+  Future<Reply> renamePlaylistGroup({
+    required String commandId,
+    required String id,
+    required String groupId,
+    required String name,
+    required int expectedRevision,
+  });
+
+  /// Takes back the last move, removal, shuffle, grouping or ungrouping in this playlist,
+  /// once, until the app closes or another playlist is edited. Songs added since stay.
+  Future<Reply> undoPlaylistEdit({
+    required String commandId,
+    required String id,
     required int expectedRevision,
   });
   Future<Reply> duplicatePlaylist({

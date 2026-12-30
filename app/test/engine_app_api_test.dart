@@ -340,7 +340,9 @@ class FakePort implements EnginePort {
     own: own,
     revision: BigInt.from(revision),
     entries: entries,
+    groups: listGroups,
   );
+  List<PlaylistGroupDto> listGroups = const [];
   @override
   Future<List<LibraryPlaylistDto>> libraryPlaylists() async =>
       lists.values.toList();
@@ -398,6 +400,25 @@ class FakePort implements EnginePort {
   @override
   void movePlaylistEntries(String id, List<int> ids, int to, int revision) =>
       check('moveSeveralIn $id $ids $to $revision');
+  @override
+  void shufflePlaylistEntries(String id, List<int> ids, int r) =>
+      check('mixIn $id $ids $r');
+  @override
+  BigInt groupPlaylistEntries(String id, List<int> ids, int r) {
+    check('groupIn $id $ids $r');
+    return BigInt.from(3);
+  }
+
+  @override
+  void ungroupPlaylistEntries(String id, BigInt g, List<int>? ids, int r) =>
+      check('ungroupIn $id $g $ids $r');
+  @override
+  void renamePlaylistGroup(String id, BigInt g, String name, int r) =>
+      check('nameGroupIn $id $g $name $r');
+  @override
+  void undoPlaylistEdit(String id, int r) => check('undoIn $id $r');
+  @override
+  void queueGroupLikePlaylist(String id) => check('groupLike $id');
   @override
   Future<String> duplicatePlaylist(String id) async {
     check('duplicate $id');
@@ -3184,6 +3205,72 @@ void main() {
         entryIds: ['x', '1'],
       );
       expect((bad as Rejected).reason, ErrorCode.invalid);
+    });
+
+    test('a playlist has groups, which play as groups', () async {
+      port.listGroups = [
+        PlaylistGroupDto(
+          groupId: BigInt.from(3),
+          name: 'Duo',
+          entries: frb.Int64List.fromList([10, 11]),
+        ),
+      ];
+      const id = 'library:0';
+      await c.addToPlaylist(
+        commandId: '1',
+        id: id,
+        trackIds: ['ytmusic:a', 'ytmusic:b'],
+        expectedRevision: 0,
+      );
+      final group = api.playlist(id).current!.groups.single;
+      expect((group.groupId, group.name), ('3', 'Duo'));
+      expect(group.entryIds, ['10', '11']);
+
+      final from = port.calls.length;
+      await c.shufflePlaylistEntries(
+        commandId: '2',
+        id: id,
+        entryIds: ['10', '11'],
+        expectedRevision: 1,
+      );
+      final made = await c.groupPlaylistEntries(
+        commandId: '3',
+        id: id,
+        entryIds: ['10', '11'],
+        expectedRevision: 1,
+      );
+      expect((made as Ack).createdId, '3');
+      await c.ungroupPlaylistEntries(
+        commandId: '4',
+        id: id,
+        groupId: '3',
+        expectedRevision: 1,
+      );
+      await c.renamePlaylistGroup(
+        commandId: '5',
+        id: id,
+        groupId: '3',
+        name: 'Trip',
+        expectedRevision: 1,
+      );
+      await c.undoPlaylistEdit(commandId: '6', id: id, expectedRevision: 1);
+      expect(port.calls.skip(from), [
+        'mixIn library:0 [10, 11] 1',
+        'groupIn library:0 [10, 11] 1',
+        'ungroupIn library:0 3 null 1',
+        'nameGroupIn library:0 3 Trip 1',
+        'undoIn library:0 1',
+      ]);
+      await c.playCollection(
+        commandId: '7',
+        kind: 'playlist',
+        id: id,
+        startIndex: 0,
+        shuffle: true,
+      );
+      final like = port.calls.indexOf('groupLike library:0');
+      expect(like, greaterThan(from));
+      expect(port.calls.indexOf('shuffle true'), greaterThan(like));
     });
 
     test('a dislike takes back a like, and a like a dislike', () async {

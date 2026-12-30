@@ -606,6 +606,7 @@ class EngineAppApi implements AppApi {
         offlineState: p.offlineState,
         smart: p.smart,
         folderId: p.folderId,
+        groups: p.groups,
         editable: p.editable,
       ));
     }
@@ -852,6 +853,7 @@ class EngineAppApi implements AppApi {
       offlineState: null,
       smart: false,
       folderId: null,
+      groups: const [],
       editable: false,
     ));
   }

@@ -1487,6 +1487,7 @@ class FakeAppApi implements AppApi {
     offlineState: null,
     smart: false,
     folderId: null,
+    groups: const [],
     editable: editable,
   );
   late final _library = _value<Library>((
@@ -1600,6 +1601,7 @@ class FakeAppApi implements AppApi {
       offlineState: p.offlineState,
       smart: p.smart,
       folderId: p.folderId,
+      groups: p.groups,
       editable: p.editable,
     );
     for (final v in _album.values) {
@@ -2096,6 +2098,9 @@ class FakeAppApi implements AppApi {
   }
 
   void dispose() {
+    for (final f in _desks.values) {
+      f.dispose();
+    }
     _delay?.cancel();
     _lookup?.cancel();
     _finish?.cancel();
@@ -2404,11 +2409,91 @@ class FakeAppApi implements AppApi {
     return ack;
   }
 
+  /// Another fake for each edited playlist: its queue is the playlist, so the edits work
+  /// the same in both.
+  final _desks = <String, FakeAppApi>{};
+
+  Future<Reply> _arrange(
+    String id,
+    int revision,
+    Future<Reply> Function(Commands c, int revision) edit,
+  ) async {
+    if (id == offlineLibraryId) return invalid;
+    final p = library.current.playlists
+        .where((p) => p.playlistId == id)
+        .firstOrNull;
+    if (p == null) return const Rejected(ErrorCode.not_found);
+    if (!p.editable) return invalid;
+    if (p.revision != revision) return const Rejected(ErrorCode.stale_revision);
+    // Undo is for the last edited playlist only.
+    _desks.removeWhere((k, f) {
+      if (k != id) f.dispose();
+      return k != id;
+    });
+    final desk = _desks[id] ??= FakeAppApi().._serial = _serial;
+    final q = desk.queue.current;
+    desk._queue.emit((
+      revision: q.revision + 1,
+      entries: [
+        for (final e in p.entries)
+          (
+            entryId: e.entryId,
+            track: e.track,
+            origin: Origin.manual,
+            pinned: false,
+            recommendationReason: null,
+          ),
+      ],
+      currentIndex: -1,
+      repeat: q.repeat,
+      shuffle: q.shuffle,
+      endBehaviour: q.endBehaviour,
+      playlistId: null,
+      temporary: false,
+      point: null,
+      linkedPlaylists: const [],
+      groups: p.groups,
+    ));
+    final reply = await edit(desk.commands, desk.queue.current.revision);
+    if (reply is Rejected) return reply;
+    final now = desk.queue.current;
+    final done = _editPlaylist(
+      id,
+      revision,
+      (p) => _changed(
+        p,
+        entries: [
+          for (final e in now.entries) (entryId: e.entryId, track: e.track),
+        ],
+        groups: now.groups,
+      ),
+    );
+    return done is Rejected ? done : reply;
+  }
+
+  /// The groups of a playlist whose songs are in the queue as `rows`.
+  List<QueueGroup> _groupsLike(String kind, String id, List<Entry> rows) {
+    final p = kind == 'playlist' ? playlist(id).current : null;
+    if (p == null || p.entries.length != rows.length) return const [];
+    return [
+      for (final g in p.groups)
+        (
+          groupId: 'group-${_serial++}',
+          name: g.name,
+          entryIds: [
+            for (final (i, e) in p.entries.indexed)
+              if (g.entryIds.contains(e.entryId)) rows[i].entryId,
+          ],
+        ),
+    ];
+  }
+
   static Playlist _changed(
     Playlist p, {
     String? title,
     String? description,
     List<({String entryId, TrackView track})>? entries,
+    List<QueueGroup>? groups,
   }) {
     final rows = entries ?? p.entries;
     return (
@@ -2423,6 +2508,7 @@ class FakeAppApi implements AppApi {
       offlineState: p.offlineState,
       smart: p.smart,
       folderId: p.folderId,
+      groups: List.unmodifiable(groups ?? p.groups),
       editable: p.editable,
     );
   }
@@ -2574,6 +2660,7 @@ class _Commands implements Commands {
       return Rejected(ErrorCode.unavailable, first.reason ?? 'Unavailable');
     f._edit(
       rows,
+      groups: shuffle ? const [] : f._groupsLike(kind, id, rows),
       index: startIndex,
       shuffle: shuffle ? Shuffle.tracks : Shuffle.off,
     );
@@ -2672,9 +2759,9 @@ class _Commands implements Commands {
     return unsupported;
   }
 
-  void _publishAdded(List<Entry> rows) {
+  void _publishAdded(List<Entry> rows, [List<QueueGroup> groups = const []]) {
     final first = q.entries.isEmpty && rows.isNotEmpty;
-    f._edit(rows, index: first ? 0 : null);
+    f._edit(rows, index: first ? 0 : null, groups: [...q.groups, ...groups]);
     if (first) f._state(Status.paused, entry: rows.first, ms: 0);
   }
 
@@ -2714,7 +2801,12 @@ class _Commands implements Commands {
     });
   }
 
-  Reply _insert(List<Entry> rows, String? after, List<TrackView> songs) {
+  Reply _insert(
+    List<Entry> rows,
+    String? after,
+    List<Entry> added, [
+    List<QueueGroup> groups = const [],
+  ]) {
     final radio = rows.indexWhere(
       (e) =>
           e.origin == Origin.radio &&
@@ -2727,8 +2819,8 @@ class _Commands implements Commands {
       at = rows.indexWhere((e) => e.entryId == after) + 1;
       if (at == 0) return const Rejected(ErrorCode.not_found);
     }
-    rows.insertAll(at, [for (final t in songs) f._make(t)]);
-    _publishAdded(rows);
+    rows.insertAll(at, added);
+    _publishAdded(rows, groups);
     return ack;
   }
 
@@ -2742,7 +2834,7 @@ class _Commands implements Commands {
     return f._check(expectedRevision, (rows) {
       final songs = [for (final id in trackIds) ?track(id)];
       if (songs.length != trackIds.length) return invalid;
-      return _insert(rows, entryId, songs);
+      return _insert(rows, entryId, [for (final t in songs) f._make(t)]);
     });
   }
 
@@ -2757,7 +2849,13 @@ class _Commands implements Commands {
     if (songs == null || songs.isEmpty) {
       return const Rejected(ErrorCode.not_found);
     }
-    return _insert([...q.entries], afterEntryId, songs);
+    final added = [for (final t in songs) f._make(t)];
+    return _insert(
+      [...q.entries],
+      afterEntryId,
+      added,
+      f._groupsLike(kind, id, added),
+    );
   }
 
   @override
@@ -3723,16 +3821,13 @@ class _Commands implements Commands {
     required List<String> entryIds,
     required int expectedRevision,
   }) async {
-    if (id == offlineLibraryId) return invalid;
-    return f._editPlaylist(
+    return f._arrange(
       id,
       expectedRevision,
-      (p) => FakeAppApi._changed(
-        p,
-        entries: [
-          for (final e in p.entries)
-            if (!entryIds.contains(e.entryId)) e,
-        ],
+      (c, r) => c.removeEntries(
+        commandId: commandId,
+        expectedRevision: r,
+        entryIds: entryIds,
       ),
     );
   }
@@ -3762,20 +3857,16 @@ class _Commands implements Commands {
     required int toIndex,
     required int expectedRevision,
   }) async {
-    if (id == offlineLibraryId) return invalid;
-    return f._editPlaylist(id, expectedRevision, (p) {
-      final moved = [
-        for (final id in entryIds.toSet())
-          ...p.entries.where((e) => e.entryId == id),
-      ];
-      if (moved.isEmpty || moved.length != entryIds.length) return null;
-      final rows = [
-        for (final e in p.entries)
-          if (!moved.contains(e)) e,
-      ];
-      rows.insertAll(toIndex.clamp(0, rows.length), moved);
-      return FakeAppApi._changed(p, entries: rows);
-    });
+    return f._arrange(
+      id,
+      expectedRevision,
+      (c, r) => c.moveEntries(
+        commandId: commandId,
+        expectedRevision: r,
+        entryIds: entryIds,
+        toIndex: toIndex,
+      ),
+    );
   }
 
   @override
@@ -3789,9 +3880,103 @@ class _Commands implements Commands {
     final copy = f.makeList(p.editable ? '${p.title} (copy)' : p.title, [
       for (final e in p.entries) e.track,
     ]);
-    f.insert(copy);
+    f.insert(
+      FakeAppApi._changed(
+        copy,
+        groups: [
+          for (final g in p.groups)
+            (
+              groupId: g.groupId,
+              name: g.name,
+              entryIds: [
+                for (final (i, e) in p.entries.indexed)
+                  if (g.entryIds.contains(e.entryId)) copy.entries[i].entryId,
+              ],
+            ),
+        ],
+      ),
+    );
     return Ack(createdId: copy.playlistId);
   }
+
+  @override
+  Future<Reply> shufflePlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  }) => f._arrange(
+    id,
+    expectedRevision,
+    (c, r) => c.shuffleEntries(
+      commandId: commandId,
+      expectedRevision: r,
+      entryIds: entryIds,
+    ),
+  );
+
+  @override
+  Future<Reply> groupPlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  }) => f._arrange(
+    id,
+    expectedRevision,
+    (c, r) => c.groupEntries(
+      commandId: commandId,
+      expectedRevision: r,
+      entryIds: entryIds,
+    ),
+  );
+
+  @override
+  Future<Reply> ungroupPlaylistEntries({
+    required String commandId,
+    required String id,
+    required String groupId,
+    List<String>? entryIds,
+    required int expectedRevision,
+  }) => f._arrange(
+    id,
+    expectedRevision,
+    (c, r) => c.ungroup(
+      commandId: commandId,
+      expectedRevision: r,
+      groupId: groupId,
+      entryIds: entryIds,
+    ),
+  );
+
+  @override
+  Future<Reply> renamePlaylistGroup({
+    required String commandId,
+    required String id,
+    required String groupId,
+    required String name,
+    required int expectedRevision,
+  }) => f._arrange(
+    id,
+    expectedRevision,
+    (c, r) => c.renameGroup(
+      commandId: commandId,
+      expectedRevision: r,
+      groupId: groupId,
+      name: name,
+    ),
+  );
+
+  @override
+  Future<Reply> undoPlaylistEdit({
+    required String commandId,
+    required String id,
+    required int expectedRevision,
+  }) => f._arrange(
+    id,
+    expectedRevision,
+    (c, r) => c.undoQueueEdit(commandId: commandId, expectedRevision: r),
+  );
 
   /// The fake has no online playlists to open, so only previews that publish one
   /// through [FakeAppApi.playlist] can keep it.

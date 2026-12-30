@@ -7,6 +7,7 @@ use music_core::{
 use music_library::{BlockId, BlockTarget, LIBRARY_SOURCE, Library, PlaylistEntryId};
 
 use crate::commands::{MAX_COLLECTION_TRACKS, PlaylistView, timed};
+use crate::playlist_edit::PlaylistGroup;
 use crate::{Engine, lock};
 
 /// Deleted playlists can be brought back for this long.
@@ -27,6 +28,7 @@ pub struct LibraryPlaylistView {
     pub own: bool,
     pub revision: u64,
     pub entries: Vec<LibraryEntry>,
+    pub groups: Vec<PlaylistGroup>,
 }
 
 fn is_own(id: &PlaylistId) -> bool {
@@ -72,6 +74,7 @@ impl Engine {
                 playlist: f.playlist,
                 own: false,
                 revision: 0,
+                groups: Vec::new(),
                 entries: f
                     .tracks
                     .into_iter()
@@ -80,6 +83,7 @@ impl Engine {
             });
         }
         let p = lib.playlist(id)?;
+        let groups = self.groups_of(&p);
         let entries: Vec<LibraryEntry> = p
             .entries
             .into_iter()
@@ -103,6 +107,7 @@ impl Engine {
             own: true,
             revision: p.summary.revision,
             entries,
+            groups,
         })
     }
 
@@ -150,7 +155,9 @@ impl Engine {
     pub async fn duplicate_playlist(&self, id: &PlaylistId) -> Result<PlaylistId> {
         let lib = self.playlist_library()?;
         if is_own(id) {
-            return lib.duplicate_playlist(id);
+            let copy = lib.duplicate_playlist(id)?;
+            self.copy_groups(id, &copy)?;
+            return Ok(copy);
         }
         let v = self.playlist(id).await?;
         let copy = lib.create_playlist(&v.playlist.title)?;
@@ -275,9 +282,10 @@ impl Engine {
                 });
             }
             self.remember(&songs);
+            let groups = self.group_songs(&next.playlist.id);
             let revision = {
                 let mut q = lock(&self.inner.queue);
-                q.load_linked(next.id, songs);
+                q.load_linked(next.id, songs, &groups);
                 q.revision()
             };
             self.emit(EngineEvent::QueueUpdated { revision });

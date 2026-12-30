@@ -499,6 +499,47 @@ class UnsupportedCommands implements Commands {
   }) async => unsupported;
 
   @override
+  Future<Reply> shufflePlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> groupPlaylistEntries({
+    required String commandId,
+    required String id,
+    required List<String> entryIds,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> ungroupPlaylistEntries({
+    required String commandId,
+    required String id,
+    required String groupId,
+    List<String>? entryIds,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> renamePlaylistGroup({
+    required String commandId,
+    required String id,
+    required String groupId,
+    required String name,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
+  Future<Reply> undoPlaylistEdit({
+    required String commandId,
+    required String id,
+    required int expectedRevision,
+  }) async => unsupported;
+
+  @override
   Future<Reply> duplicatePlaylist({
     required String commandId,
     required String id,

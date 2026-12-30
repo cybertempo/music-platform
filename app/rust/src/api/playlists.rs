@@ -2,8 +2,7 @@
 //! dislikes.
 
 use music_core::{Error, Feature, Playlist, PlaylistId, QueueEntryId};
-use music_engine::{Engine, LibraryPlaylistView, QueueGroup, QueuePoint};
-use music_library::PlaylistEntryId;
+use music_engine::{Engine, LibraryPlaylistView, PlaylistGroup, QueueGroup, QueuePoint};
 
 use super::commands::{art, invalid, on_engine, track_id, track_ids};
 use super::dto::{BridgeError, TrackDto};
@@ -80,6 +79,24 @@ pub struct LibraryEntryDto {
     pub track: TrackDto,
 }
 
+/// Songs that stay together in a playlist, in order.
+#[derive(Debug, Clone)]
+pub struct PlaylistGroupDto {
+    pub group_id: u64,
+    pub name: Option<String>,
+    pub entries: Vec<i64>,
+}
+
+impl From<PlaylistGroup> for PlaylistGroupDto {
+    fn from(g: PlaylistGroup) -> Self {
+        Self {
+            group_id: g.id,
+            name: g.name,
+            entries: g.entries.into_iter().map(|e| e.0).collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LibraryPlaylistDto {
     pub id: String,
@@ -91,6 +108,7 @@ pub struct LibraryPlaylistDto {
     pub own: bool,
     pub revision: u64,
     pub entries: Vec<LibraryEntryDto>,
+    pub groups: Vec<PlaylistGroupDto>,
 }
 
 impl From<LibraryPlaylistView> for LibraryPlaylistDto {
@@ -103,6 +121,7 @@ impl From<LibraryPlaylistView> for LibraryPlaylistDto {
             artwork_url: art(&v.playlist.artwork),
             own: v.own,
             revision: v.revision,
+            groups: v.groups.into_iter().map(Into::into).collect(),
             entries: v
                 .entries
                 .iter()
@@ -184,11 +203,8 @@ pub fn remove_from_playlist(
     expected_revision: u64,
 ) -> Result<(), BridgeError> {
     let id = playlist_id(&id)?;
-    let entries: Vec<_> = entry_ids.into_iter().map(PlaylistEntryId).collect();
-    let e = engine()?;
-    let lib = e.playlist_library()?;
-    lib.remove_from_playlist(&id, &entries, expected_revision)?;
-    Ok(())
+    let ids = song_ids(entry_ids);
+    Ok(engine()?.edit_playlist(&id, expected_revision, |p| p.remove_entries(None, &ids))?)
 }
 
 #[flutter_rust_bridge::frb(sync)]
@@ -199,14 +215,9 @@ pub fn move_playlist_entry(
     expected_revision: u64,
 ) -> Result<(), BridgeError> {
     let id = playlist_id(&id)?;
-    let e = engine()?;
-    e.playlist_library()?.move_playlist_entry(
-        &id,
-        PlaylistEntryId(entry_id),
-        to as usize,
-        expected_revision,
-    )?;
-    Ok(())
+    let ids = song_ids(vec![entry_id]);
+    let to = to as usize;
+    Ok(engine()?.edit_playlist(&id, expected_revision, |p| p.move_entries(None, &ids, to))?)
 }
 
 /// Moves songs next to each other, in the order given.
@@ -218,11 +229,82 @@ pub fn move_playlist_entries(
     expected_revision: u64,
 ) -> Result<(), BridgeError> {
     let id = playlist_id(&id)?;
-    let entries: Vec<_> = entry_ids.into_iter().map(PlaylistEntryId).collect();
+    let ids = song_ids(entry_ids);
+    let to = to as usize;
     let e = with_switch(Feature::QueueSelection, "moving several songs")?;
-    let lib = e.playlist_library()?;
-    lib.move_playlist_entries(&id, &entries, to as usize, expected_revision)?;
-    Ok(())
+    Ok(e.edit_playlist(&id, expected_revision, |p| p.move_entries(None, &ids, to))?)
+}
+
+/// Mixes these songs and leaves the others where they are.
+#[flutter_rust_bridge::frb(sync)]
+pub fn shuffle_playlist_entries(
+    id: String,
+    entry_ids: Vec<i64>,
+    expected_revision: u64,
+) -> Result<(), BridgeError> {
+    let id = playlist_id(&id)?;
+    let ids = song_ids(entry_ids);
+    let e = with_switch(Feature::QueueSelection, "shuffling some songs")?;
+    let seed = super::commands::seed();
+    Ok(e.edit_playlist(&id, expected_revision, |p| {
+        p.shuffle_entries(None, &ids, seed)
+    })?)
+}
+
+/// Returns the group's ID.
+#[flutter_rust_bridge::frb(sync)]
+pub fn group_playlist_entries(
+    id: String,
+    entry_ids: Vec<i64>,
+    expected_revision: u64,
+) -> Result<u64, BridgeError> {
+    let id = playlist_id(&id)?;
+    let ids = song_ids(entry_ids);
+    let e = with_switch(Feature::QueueGroups, "groups in a playlist")?;
+    Ok(e.edit_playlist(&id, expected_revision, |p| p.group_entries(None, &ids))?)
+}
+
+/// Ends a group, or takes only some songs out of it.
+#[flutter_rust_bridge::frb(sync)]
+pub fn ungroup_playlist_entries(
+    id: String,
+    group_id: u64,
+    entry_ids: Option<Vec<i64>>,
+    expected_revision: u64,
+) -> Result<(), BridgeError> {
+    let id = playlist_id(&id)?;
+    let ids = entry_ids.map(song_ids);
+    Ok(engine()?.edit_playlist(&id, expected_revision, |p| {
+        p.ungroup(None, group_id, ids.as_deref())
+    })?)
+}
+
+/// An empty name takes it away.
+#[flutter_rust_bridge::frb(sync)]
+pub fn rename_playlist_group(
+    id: String,
+    group_id: u64,
+    name: String,
+    expected_revision: u64,
+) -> Result<(), BridgeError> {
+    let id = playlist_id(&id)?;
+    Ok(engine()?.edit_playlist(&id, expected_revision, |p| {
+        p.rename_group(None, group_id, &name)
+    })?)
+}
+
+/// Takes back the last move, removal, shuffle, grouping or ungrouping in this playlist.
+#[flutter_rust_bridge::frb(sync)]
+pub fn undo_playlist_edit(id: String, expected_revision: u64) -> Result<(), BridgeError> {
+    let id = playlist_id(&id)?;
+    Ok(engine()?.edit_playlist(&id, expected_revision, |p| p.undo_edit(None))?)
+}
+
+/// A playlist's entries, for the queue planner that edits it.
+fn song_ids(ids: Vec<i64>) -> Vec<QueueEntryId> {
+    ids.into_iter()
+        .map(|e| QueueEntryId(u64::try_from(e).unwrap_or_default()))
+        .collect()
 }
 
 /// Copies any playlist, online ones too, into one that can be edited. Returns its ID.
@@ -302,6 +384,7 @@ pub async fn queue_add_collection(
     } else {
         (None, Some(playlist_id(&id)?))
     };
+    let own = playlist.clone();
     on_engine(move |e| async move {
         let tracks = match (album, playlist) {
             (Some(a), _) => e.album(&a).await?.tracks.items,
@@ -311,13 +394,23 @@ pub async fn queue_add_collection(
         if tracks.is_empty() {
             return Err(Error::not_found("songs to add"));
         }
-        e.edit_queue(|q| match after {
-            Some(entry) => q.insert_after(None, QueueEntryId(entry), tracks),
-            None => q.add_to_queue(None, tracks),
+        let groups = own.map(|p| e.group_songs(&p)).unwrap_or_default();
+        e.edit_queue(|q| {
+            let ids = match after {
+                Some(entry) => q.insert_after(None, QueueEntryId(entry), tracks)?,
+                None => q.add_to_queue(None, tracks)?,
+            };
+            q.adopt_groups(Some(&ids), &groups);
+            Ok(())
         })
-        .map(|_| ())
     })
     .await
+}
+
+/// After playing a playlist: its groups are in the queue too.
+#[flutter_rust_bridge::frb(sync)]
+pub fn queue_group_like_playlist(id: String) -> Result<(), BridgeError> {
+    Ok(engine()?.group_like_playlist(&playlist_id(&id)?)?)
 }
 
 /// Stops or loops the queue at an entry; `None` plays on as usual.

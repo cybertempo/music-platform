@@ -93,7 +93,7 @@ packages/ui/         the UI: tokens, components, slot-based blocks, layouts
 | --- | --- |
 | `artist(artistId)` | name, romanized name, artwork, top tracks, albums, singles, appears on, related artists, blocked flag |
 | `album(albumId)` | title, artists, year (film year separate from reissue), artwork, tracks in order, total duration, offline state |
-| `playlist(playlistId)` | revision, title, description, artwork, owner (you, imported from + source), entries (entry ID, track), total duration, offline state, smart flag, folder ID, editable flag (made here; an online playlist kept in the library isn't) |
+| `playlist(playlistId)` | revision, title, description, artwork, owner (you, imported from + source), entries (entry ID, track), total duration, offline state, smart flag, folder ID, groups (as in `queue`), editable flag (made here; an online playlist kept in the library isn't) |
 | `trackDetails(trackId)` | title, romanized title, artists, singers, composers, lyricists, album, year, language, genre, credits, versions (live, cover, remix, video) with links to each, sources it is available from, chosen version, trim (start ms, end ms), identity correction if any, play count (yours) and provider popularity (kept separate), offline state |
 
 ### Library
@@ -203,7 +203,7 @@ work for any song shown, played or not; in an empty queue the first added song w
 | Search | `search(query, kind)`, `loadMore(target)`, `openLink(text)`, `clearRecentSearches`, `removeRecentSearch(query)` |
 | Browse | `loadHome`, `refreshHome`, `loadExplore(section)`, `openArtist(artistId)`, `openAlbum(albumId)`, `openPlaylist(playlistId)`, `openTrackDetails(trackId)` |
 | Track | `chooseVersion(trackId, versionTrackId)`, `correctIdentity(trackId, recordingId)`, `setTrim(trackId, startMs?, endMs?)` (M2b), `clearTrim(trackId)` (M2b), `shareLink(trackId)` (returns the public provider page link, never a stream link) |
-| Playlists | `createPlaylist(name, folderId?, trackIds?)`, `renamePlaylist(id, name)`, `setPlaylistDescription(id, text)`, `deletePlaylist(id)` (with Undo notice), `addToPlaylist(id, trackIds, expectedRevision)`, `removeFromPlaylist(id, entryIds, expectedRevision)`, `movePlaylistEntry(id, entryId, toIndex, expectedRevision)`, `movePlaylistEntries(id, entryIds, toIndex, expectedRevision)`, `duplicatePlaylist(id)` (an online one becomes an editable copy), `addPlaylistToLibrary(playlistId)` and `removePlaylistFromLibrary(playlistId)` (keep an online playlist; `savePlaylist` downloads) |
+| Playlists | `createPlaylist(name, folderId?, trackIds?)`, `renamePlaylist(id, name)`, `setPlaylistDescription(id, text)`, `deletePlaylist(id)` (with Undo notice), `addToPlaylist(id, trackIds, expectedRevision)`, `removeFromPlaylist(id, entryIds, expectedRevision)`, `movePlaylistEntry(id, entryId, toIndex, expectedRevision)`, `movePlaylistEntries(id, entryIds, toIndex, expectedRevision)`, `shufflePlaylistEntries(id, entryIds, expectedRevision)`, `groupPlaylistEntries(id, entryIds, expectedRevision)`, `ungroupPlaylistEntries(id, groupId, entryIds?, expectedRevision)`, `renamePlaylistGroup(id, groupId, name, expectedRevision)`, `undoPlaylistEdit(id, expectedRevision)`, `duplicatePlaylist(id)` (an online one becomes an editable copy), `addPlaylistToLibrary(playlistId)` and `removePlaylistFromLibrary(playlistId)` (keep an online playlist; `savePlaylist` downloads) |
 | Folders and tags (M2a) | `createFolder(name, parentId?)`, `renameFolder(folderId, name)`, `deleteFolder(folderId)` (playlists move up), `moveToFolder(playlistId or folderId, folderId?)`, `createTag(name)`, `renameTag(tagId, name)`, `deleteTag(tagId)`, `tag(trackIds, tagId)`, `untag(trackIds, tagId)` |
 | Listen Later (M2a) | `addToListenLater(trackIds)`, `removeFromListenLater(trackIds)` |
 | Smart playlists (M2b) | `previewSmartPlaylist(rules)`, `createSmartPlaylist(name, rules, options)`, `updateSmartPlaylist(id, rules, options)`, `refreshSmartPlaylist(id)` |
@@ -269,6 +269,10 @@ mixes only those of the songs that are still to come. `undoQueueEdit` takes back
 `removeEntries`, `shuffleEntries`, `groupEntries` or `ungroup` once: order, pins, groups and the point are as before, songs added since stay, and
 what plays goes on. Switches: `queue_selection`, `queue_groups`.
 
+**The same in playlists.** A playlist the listener made has `groups` and the same edits with the same rules, only nothing in
+it is playing. Undo is for the playlist edited last, until the app closes. Playing, queueing or linking the playlist makes
+its groups in the queue; a copy has them too. Online playlists can't be edited, so they have none.
+
 **Points on a group.** `stopAfterGroup` and `loopGroup` follow the group: `entryId` is whichever song is its last, and any of
 its songs sets one. `loopGroup` starts once the queue gets to the group and ends when a song after it is played, the point is
 cleared or the group is gone. When only one song is left of a group, a loop ends and a stop stays on that song.
@@ -322,6 +326,7 @@ notification, lock screen, Android Auto) and the `ui` package draws nothing.
 | Queue song menu: add after, stop or loop here | M1 | `queue` (point) | `insertAfter`, `addCollectionToQueue`, `setQueuePoint` |
 | Several queue songs at once, undo | M1 | `queue`, `playlist` | `moveEntries`, `removeEntries`, `shuffleEntries`, `undoQueueEdit`, `movePlaylistEntries` |
 | Groups in the queue | M1 | `queue` (groups) | `groupEntries`, `ungroup`, `renameGroup`, `setQueuePoint` |
+| Groups in playlists | M1 | `playlist`, `library` (groups) | `groupPlaylistEntries`, `ungroupPlaylistEntries`, `renamePlaylistGroup`, `shufflePlaylistEntries`, `undoPlaylistEdit` |
 | Linked playlists | M1 | `queue` (linked playlists) | Linked playlists |
 | Linked tracks | M1 | `linkedTracks`, `queue` | Linked tracks |
 | Gapless same-album, normalisation | M1 | `playbackModes` | `setGapless`, `setNormalisation` |

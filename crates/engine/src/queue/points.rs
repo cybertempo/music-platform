@@ -6,6 +6,7 @@ use music_core::{Error, Playlist, QueueEntryId, Result, Track};
 use serde::{Deserialize, Serialize};
 
 use super::{EntryOrigin, Queue, RepeatMode};
+use crate::playlist_edit::GroupSongs;
 
 /// Most playlists that can wait behind the queue.
 pub const MAX_LINKED_PLAYLISTS: usize = 100;
@@ -234,14 +235,17 @@ impl Queue {
     }
 
     /// Replaces the linked playlist `id` with its songs. False if it is gone.
-    pub fn load_linked(&mut self, id: u64, tracks: Vec<Track>) -> bool {
+    pub fn load_linked(&mut self, id: u64, tracks: Vec<Track>, groups: &[GroupSongs]) -> bool {
         let Ok(at) = self.linked_index(id) else {
             return false;
         };
         let link = self.linked.remove(at);
         let now = std::mem::replace(&mut self.in_moment, link.in_moment);
-        self.append(tracks);
+        let ids = self.append(tracks);
         self.in_moment = now;
+        if !groups.is_empty() {
+            self.adopt_groups(Some(&ids), groups);
+        }
         true
     }
 
