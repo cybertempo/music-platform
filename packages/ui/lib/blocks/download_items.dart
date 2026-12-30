@@ -20,6 +20,17 @@ Widget downloadItems(
       padding: _pagePadding(c),
       header: [
         top(ctx, tile.title),
+        if (tile.playlistId != offlineLibraryId && _playlistActionsEnabled(l))
+          Wrap(
+            children: [
+              for (final a in _playlistActions(ctx, l, tile.playlistId))
+                TextButton.icon(
+                  onPressed: a.run,
+                  icon: Icon(a.icon),
+                  label: Text(a.name),
+                ),
+            ],
+          ),
         if (l.supports(UiCapability.retryMissing) &&
             tile.playlistId != offlineLibraryId &&
             tile.total != tile.ready)

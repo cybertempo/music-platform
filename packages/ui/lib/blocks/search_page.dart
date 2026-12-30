@@ -141,6 +141,13 @@ class _SearchState extends State<_Search> {
                     );
                   }
                   final item = s.items[index - s.groups.length];
+                  if (item.kind == MediaKind.track && item.track != null)
+                    return songRow(
+                      c,
+                      l,
+                      item.track!,
+                      onTap: () => _openResult(c, l, item),
+                    );
                   return ListTile(
                     key: ValueKey((item.kind, item.id)),
                     leading: ClipRRect(
@@ -167,7 +174,11 @@ class _SearchState extends State<_Search> {
                     subtitle: Text(
                       [?item.romanizedTitle, item.subtitle].join('\n'),
                     ),
-                    trailing: const Icon(Icons.chevron_right),
+                    trailing:
+                        item.kind == MediaKind.playlist &&
+                            _playlistActionsEnabled(l)
+                        ? _playlistMenu(l, item.id, item.title)
+                        : const Icon(Icons.chevron_right),
                     onTap: () => _openResult(c, l, item),
                   );
                 },

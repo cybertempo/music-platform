@@ -101,9 +101,20 @@ Widget downloadsPage(BuildContext c, Luma l) => watch(
                           ),
                         ),
                         SizedBox(height: c.tokens.spaceM),
-                        Text(
-                          t.title,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                t.title,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            if (t.playlistId != offlineLibraryId &&
+                                _playlistActionsEnabled(l))
+                              _playlistMenu(l, t.playlistId, t.title),
+                          ],
                         ),
                         Text(
                           t.total == 0

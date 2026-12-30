@@ -2501,6 +2501,12 @@ class _Commands implements Commands {
     return unsupported;
   }
 
+  void _publishAdded(List<Entry> rows) {
+    final first = q.entries.isEmpty && rows.isNotEmpty;
+    f._edit(rows, index: first ? 0 : null);
+    if (first) f._state(Status.paused, entry: rows.first, ms: 0);
+  }
+
   @override
   Future<Reply> playNext({
     required String commandId,
@@ -2512,7 +2518,7 @@ class _Commands implements Commands {
       if (t == null) return invalid;
       f._pick(t);
       rows.insert(q.currentIndex + 1, f._make(t));
-      f._edit(rows);
+      _publishAdded(rows);
       return ack;
     });
   }
@@ -2532,7 +2538,7 @@ class _Commands implements Commands {
       for (final t in rows.skip(q.entries.length)) {
         f._pick(t.track);
       }
-      f._edit(rows);
+      _publishAdded(rows);
       return ack;
     });
   }
@@ -2548,7 +2554,7 @@ class _Commands implements Commands {
       if (at == 0) return const Rejected(ErrorCode.not_found);
     }
     rows.insertAll(at, [for (final t in songs) f._make(t)]);
-    f._edit(rows);
+    _publishAdded(rows);
     return ack;
   }
 
