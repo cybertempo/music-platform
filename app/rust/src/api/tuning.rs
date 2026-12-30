@@ -9,7 +9,7 @@ use music_tuning::client::{Client, Error as ClientError};
 use music_tuning::db::{Form, Model};
 use music_tuning::hearing::{self, HearingCheck, Problem};
 use music_tuning::listen::{Answer, Focus};
-use music_tuning::profiles::{Basis, Mode, Profiles, Saved, Target};
+use music_tuning::profiles::{Basis, Profiles, Saved, Target};
 use music_tuning::safety::{Listening, Warning};
 use music_tuning::service::{CheckResult, Error, Host, Output, Service, Side, TestResult, View};
 use music_tuning::{TuningFilter, refs::Suggestion};
@@ -23,13 +23,6 @@ use crate::frb_generated::StreamSink;
 const PROFILES_KEY: &str = "tuning.profiles";
 const LISTENING_KEY: &str = "tuning.listening";
 const SEARCH_LIMIT: usize = 50;
-
-#[derive(Debug, Clone, Copy)]
-pub enum TuningModeDto {
-    Normal,
-    NoiseCancelling,
-    Transparency,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub enum TuningFocusDto {
@@ -126,11 +119,9 @@ pub struct LoudnessDto {
 
 #[derive(Debug, Clone)]
 pub struct TuningDto {
-    pub mode: TuningModeDto,
     pub enabled: bool,
     pub comparing: bool,
     pub current: Option<SavedTuningDto>,
-    pub saved_modes: Vec<TuningModeDto>,
     pub test: Option<TuningTestDto>,
     /// The last test's tuning was applied (`true`) or the original won (`false`).
     pub last_test_applied: Option<bool>,
@@ -155,16 +146,6 @@ pub struct HeadphoneSuggestionDto {
     pub before_db: Option<f64>,
     pub after_db: Option<f64>,
     pub bass_limited: bool,
-}
-
-impl From<Mode> for TuningModeDto {
-    fn from(m: Mode) -> Self {
-        match m {
-            Mode::Normal => Self::Normal,
-            Mode::NoiseCancelling => Self::NoiseCancelling,
-            Mode::Transparency => Self::Transparency,
-        }
-    }
 }
 
 impl From<&Saved> for SavedTuningDto {
@@ -192,11 +173,9 @@ impl From<&Saved> for SavedTuningDto {
 impl From<View> for TuningDto {
     fn from(v: View) -> Self {
         Self {
-            mode: v.profile.mode.into(),
             enabled: v.profile.enabled,
             comparing: v.comparing,
-            current: v.profile.current().map(Into::into),
-            saved_modes: v.profile.saved.keys().map(|m| (*m).into()).collect(),
+            current: v.profile.tuning.as_ref().map(Into::into),
             test: v.test.map(|t| TuningTestDto {
                 round: t.round as u32,
                 rounds: t.rounds as u32,
@@ -477,7 +456,7 @@ pub async fn tuning_suggest(
         .collect())
 }
 
-/// Tunes the current output and mode. `mine` aims for the listener's own sound; without
+/// Tunes the current output. `mine` aims for the listener's own sound; without
 /// it, no `target` means neutral. No `device` means it isn't in the database.
 pub async fn tuning_apply(
     device: Option<String>,
@@ -500,15 +479,6 @@ pub async fn tuning_apply(
 #[flutter_rust_bridge::frb(sync)]
 pub fn tuning_set_enabled(on: bool) -> Result<(), BridgeError> {
     Ok(service_for(Feature::HeadphoneTuning)?.set_enabled(on)?)
-}
-
-#[flutter_rust_bridge::frb(sync)]
-pub fn tuning_set_mode(mode: TuningModeDto) -> Result<(), BridgeError> {
-    Ok(service_for(Feature::HeadphoneTuning)?.set_mode(match mode {
-        TuningModeDto::Normal => Mode::Normal,
-        TuningModeDto::NoiseCancelling => Mode::NoiseCancelling,
-        TuningModeDto::Transparency => Mode::Transparency,
-    })?)
 }
 
 /// Plays the original sound, as loud as the tuned one, until called with `false`.

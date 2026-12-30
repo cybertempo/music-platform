@@ -241,18 +241,6 @@ class EngineCommands extends UnsupportedCommands {
   }) => _run(() => _e.tuningSetEnabled(on));
 
   @override
-  Future<Reply> setTuningMode({
-    required String commandId,
-    required TuningMode mode,
-  }) => _run(
-    () => _e.tuningSetMode(switch (mode) {
-      TuningMode.normal => TuningModeDto.normal,
-      TuningMode.noiseCancelling => TuningModeDto.noiseCancelling,
-      TuningMode.transparency => TuningModeDto.transparency,
-    }),
-  );
-
-  @override
   Future<Reply> compareTuning({
     required String commandId,
     required bool original,

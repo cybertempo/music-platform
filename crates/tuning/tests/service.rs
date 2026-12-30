@@ -11,7 +11,7 @@ use music_tuning::client::Client;
 use music_tuning::db::Form;
 use music_tuning::hearing::{Ear, Problem};
 use music_tuning::listen::{Answer, Focus};
-use music_tuning::profiles::{Basis, Mode, Profiles, Target};
+use music_tuning::profiles::{Basis, Profiles, Target};
 use music_tuning::safety::{Listening, Warning};
 use music_tuning::service::{CheckResult, Error, Host, Output, Service, Side, TestResult};
 use music_tuning::{TuningFilter, client};
@@ -166,10 +166,6 @@ async fn a_measured_pair_is_tuned_saved_and_follows_its_device() {
     s.set_output(out("Buds One"));
     assert_eq!(rec.af(), tuned);
 
-    // Noise cancelling is another sound, with its own (still empty) tuning.
-    s.set_mode(Mode::NoiseCancelling).unwrap();
-    assert_eq!(rec.af(), "");
-    s.set_mode(Mode::Normal).unwrap();
     s.set_enabled(false).unwrap();
     assert_eq!(rec.af(), "");
     s.set_enabled(true).unwrap();
@@ -204,7 +200,7 @@ async fn an_unmeasured_device_is_tuned_by_ear_then_imitates() {
     assert_eq!(love_bass(&s, &rec), Focus::Final);
     assert_eq!(s.view().last_test, Some(TestResult::Applied));
     let by_ear = rec.af();
-    let saved = s.view().profile.current().cloned().unwrap();
+    let saved = s.view().profile.tuning.unwrap();
     assert_eq!((saved.basis, saved.quality), (Basis::Estimate, None));
 
     let like = s
@@ -279,7 +275,7 @@ async fn taste_found_on_one_measured_device_carries_to_another() {
     assert_eq!(love_bass(&s, &rec), Focus::Final);
     let v = s.view();
     assert_eq!(v.last_test, Some(TestResult::Applied));
-    let mine = v.profile.current().cloned().unwrap();
+    let mine = v.profile.tuning.unwrap();
     assert_eq!(mine.target, Target::Mine);
     assert!(matches!(mine.basis, Basis::Measured { .. }));
     let taste = v.listener.taste.unwrap();

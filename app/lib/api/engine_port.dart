@@ -84,7 +84,6 @@ export '../src/rust/api/tuning.dart'
         TuningAnswerDto,
         TuningDto,
         TuningFocusDto,
-        TuningModeDto,
         TuningTestDto;
 
 /// Everything [EngineAppApi] needs from the Rust engine. The production
@@ -240,7 +239,6 @@ abstract interface class EnginePort {
   );
   Future<void> tuningApply(String? device, String? target, bool mine);
   void tuningSetEnabled(bool on);
-  void tuningSetMode(TuningModeDto mode);
   void tuningCompare(bool original);
   void tuningRemove();
   void tuningSetSpeaker(bool speaker);
@@ -616,9 +614,6 @@ class FrbEnginePort implements EnginePort {
       rust_tuning.tuningApply(device: device, target: target, mine: mine);
   @override
   void tuningSetEnabled(bool on) => rust_tuning.tuningSetEnabled(on_: on);
-  @override
-  void tuningSetMode(TuningModeDto mode) =>
-      rust_tuning.tuningSetMode(mode: mode);
   @override
   void tuningCompare(bool original) =>
       rust_tuning.tuningCompare(original: original);

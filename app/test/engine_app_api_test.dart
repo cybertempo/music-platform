@@ -171,8 +171,6 @@ class FakePort implements EnginePort {
   @override
   void tuningSetEnabled(bool on) => check('tuningSetEnabled $on');
   @override
-  void tuningSetMode(TuningModeDto mode) => check('tuningSetMode ${mode.name}');
-  @override
   void tuningCompare(bool original) => check('tuningCompare $original');
   @override
   void tuningRemove() => check('tuningRemove');
@@ -2060,7 +2058,6 @@ void main() {
 
     port.tuning$.add(
       const TuningDto(
-        mode: TuningModeDto.noiseCancelling,
         enabled: true,
         comparing: false,
         current: SavedTuningDto(
@@ -2073,7 +2070,6 @@ void main() {
           afterDb: 1,
           bassLimited: false,
         ),
-        savedModes: [TuningModeDto.noiseCancelling],
         test: TuningTestDto(
           round: 12,
           rounds: 13,
@@ -2105,7 +2101,6 @@ void main() {
     );
     await settle();
     final t = api.tuning.current;
-    expect(t.mode, TuningMode.noiseCancelling);
     expect(t.current?.target, 'Ref');
     expect(t.test?.focus, TuningFocus.finalCheck);
     expect(t.test?.side, TuningSide.b);
@@ -2139,10 +2134,8 @@ void main() {
 
   TuningDto checking(int? step, {bool volume = false, int beep = 1}) =>
       TuningDto(
-        mode: TuningModeDto.normal,
         enabled: false,
         comparing: false,
-        savedModes: const [],
         hasTaste: false,
         speaker: false,
         hearing: HearingDto(
@@ -2309,10 +2302,8 @@ void main() {
       EngineEventDto.playbackStateChanged(seq: BigInt.two, state: state),
     );
     TuningDto comparing(bool on) => TuningDto(
-      mode: TuningModeDto.normal,
       enabled: false,
       comparing: false,
-      savedModes: const [],
       hasTaste: false,
       speaker: false,
       test: on
@@ -2572,7 +2563,6 @@ void main() {
     await c.loadTuningSuggestions(commandId: '1', device: 'Buds');
     expect(api.tuningChoices.current.suggestions.single.bassLimited, isTrue);
     await c.applyTuning(commandId: '2', device: 'Buds', target: 'Ref');
-    await c.setTuningMode(commandId: '3', mode: TuningMode.transparency);
     await c.playTuningTestSide(commandId: '4', side: TuningSide.b);
     await c.answerTuningTest(commandId: '5', answer: TuningAnswer.same);
     expect(
@@ -2580,7 +2570,6 @@ void main() {
       containsAllInOrder([
         'tuningSuggest Buds inEar',
         'tuningApply Buds Ref false',
-        'tuningSetMode transparency',
         'tuningTestPlay true',
         'tuningTestAnswer same',
       ]),

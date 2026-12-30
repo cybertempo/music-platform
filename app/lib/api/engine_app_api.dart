@@ -1528,7 +1528,7 @@ class EngineAppApi implements AppApi {
   );
 
   static Tuning tuningView(TuningDto t) => (
-    mode: _mode(t.mode),
+    mode: TuningMode.normal, // One tuning per output, so always this.
     enabled: t.enabled,
     comparing: t.comparing,
     current: switch (t.current) {
@@ -1544,7 +1544,7 @@ class EngineAppApi implements AppApi {
         bassLimited: c.bassLimited,
       ),
     },
-    savedModes: [for (final m in t.savedModes) _mode(m)],
+    savedModes: const [],
     test: switch (t.test) {
       null => null,
       final x => (
@@ -1564,12 +1564,6 @@ class EngineAppApi implements AppApi {
     hasTaste: t.hasTaste,
     speaker: t.speaker,
   );
-
-  static TuningMode _mode(TuningModeDto m) => switch (m) {
-    TuningModeDto.normal => TuningMode.normal,
-    TuningModeDto.noiseCancelling => TuningMode.noiseCancelling,
-    TuningModeDto.transparency => TuningMode.transparency,
-  };
 
   static Headphone headphoneView(HeadphoneDto h) => (
     name: h.name,

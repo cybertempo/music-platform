@@ -82,7 +82,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1511242593;
+  int get rustContentHash => 341304352;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -430,8 +430,6 @@ abstract class RustLibApi extends BaseApi {
   });
 
   void crateApiTuningTuningSetEnabled({required bool on_});
-
-  void crateApiTuningTuningSetMode({required TuningModeDto mode});
 
   void crateApiTuningTuningSetOutput({
     required String id,
@@ -3781,33 +3779,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "tuning_set_enabled", argNames: ["on_"]);
 
   @override
-  void crateApiTuningTuningSetMode({required TuningModeDto mode}) {
-    return handler.executeSync(
-      SyncTask(
-        callFfi: () {
-          final serializer = SseSerializer(generalizedFrbRustBinding);
-          sse_encode_tuning_mode_dto(mode, serializer);
-          return pdeCallFfi(
-            generalizedFrbRustBinding,
-            serializer,
-            funcId: 122,
-          )!;
-        },
-        codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
-          decodeErrorData: sse_decode_bridge_error,
-        ),
-        constMeta: kCrateApiTuningTuningSetModeConstMeta,
-        argValues: [mode],
-        apiImpl: this,
-      ),
-    );
-  }
-
-  TaskConstMeta get kCrateApiTuningTuningSetModeConstMeta =>
-      const TaskConstMeta(debugName: "tuning_set_mode", argNames: ["mode"]);
-
-  @override
   void crateApiTuningTuningSetOutput({
     required String id,
     required String name,
@@ -3823,7 +3794,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 123,
+            funcId: 122,
           )!;
         },
         codec: SseCodec(
@@ -3853,7 +3824,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 124,
+            funcId: 123,
           )!;
         },
         codec: SseCodec(
@@ -3887,7 +3858,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 125,
+            funcId: 124,
             port: port_,
           );
         },
@@ -3920,7 +3891,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 126,
+            funcId: 125,
             port: port_,
           );
         },
@@ -3950,7 +3921,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 127,
+            funcId: 126,
           )!;
         },
         codec: SseCodec(
@@ -3977,7 +3948,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 128,
+            funcId: 127,
           )!;
         },
         codec: SseCodec(
@@ -4003,7 +3974,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 129,
+            funcId: 128,
             port: port_,
           );
         },
@@ -4030,7 +4001,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 130,
+            funcId: 129,
           )!;
         },
         codec: SseCodec(
@@ -4056,7 +4027,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 131,
+            funcId: 130,
           )!;
         },
         codec: SseCodec(
@@ -4083,7 +4054,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 132,
+            funcId: 131,
           )!;
         },
         codec: SseCodec(
@@ -4110,7 +4081,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 133,
+            funcId: 132,
           )!;
         },
         codec: SseCodec(
@@ -4137,7 +4108,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 134,
+            funcId: 133,
           )!;
         },
         codec: SseCodec(
@@ -4164,7 +4135,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 135,
+            funcId: 134,
           )!;
         },
         codec: SseCodec(
@@ -4191,7 +4162,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 136,
+            funcId: 135,
           )!;
         },
         codec: SseCodec(
@@ -4218,7 +4189,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 137,
+            funcId: 136,
           )!;
         },
         codec: SseCodec(
@@ -4249,7 +4220,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           return pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 138,
+            funcId: 137,
           )!;
         },
         codec: SseCodec(
@@ -5094,12 +5065,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<TuningModeDto> dco_decode_list_tuning_mode_dto(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return (raw as List<dynamic>).map(dco_decode_tuning_mode_dto).toList();
-  }
-
-  @protected
   LocalFolderDto dco_decode_local_folder_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -5654,20 +5619,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TuningDto dco_decode_tuning_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 11)
-      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return TuningDto(
-      mode: dco_decode_tuning_mode_dto(arr[0]),
-      enabled: dco_decode_bool(arr[1]),
-      comparing: dco_decode_bool(arr[2]),
-      current: dco_decode_opt_box_autoadd_saved_tuning_dto(arr[3]),
-      savedModes: dco_decode_list_tuning_mode_dto(arr[4]),
-      test: dco_decode_opt_box_autoadd_tuning_test_dto(arr[5]),
-      lastTestApplied: dco_decode_opt_box_autoadd_bool(arr[6]),
-      hasTaste: dco_decode_bool(arr[7]),
-      speaker: dco_decode_bool(arr[8]),
-      hearing: dco_decode_hearing_dto(arr[9]),
-      loudness: dco_decode_loudness_dto(arr[10]),
+      enabled: dco_decode_bool(arr[0]),
+      comparing: dco_decode_bool(arr[1]),
+      current: dco_decode_opt_box_autoadd_saved_tuning_dto(arr[2]),
+      test: dco_decode_opt_box_autoadd_tuning_test_dto(arr[3]),
+      lastTestApplied: dco_decode_opt_box_autoadd_bool(arr[4]),
+      hasTaste: dco_decode_bool(arr[5]),
+      speaker: dco_decode_bool(arr[6]),
+      hearing: dco_decode_hearing_dto(arr[7]),
+      loudness: dco_decode_loudness_dto(arr[8]),
     );
   }
 
@@ -5675,12 +5638,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TuningFocusDto dco_decode_tuning_focus_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return TuningFocusDto.values[raw as int];
-  }
-
-  @protected
-  TuningModeDto dco_decode_tuning_mode_dto(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return TuningModeDto.values[raw as int];
   }
 
   @protected
@@ -6787,20 +6744,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<TuningModeDto> sse_decode_list_tuning_mode_dto(
-    SseDeserializer deserializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    var len_ = sse_decode_i_32(deserializer);
-    var ans_ = <TuningModeDto>[];
-    for (var idx_ = 0; idx_ < len_; ++idx_) {
-      ans_.add(sse_decode_tuning_mode_dto(deserializer));
-    }
-    return ans_;
-  }
-
-  @protected
   LocalFolderDto sse_decode_local_folder_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_folderId = sse_decode_String(deserializer);
@@ -7515,11 +7458,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   TuningDto sse_decode_tuning_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_mode = sse_decode_tuning_mode_dto(deserializer);
     var var_enabled = sse_decode_bool(deserializer);
     var var_comparing = sse_decode_bool(deserializer);
     var var_current = sse_decode_opt_box_autoadd_saved_tuning_dto(deserializer);
-    var var_savedModes = sse_decode_list_tuning_mode_dto(deserializer);
     var var_test = sse_decode_opt_box_autoadd_tuning_test_dto(deserializer);
     var var_lastTestApplied = sse_decode_opt_box_autoadd_bool(deserializer);
     var var_hasTaste = sse_decode_bool(deserializer);
@@ -7527,11 +7468,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_hearing = sse_decode_hearing_dto(deserializer);
     var var_loudness = sse_decode_loudness_dto(deserializer);
     return TuningDto(
-      mode: var_mode,
       enabled: var_enabled,
       comparing: var_comparing,
       current: var_current,
-      savedModes: var_savedModes,
       test: var_test,
       lastTestApplied: var_lastTestApplied,
       hasTaste: var_hasTaste,
@@ -7546,13 +7485,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return TuningFocusDto.values[inner];
-  }
-
-  @protected
-  TuningModeDto sse_decode_tuning_mode_dto(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var inner = sse_decode_i_32(deserializer);
-    return TuningModeDto.values[inner];
   }
 
   @protected
@@ -8612,18 +8544,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_list_tuning_mode_dto(
-    List<TuningModeDto> self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.length, serializer);
-    for (final item in self) {
-      sse_encode_tuning_mode_dto(item, serializer);
-    }
-  }
-
-  @protected
   void sse_encode_local_folder_dto(
     LocalFolderDto self,
     SseSerializer serializer,
@@ -9253,11 +9173,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_tuning_dto(TuningDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_tuning_mode_dto(self.mode, serializer);
     sse_encode_bool(self.enabled, serializer);
     sse_encode_bool(self.comparing, serializer);
     sse_encode_opt_box_autoadd_saved_tuning_dto(self.current, serializer);
-    sse_encode_list_tuning_mode_dto(self.savedModes, serializer);
     sse_encode_opt_box_autoadd_tuning_test_dto(self.test, serializer);
     sse_encode_opt_box_autoadd_bool(self.lastTestApplied, serializer);
     sse_encode_bool(self.hasTaste, serializer);
@@ -9269,15 +9187,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_tuning_focus_dto(
     TuningFocusDto self,
-    SseSerializer serializer,
-  ) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.index, serializer);
-  }
-
-  @protected
-  void sse_encode_tuning_mode_dto(
-    TuningModeDto self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
